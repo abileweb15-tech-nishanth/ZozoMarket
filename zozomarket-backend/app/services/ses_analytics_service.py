@@ -29,7 +29,7 @@ _METRICS = ("Send", "Delivery", "Open", "Click", "Bounce", "Complaint", "Reject"
 
 _CACHE: dict[tuple[str, int], tuple[float, SesAnalyticsResponse]] = {}
 _ACTIVE_CAMPAIGNS_CACHE: tuple[float, list[str]] = (0.0, [])
-_CACHE_TTL_SECONDS = 30.0
+_CACHE_TTL_SECONDS = 120.0
 
 
 def _get_cloudwatch_client():
@@ -222,15 +222,65 @@ def _fetch_metrics_sync(campaign: str | None, timeframe_hours: int) -> SesAnalyt
         if default_val:
             campaign_list = [default_val]
 
+    batched_counts: dict[tuple[str, str], int] | None = None
+    if campaign_list and hasattr(client, "get_metric_data"):
+        try:
+            queries = []
+            id_to_pair: dict[str, tuple[str, str]] = {}
+            for c_idx, c in enumerate(campaign_list):
+                for m_idx, m in enumerate(_METRICS):
+                    qid = f"s_{c_idx}_{m_idx}"
+                    id_to_pair[qid] = (c, m)
+                    queries.append(
+                        {
+                            "Id": qid,
+                            "MetricStat": {
+                                "Metric": {
+                                    "Namespace": "AWS/SES",
+                                    "MetricName": m,
+                                    "Dimensions": [{"Name": "campaign", "Value": c}],
+                                },
+                                "Period": period,
+                                "Stat": "Sum",
+                            },
+                            "ReturnData": True,
+                        }
+                    )
+            batched_counts = {}
+            for offset in range(0, len(queries), 500):
+                paginator = client.get_paginator("get_metric_data")
+                for page in paginator.paginate(
+                    MetricDataQueries=queries[offset : offset + 500],
+                    StartTime=start_utc,
+                    EndTime=now_utc,
+                ):
+                    for res in page.get("MetricDataResults", []):
+                        pair = id_to_pair.get(res.get("Id", ""))
+                        if pair:
+                            batched_counts[pair] = batched_counts.get(pair, 0) + round(
+                                sum(res.get("Values", []))
+                            )
+        except Exception:
+            batched_counts = None
+
     for c in campaign_list:
-        dims = [{"Name": "campaign", "Value": c}]
-        c_send = _query_metric_sum(client, "Send", dims, start_utc, now_utc, period)
-        c_deliv = _query_metric_sum(client, "Delivery", dims, start_utc, now_utc, period)
-        c_open = _query_metric_sum(client, "Open", dims, start_utc, now_utc, period)
-        c_click = _query_metric_sum(client, "Click", dims, start_utc, now_utc, period)
-        c_bounce = _query_metric_sum(client, "Bounce", dims, start_utc, now_utc, period)
-        c_comp = _query_metric_sum(client, "Complaint", dims, start_utc, now_utc, period)
-        c_rej = _query_metric_sum(client, "Reject", dims, start_utc, now_utc, period)
+        if batched_counts is not None:
+            c_send = batched_counts.get((c, "Send"), 0)
+            c_deliv = batched_counts.get((c, "Delivery"), 0)
+            c_open = batched_counts.get((c, "Open"), 0)
+            c_click = batched_counts.get((c, "Click"), 0)
+            c_bounce = batched_counts.get((c, "Bounce"), 0)
+            c_comp = batched_counts.get((c, "Complaint"), 0)
+            c_rej = batched_counts.get((c, "Reject"), 0)
+        else:
+            dims = [{"Name": "campaign", "Value": c}]
+            c_send = _query_metric_sum(client, "Send", dims, start_utc, now_utc, period)
+            c_deliv = _query_metric_sum(client, "Delivery", dims, start_utc, now_utc, period)
+            c_open = _query_metric_sum(client, "Open", dims, start_utc, now_utc, period)
+            c_click = _query_metric_sum(client, "Click", dims, start_utc, now_utc, period)
+            c_bounce = _query_metric_sum(client, "Bounce", dims, start_utc, now_utc, period)
+            c_comp = _query_metric_sum(client, "Complaint", dims, start_utc, now_utc, period)
+            c_rej = _query_metric_sum(client, "Reject", dims, start_utc, now_utc, period)
 
         c_open_rate = round((c_open / c_deliv) * 100, 1) if c_deliv > 0 else 0.0
 

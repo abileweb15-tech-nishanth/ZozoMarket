@@ -1,3 +1,5 @@
+from typing import Literal
+
 from pydantic import EmailStr, Field, field_validator
 
 from app.models.account import User
@@ -17,6 +19,7 @@ class SignupRequest(InputModel):
     from_name: str = Field(min_length=1, max_length=120)
     from_email: EmailStr
     reply_to: EmailStr | None = None
+    captcha_token: str | None = Field(default=None, max_length=4000)
 
     @field_validator("website", "reply_to", mode="before")
     @classmethod
@@ -36,6 +39,15 @@ class SignupRequest(InputModel):
 class LoginRequest(InputModel):
     email: EmailStr
     password: str = Field(min_length=1, max_length=200)
+    captcha_token: str | None = Field(default=None, max_length=4000)
+
+
+class AuthConfigRead(CamelModel):
+    signup_enabled: bool
+    recaptcha_enabled: bool
+    recaptcha_version: Literal["v2", "v3"] = "v2"
+    recaptcha_site_key: str | None = None
+    session_idle_minutes: int = 0
 
 
 class RefreshRequest(InputModel):

@@ -1,8 +1,9 @@
 'use client'
 
-import { useEffect, useState } from 'react'
+import { useCallback, useEffect, useState } from 'react'
 import Link from 'next/link'
 import {
+  AlertCircle,
   ArrowRight,
   CalendarDays,
   CheckCircle2,
@@ -10,6 +11,7 @@ import {
   MailCheck,
   MailOpen,
   MousePointerClick,
+  RefreshCw,
   Users,
 } from 'lucide-react'
 import { toast } from 'sonner'
@@ -78,7 +80,15 @@ export default function DashboardPage() {
   const [sesBreakdown, setSesBreakdown] = useState<SesCampaignBreakdown[]>([])
   const [calendar, setCalendar] = useState<CalendarEvent[]>([])
   const [emailPerf, setEmailPerf] = useState<EmailPerformancePoint[]>([])
-  const [loading, setLoading] = useState(true)
+
+  // Independent per-section loading states so widgets display only from live API responses
+  const [loadingKpis, setLoadingKpis] = useState(true)
+  const [loadingCampaigns, setLoadingCampaigns] = useState(true)
+  const [loadingCalendar, setLoadingCalendar] = useState(true)
+  const [loadingTrend, setLoadingTrend] = useState(true)
+  const [loadingComparison, setLoadingComparison] = useState(true)
+  const [loadError, setLoadError] = useState<string | null>(null)
+  const [refreshNonce, setRefreshNonce] = useState(0)
 
   // Graph & Bar Chart Filters
   const [dateRange, setDateRange] = useState('Last 30 days')
@@ -89,25 +99,117 @@ export default function DashboardPage() {
   const [barTypeFilter, setBarTypeFilter] = useState('All Types')
   const [barMetricFilter, setBarMetricFilter] = useState('Open & Click %')
 
+  const refreshAll = useCallback(() => {
+    setLoadError(null)
+    setRefreshNonce((n) => n + 1)
+  }, [])
+
+  // 1. Live workspace data (Campaigns, Calendar, Comparison) — display strictly from live API responses
   useEffect(() => {
     let active = true
-    setLoading(true)
-    const fail = (err: Error) => toast.error(err.message)
-    const { start, end, windowDays } = computeDashboardRange(dateRange)
+    const fail = (err: Error) => {
+      if (active) setLoadError(err.message)
+      toast.error(err.message)
+    }
+
+    setLoadingCampaigns(true)
+    api.campaigns
+      .list()
+      .then((d) => {
+        if (!active) return
+        setCampaigns(d)
+      })
+      .catch(fail)
+      .finally(() => {
+        if (active) setLoadingCampaigns(false)
+      })
+
+    setLoadingCalendar(true)
+    api.calendar
+      .list()
+      .then((d) => {
+        if (!active) return
+        setCalendar(d)
+      })
+      .catch(fail)
+      .finally(() => {
+        if (active) setLoadingCalendar(false)
+      })
+
+    setLoadingComparison(true)
     Promise.allSettled([
-      api.dashboard.getKPIs(windowDays).then((d) => { if (active) setKpis(d) }).catch(fail),
-      api.campaigns.list().then((d) => { if (active) setCampaigns(d) }).catch(fail),
-      api.analytics.getCampaigns().then((d) => { if (active) setAnalyticsCampaigns(d) }).catch(fail),
-      api.analytics.getSesMetrics('all', '30d').then((d) => { if (active) setSesBreakdown(d.breakdown ?? []) }).catch(() => {}),
-      api.calendar.list().then((d) => { if (active) setCalendar(d) }).catch(fail),
-      api.analytics.getEmailPerformance(trendInterval, start, end, trendCampaignId).then((d) => { if (active) setEmailPerf(d) }).catch(fail),
-    ]).finally(() => {
-      if (active) setLoading(false)
-    })
+      api.analytics.getCampaigns(),
+      api.analytics.getSesMetrics('all', '30d'),
+    ])
+      .then(([campRes, sesRes]) => {
+        if (!active) return
+        if (campRes.status === 'fulfilled') {
+          setAnalyticsCampaigns(campRes.value)
+        } else {
+          fail(campRes.reason instanceof Error ? campRes.reason : new Error('Failed to load campaign analytics'))
+        }
+        if (sesRes.status === 'fulfilled') {
+          setSesBreakdown(sesRes.value.breakdown ?? [])
+        }
+      })
+      .finally(() => {
+        if (active) setLoadingComparison(false)
+      })
+
     return () => {
       active = false
     }
-  }, [dateRange, trendInterval, trendCampaignId])
+  }, [refreshNonce])
+
+  // 2. KPIs — display only once live response for the active dateRange arrives
+  useEffect(() => {
+    let active = true
+    const { windowDays } = computeDashboardRange(dateRange)
+    setLoadingKpis(true)
+
+    api.dashboard
+      .getKPIs(windowDays)
+      .then((d) => {
+        if (!active) return
+        setKpis(d)
+      })
+      .catch((err: Error) => {
+        if (active) setLoadError(err.message)
+        toast.error(err.message)
+      })
+      .finally(() => {
+        if (active) setLoadingKpis(false)
+      })
+
+    return () => {
+      active = false
+    }
+  }, [dateRange, refreshNonce])
+
+  // 3. Email trend line graph — display only once live response for active filters arrives
+  useEffect(() => {
+    let active = true
+    const { start, end } = computeDashboardRange(dateRange)
+    setLoadingTrend(true)
+
+    api.analytics
+      .getEmailPerformance(trendInterval, start, end, trendCampaignId)
+      .then((d) => {
+        if (!active) return
+        setEmailPerf(d)
+      })
+      .catch((err: Error) => {
+        if (active) setLoadError(err.message)
+        toast.error(err.message)
+      })
+      .finally(() => {
+        if (active) setLoadingTrend(false)
+      })
+
+    return () => {
+      active = false
+    }
+  }, [dateRange, trendInterval, trendCampaignId, refreshNonce])
 
   const sentCampaigns = campaigns.filter((c) => c.status === 'Sent')
   const upcomingEvents = calendar.filter((e) => e.status === 'Scheduled').slice(0, 5)
@@ -183,15 +285,30 @@ export default function DashboardPage() {
                 <Mail /> Create Campaign
               </Button>
             </Link>
+            <Button variant="outline" size="icon" title="Refresh live data" onClick={refreshAll}>
+              <RefreshCw className="size-4" />
+            </Button>
           </div>
         }
       />
+
+      {loadError && (
+        <div className="mb-6 flex items-center justify-between gap-3 rounded-lg border border-destructive/30 bg-destructive/10 px-4 py-2.5 text-sm text-destructive">
+          <span className="flex items-center gap-2">
+            <AlertCircle className="size-4 shrink-0" />
+            {loadError}
+          </span>
+          <Button size="sm" variant="outline" onClick={refreshAll}>
+            Retry
+          </Button>
+        </div>
+      )}
 
       <div className="mb-6 grid grid-cols-3 gap-3">
         {(['Draft', 'Scheduled', 'Sent'] as const).map((label) => (
           <Link key={label} href="/email/campaigns" className="rounded-xl border border-border bg-card px-4 py-3">
             <p className="text-xs text-muted-foreground">{label}</p>
-            {loading ? (
+            {loadingCampaigns ? (
               <Skeleton className="mt-1 h-8 w-12" />
             ) : (
               <p className="text-2xl font-semibold tabular-nums">{counts[label]}</p>
@@ -201,7 +318,7 @@ export default function DashboardPage() {
       </div>
 
       {/* KPI cards */}
-      {loading && !kpis ? (
+      {loadingKpis ? (
         <div className="mb-8 grid grid-cols-1 gap-4 sm:grid-cols-2 lg:grid-cols-4">
           {Array.from({ length: 6 }).map((_, idx) => (
             <KpiCardSkeleton key={idx} withDetail={idx >= 1 && idx <= 3} />
@@ -253,100 +370,99 @@ export default function DashboardPage() {
 
       {/* Performance charts */}
       <div className="mb-8 grid grid-cols-1 gap-6 xl:grid-cols-2">
-        {loading ? (
-          <>
-            <PanelChartSkeleton
-              title="Email trend"
-              description="Delivered, opens, and clicks for mail already sent"
-            />
-            <PanelChartSkeleton
-              title="Campaign comparison"
-              description="Open vs click rate (%)"
-            />
-          </>
+        {loadingTrend ? (
+          <PanelChartSkeleton
+            title="Email trend"
+            description="Delivered, opens, and clicks for mail already sent"
+          />
         ) : (
-          <>
-            <Panel
-              title="Email trend"
-              description={`${dateRange} · ${trendMetric}`}
-              actions={
-                <div className="flex flex-wrap items-center gap-2">
-                  <NativeSelect
-                    label="Filter email trend interval"
-                    value={trendInterval}
-                    onChange={(v) => setTrendInterval(v as 'day' | 'week' | 'month')}
-                    options={[
-                      { label: 'Daily', value: 'day' },
-                      { label: 'Weekly', value: 'week' },
-                      { label: 'Monthly', value: 'month' },
-                    ]}
-                  />
-                  <NativeSelect
-                    label="Filter email trend campaign"
-                    value={trendCampaignId}
-                    onChange={setTrendCampaignId}
-                    options={[
-                      { label: 'All campaigns', value: 'all' },
-                      ...comparisonSource.map((c) => ({ label: c.name, value: c.id })),
-                    ]}
-                  />
-                  <NativeSelect
-                    label="Filter email trend metric"
-                    value={trendMetric}
-                    onChange={setTrendMetric}
-                    options={['All Metrics', 'Delivered', 'Opens', 'Clicks']}
-                  />
-                </div>
-              }
-            >
-              <TrendChart
-                data={emailPerf}
-                x="week"
-                kind="line"
-                series={trendSeries}
-              />
-            </Panel>
+          <Panel
+            title="Email trend"
+            description={`${dateRange} · ${trendMetric}`}
+            actions={
+              <div className="flex flex-wrap items-center gap-2">
+                <NativeSelect
+                  label="Filter email trend interval"
+                  value={trendInterval}
+                  onChange={(v) => setTrendInterval(v as 'day' | 'week' | 'month')}
+                  options={[
+                    { label: 'Daily', value: 'day' },
+                    { label: 'Weekly', value: 'week' },
+                    { label: 'Monthly', value: 'month' },
+                  ]}
+                />
+                <NativeSelect
+                  label="Filter email trend campaign"
+                  value={trendCampaignId}
+                  onChange={setTrendCampaignId}
+                  options={[
+                    { label: 'All campaigns', value: 'all' },
+                    ...comparisonSource.map((c) => ({ label: c.name, value: c.id })),
+                  ]}
+                />
+                <NativeSelect
+                  label="Filter email trend metric"
+                  value={trendMetric}
+                  onChange={setTrendMetric}
+                  options={['All Metrics', 'Delivered', 'Opens', 'Clicks']}
+                />
+              </div>
+            }
+          >
+            <TrendChart
+              data={emailPerf}
+              x="week"
+              kind="line"
+              series={trendSeries}
+            />
+          </Panel>
+        )}
 
-            <Panel
-              title="Campaign comparison"
-              description="Open vs click rate (%)"
-              actions={
-                <div className="flex flex-wrap items-center gap-2">
-                  <NativeSelect
-                    label="Filter bar chart campaign"
-                    value={barCampaignId}
-                    onChange={setBarCampaignId}
-                    options={[
-                      { label: 'All campaigns', value: 'all' },
-                      ...comparisonSource.map((c) => ({ label: c.name, value: c.id })),
-                    ]}
-                  />
-                  <NativeSelect
-                    label="Filter campaign type"
-                    value={barTypeFilter}
-                    onChange={setBarTypeFilter}
-                    options={['All Types', 'Newsletter', 'Promotional', 'Automated', 'Announcement']}
-                  />
-                  <NativeSelect
-                    label="Filter campaign metric"
-                    value={barMetricFilter}
-                    onChange={setBarMetricFilter}
-                    options={['Open & Click %', 'Open %', 'Click %']}
-                  />
-                </div>
-              }
-            >
-              <BarsChart
-                data={filteredBarCampaigns.map((c) => ({
-                  name: c.name.split(' ').slice(0, 2).join(' '),
-                  open: c.open ?? 0,
-                  click: c.click ?? 0,
-                }))}
-                x="name"
-                series={barSeries}
-              />
-            </Panel>
-          </>
+        {loadingComparison ? (
+          <PanelChartSkeleton
+            title="Campaign comparison"
+            description="Open vs click rate (%)"
+          />
+        ) : (
+          <Panel
+            title="Campaign comparison"
+            description="Open vs click rate (%)"
+            actions={
+              <div className="flex flex-wrap items-center gap-2">
+                <NativeSelect
+                  label="Filter bar chart campaign"
+                  value={barCampaignId}
+                  onChange={setBarCampaignId}
+                  options={[
+                    { label: 'All campaigns', value: 'all' },
+                    ...comparisonSource.map((c) => ({ label: c.name, value: c.id })),
+                  ]}
+                />
+                <NativeSelect
+                  label="Filter campaign type"
+                  value={barTypeFilter}
+                  onChange={setBarTypeFilter}
+                  options={['All Types', 'Newsletter', 'Promotional', 'Automated', 'Announcement']}
+                />
+                <NativeSelect
+                  label="Filter campaign metric"
+                  value={barMetricFilter}
+                  onChange={setBarMetricFilter}
+                  options={['Open & Click %', 'Open %', 'Click %']}
+                />
+              </div>
+            }
+          >
+            <BarsChart
+              data={filteredBarCampaigns.map((c) => ({
+                name: c.name.split(' ').slice(0, 2).join(' '),
+                open: c.open ?? 0,
+                click: c.click ?? 0,
+              }))}
+              x="name"
+              series={barSeries}
+            />
+          </Panel>
         )}
       </div>
 
@@ -364,7 +480,7 @@ export default function DashboardPage() {
           }
           bodyClassName="p-0"
         >
-          {loading ? (
+          {loadingCampaigns ? (
             <TableSkeleton columns={5} rows={4} />
           ) : (
             <TableWrap>
@@ -409,7 +525,7 @@ export default function DashboardPage() {
           }
           bodyClassName="p-0"
         >
-          {loading ? (
+          {loadingCalendar ? (
             <TableSkeleton columns={4} rows={4} />
           ) : (
             <TableWrap>

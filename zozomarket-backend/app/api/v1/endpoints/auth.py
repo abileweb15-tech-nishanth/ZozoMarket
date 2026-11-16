@@ -1,4 +1,4 @@
-from fastapi import APIRouter
+from fastapi import APIRouter, Request
 
 from app.api.deps import CurrentUser, DbSession
 from app.core.config import settings
@@ -6,6 +6,7 @@ from app.core.exceptions import ForbiddenError
 from app.core.ratelimit import limiter
 from app.schemas.auth import (
     AccountDelete,
+    AuthConfigRead,
     AuthSession,
     LoginRequest,
     ProfileUpdate,
@@ -15,8 +16,22 @@ from app.schemas.auth import (
 )
 from app.schemas.common import ApiResponse, SuccessResponse
 from app.services import auth_service
+from app.services.captcha_service import verify_recaptcha
 
 router = APIRouter(prefix="/auth", tags=["Auth"])
+
+
+@router.get("/config", response_model=ApiResponse[AuthConfigRead])
+async def auth_config():
+    return ApiResponse(
+        data=AuthConfigRead(
+            signup_enabled=settings.SIGNUP_ENABLED,
+            recaptcha_enabled=settings.RECAPTCHA_ENABLED,
+            recaptcha_version=settings.RECAPTCHA_VERSION,
+            recaptcha_site_key=settings.RECAPTCHA_SITE_KEY.strip() or None,
+            session_idle_minutes=settings.SESSION_IDLE_MINUTES,
+        )
+    )
 
 
 @router.post(
@@ -25,9 +40,11 @@ router = APIRouter(prefix="/auth", tags=["Auth"])
     status_code=201,
     dependencies=[limiter.limit("5/minute")],
 )
-async def signup(db: DbSession, body: SignupRequest):
+async def signup(request: Request, db: DbSession, body: SignupRequest):
     if not settings.SIGNUP_ENABLED:
         raise ForbiddenError("Account registration is temporarily disabled", code="signup_disabled")
+    client_ip = request.client.host if request.client else None
+    await verify_recaptcha(body.captcha_token, client_ip, expected_action="signup")
     return ApiResponse(data=await auth_service.signup(db, body))
 
 
@@ -36,7 +53,9 @@ async def signup(db: DbSession, body: SignupRequest):
     response_model=ApiResponse[AuthSession],
     dependencies=[limiter.limit("10/minute")],
 )
-async def login(db: DbSession, body: LoginRequest):
+async def login(request: Request, db: DbSession, body: LoginRequest):
+    client_ip = request.client.host if request.client else None
+    await verify_recaptcha(body.captcha_token, client_ip, expected_action="login")
     return ApiResponse(data=await auth_service.login(db, body))
 
 

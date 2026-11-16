@@ -16,6 +16,7 @@ from __future__ import annotations
 import json
 import logging
 import re
+import time
 from dataclasses import dataclass, field
 
 import boto3
@@ -59,6 +60,18 @@ def _extract_account_id(text: str) -> str:
     return match.group(1) if match else ""
 
 
+def _fmt_err(exc: Exception) -> str:
+    if isinstance(exc, ClientError):
+        err = exc.response.get("Error", {})
+        code = str(err.get("Code", "")).strip()
+        msg = str(err.get("Message", "")).strip()
+        if code and msg:
+            return f"{code}: {msg}"
+        if msg or code:
+            return msg or code
+    return str(exc)
+
+
 def provision_aws_infrastructure(
     access_key_id: str,
     secret_access_key: str,
@@ -66,7 +79,7 @@ def provision_aws_infrastructure(
     *,
     enable_s3_media: bool = True,
 ) -> ProvisioningResult:
-    """Resolve or provision SES Configuration Set, CloudWatch, SNS, and SQS in AWS."""
+    """Resolve or provision SES Configuration Set, CloudWatch, SNS, SQS, and S3 in AWS."""
     result = ProvisioningResult(configuration_set=DEFAULT_CONFIGURATION_SET)
     common_kwargs = {
         "region_name": region,
@@ -85,6 +98,9 @@ def provision_aws_infrastructure(
         account_id = str(identity.get("Account", "")).strip()
     except Exception as exc:
         account_id = _extract_account_id(str(exc))
+        msg = f"STS GetCallerIdentity failed ({_fmt_err(exc)})"
+        logger.warning("%s", msg)
+        result.warnings.append(msg)
 
     if account_id:
         result.sqs_queue_url = (
@@ -92,12 +108,21 @@ def provision_aws_infrastructure(
         )
 
     # 1. Resolve or Provision SQS Queue
+    sqs_ready = False
     try:
         sqs = boto3.client("sqs", **common_kwargs)
-        q_resp = sqs.create_queue(QueueName=DEFAULT_SQS_QUEUE_NAME)
-        queue_url = q_resp.get("QueueUrl", "")
+        try:
+            q_resp = sqs.create_queue(QueueName=DEFAULT_SQS_QUEUE_NAME)
+            queue_url = q_resp.get("QueueUrl", "")
+        except Exception as create_exc:
+            if _is_access_denied(create_exc):
+                q_resp = sqs.get_queue_url(QueueName=DEFAULT_SQS_QUEUE_NAME)
+                queue_url = q_resp.get("QueueUrl", "")
+            else:
+                raise
         if queue_url:
             result.sqs_queue_url = queue_url
+            sqs_ready = True
             attrs = sqs.get_queue_attributes(
                 QueueUrl=queue_url, AttributeNames=["QueueArn"]
             )
@@ -109,13 +134,11 @@ def provision_aws_infrastructure(
                 result.sqs_queue_url = (
                     f"https://sqs.{region}.amazonaws.com/{account_id}/{DEFAULT_SQS_QUEUE_NAME}"
                 )
-        if _is_access_denied(exc):
-            logger.debug("IAM user relies on pre-existing SQS queue (%s)", result.sqs_queue_url)
-        else:
-            logger.warning("Could not auto-provision SQS queue: %s", exc)
-            result.warnings.append(f"SQS queue setup skipped: {exc}")
+        msg = f"SQS queue '{DEFAULT_SQS_QUEUE_NAME}': {_fmt_err(exc)}"
+        logger.warning("%s", msg)
+        result.warnings.append(msg)
 
-    # 2. Provision SNS Topic & Subscribe SQS Queue (if IAM user has SNS/SQS admin permissions)
+    # 2. Provision SNS Topic & Subscribe SQS Queue
     try:
         sns = boto3.client("sns", **common_kwargs)
         t_resp = sns.create_topic(Name=DEFAULT_SNS_TOPIC_NAME)
@@ -134,23 +157,22 @@ def provision_aws_infrastructure(
                     }
                 ],
             }
-            sqs.set_queue_attributes(
-                QueueUrl=result.sqs_queue_url,
-                Attributes={"Policy": json.dumps(policy)},
-            )
+            if sqs_ready:
+                sqs.set_queue_attributes(
+                    QueueUrl=result.sqs_queue_url,
+                    Attributes={"Policy": json.dumps(policy)},
+                )
             sns.subscribe(
                 TopicArn=topic_arn,
                 Protocol="sqs",
                 Endpoint=queue_arn,
             )
     except Exception as exc:
-        if _is_access_denied(exc):
-            logger.debug("IAM user relies on pre-existing SNS topic (%s)", DEFAULT_SNS_TOPIC_NAME)
-        else:
-            logger.warning("Could not auto-provision SNS topic / subscription: %s", exc)
-            result.warnings.append(f"SNS topic setup skipped: {exc}")
+        msg = f"SNS topic '{DEFAULT_SNS_TOPIC_NAME}': {_fmt_err(exc)}"
+        logger.warning("%s", msg)
+        result.warnings.append(msg)
 
-    # 3. Provision SES v2 Configuration Set & Event Destinations (if permitted)
+    # 3. Provision SES v2 Configuration Set & Event Destinations
     try:
         ses = boto3.client("sesv2", **common_kwargs)
         try:
@@ -195,8 +217,10 @@ def provision_aws_infrastructure(
                     EventDestinationName="zozomarket-cloudwatch",
                     EventDestination=cw_def,
                 )
-            elif not _is_access_denied(exc):
-                logger.warning("Could not configure SES CloudWatch destination: %s", exc)
+            else:
+                msg = f"SES CloudWatch destination 'zozomarket-cloudwatch': {_fmt_err(exc)}"
+                logger.warning("%s", msg)
+                result.warnings.append(msg)
 
         # 3b. SNS Event Destination
         if topic_arn:
@@ -218,27 +242,25 @@ def provision_aws_infrastructure(
                         EventDestinationName="zozomarket-sns",
                         EventDestination=sns_def,
                     )
-                elif not _is_access_denied(exc):
-                    logger.warning("Could not configure SES SNS destination: %s", exc)
+                else:
+                    msg = f"SES SNS destination 'zozomarket-sns': {_fmt_err(exc)}"
+                    logger.warning("%s", msg)
+                    result.warnings.append(msg)
     except Exception as exc:
-        if _is_access_denied(exc):
-            logger.debug(
-                "IAM user relies on pre-existing SES configuration set (%s)",
-                DEFAULT_CONFIGURATION_SET,
-            )
-        else:
-            logger.warning("Could not auto-provision SES configuration set: %s", exc)
-            result.warnings.append(f"SES configuration set setup skipped: {exc}")
+        msg = f"SES configuration set '{DEFAULT_CONFIGURATION_SET}': {_fmt_err(exc)}"
+        logger.warning("%s", msg)
+        result.warnings.append(msg)
 
     # 4. Provision S3 Media Bucket (when enabled by the user's switch in Settings)
     if enable_s3_media:
         suffix = f"{account_id}-{region}" if account_id else region
         bucket_name = f"zozomarket-media-{suffix}".lower()[:63].rstrip("-")
-        result.s3_bucket_name = bucket_name
+        bucket_ready = False
         try:
             s3 = boto3.client("s3", **common_kwargs)
             try:
                 s3.head_bucket(Bucket=bucket_name)
+                bucket_ready = True
             except ClientError as exc:
                 code = str(exc.response.get("Error", {}).get("Code", ""))
                 if code in {"404", "NoSuchBucket"}:
@@ -247,53 +269,72 @@ def provision_aws_infrastructure(
                         create_kwargs["CreateBucketConfiguration"] = {
                             "LocationConstraint": region
                         }
-                    s3.create_bucket(**create_kwargs)
+                    try:
+                        s3.create_bucket(**create_kwargs)
+                        bucket_ready = True
+                    except Exception as create_exc:
+                        msg = f"S3 bucket '{bucket_name}' creation failed: {_fmt_err(create_exc)}"
+                        logger.warning("%s", msg)
+                        result.warnings.append(msg)
                 else:
                     raise
 
-            # Configure public read access & CORS for media/* objects
-            try:
-                s3.put_public_access_block(
-                    Bucket=bucket_name,
-                    PublicAccessBlockConfiguration={
-                        "BlockPublicAcls": True,
-                        "IgnorePublicAcls": True,
-                        "BlockPublicPolicy": False,
-                        "RestrictPublicBuckets": False,
-                    },
-                )
-                bucket_policy = {
-                    "Version": "2012-10-17",
-                    "Statement": [
-                        {
-                            "Sid": "PublicReadMediaAssets",
-                            "Effect": "Allow",
-                            "Principal": "*",
-                            "Action": "s3:GetObject",
-                            "Resource": f"arn:aws:s3:::{bucket_name}/media/*",
-                        }
-                    ],
-                }
-                s3.put_bucket_policy(Bucket=bucket_name, Policy=json.dumps(bucket_policy))
-                s3.put_bucket_cors(
-                    Bucket=bucket_name,
-                    CORSConfiguration={
-                        "CORSRules": [
+            if bucket_ready:
+                result.s3_bucket_name = bucket_name
+                # Configure public read access & CORS for media/* objects
+                try:
+                    s3.put_public_access_block(
+                        Bucket=bucket_name,
+                        PublicAccessBlockConfiguration={
+                            "BlockPublicAcls": True,
+                            "IgnorePublicAcls": True,
+                            "BlockPublicPolicy": False,
+                            "RestrictPublicBuckets": False,
+                        },
+                    )
+                    bucket_policy = {
+                        "Version": "2012-10-17",
+                        "Statement": [
                             {
-                                "AllowedHeaders": ["*"],
-                                "AllowedMethods": ["GET", "HEAD"],
-                                "AllowedOrigins": ["*"],
-                                "MaxAgeSeconds": 86400,
+                                "Sid": "PublicReadMediaAssets",
+                                "Effect": "Allow",
+                                "Principal": "*",
+                                "Action": "s3:GetObject",
+                                "Resource": f"arn:aws:s3:::{bucket_name}/media/*",
                             }
-                        ]
-                    },
-                )
-            except Exception as policy_exc:
-                logger.debug("S3 public bucket policy / CORS skipped: %s", policy_exc)
+                        ],
+                    }
+                    try:
+                        s3.put_bucket_policy(Bucket=bucket_name, Policy=json.dumps(bucket_policy))
+                    except ClientError as policy_err:
+                        if _is_access_denied(policy_err):
+                            # Allow PutPublicAccessBlock metadata to propagate for newly-created buckets
+                            time.sleep(1.5)
+                            s3.put_bucket_policy(
+                                Bucket=bucket_name, Policy=json.dumps(bucket_policy)
+                            )
+                        else:
+                            raise
+                    s3.put_bucket_cors(
+                        Bucket=bucket_name,
+                        CORSConfiguration={
+                            "CORSRules": [
+                                {
+                                    "AllowedHeaders": ["*"],
+                                    "AllowedMethods": ["GET", "HEAD"],
+                                    "AllowedOrigins": ["*"],
+                                    "MaxAgeSeconds": 86400,
+                                }
+                            ]
+                        },
+                    )
+                except Exception as policy_exc:
+                    msg = f"S3 bucket '{bucket_name}' public policy / CORS failed: {_fmt_err(policy_exc)}"
+                    logger.warning("%s", msg)
+                    result.warnings.append(msg)
         except Exception as exc:
-            if _is_access_denied(exc):
-                logger.debug("IAM user relies on pre-existing S3 bucket (%s)", bucket_name)
-            else:
-                logger.debug("S3 media bucket setup skipped: %s", exc)
+            msg = f"S3 bucket '{bucket_name}' check failed: {_fmt_err(exc)}"
+            logger.warning("%s", msg)
+            result.warnings.append(msg)
 
     return result

@@ -1,5 +1,7 @@
 'use client'
 
+import Link from 'next/link'
+import { useRouter } from 'next/navigation'
 import { useEffect, useRef, useState, useTransition } from 'react'
 import {
   Download,
@@ -8,7 +10,6 @@ import {
   MoreHorizontal,
   Pencil,
   Plus,
-  Sparkles,
   Trash2,
   Upload,
   UserCheck,
@@ -55,25 +56,8 @@ import { fmtDate } from '@/lib/format'
 
 const emailRe = /^[^\s@]+@[^\s@]+\.[^\s@]+$/
 
-type SegmentFormState = {
-  name: string
-  description: string
-  tags: string[]
-  matchType: 'any' | 'all'
-  status: string
-  source: string
-}
-
-const defaultSegmentForm: SegmentFormState = {
-  name: '',
-  description: '',
-  tags: [],
-  matchType: 'any',
-  status: 'All statuses',
-  source: 'All sources',
-}
-
 export default function ContactsPage() {
+  const router = useRouter()
   const [rows, setRows] = useState<Contact[]>([])
   const [segments, setSegments] = useState<Segment[]>([])
   const [loading, setLoading] = useState(true)
@@ -89,15 +73,7 @@ export default function ContactsPage() {
   const [toDelete, setToDelete] = useState<string[] | null>(null)
   const [dialog, setDialog] = useState<null | 'import' | 'bulkTag'>(null)
   const bulkTagRef = useRef<HTMLInputElement>(null)
-
-  // Segment creation & management state
-  const [segmentDialog, setSegmentDialog] = useState<null | 'create' | 'edit'>(null)
-  const [editingSegment, setEditingSegment] = useState<Segment | null>(null)
-  const [segmentForm, setSegmentForm] = useState<SegmentFormState>(defaultSegmentForm)
-  const [segmentErrors, setSegmentErrors] = useState<Record<string, string>>({})
-  const [previewCount, setPreviewCount] = useState<number | null>(null)
   const [segmentToDelete, setSegmentToDelete] = useState<Segment | null>(null)
-  const [newTagInput, setNewTagInput] = useState('')
   const [, startTransition] = useTransition()
 
   const reloadData = () => {
@@ -110,31 +86,13 @@ export default function ContactsPage() {
   }
 
   useEffect(() => {
+    const params = new URLSearchParams(window.location.search)
+    const initialTag = params.get('tag')
+    const initialSegment = params.get('segment')
+    if (initialTag) setTag(initialTag)
+    if (initialSegment) setActiveSegmentId(initialSegment)
     reloadData()
   }, [])
-
-  // Live preview for segment criteria
-  useEffect(() => {
-    if (!segmentDialog) return
-    let active = true
-    const timer = setTimeout(() => {
-      api.segments.preview({
-        tags: segmentForm.tags,
-        matchType: segmentForm.matchType,
-        status: segmentForm.status === 'All statuses' ? null : segmentForm.status,
-        source: segmentForm.source === 'All sources' ? null : segmentForm.source,
-      }).then((res) => {
-        if (active) setPreviewCount(res.count)
-      }).catch(() => {
-        if (active) setPreviewCount(null)
-      })
-    }, 200)
-
-    return () => {
-      active = false
-      clearTimeout(timer)
-    }
-  }, [segmentDialog, segmentForm])
 
   const allTags = Array.from(new Set(rows.flatMap((r) => r.tags)))
   const activeSegment = segments.find((s) => s.id === activeSegmentId) ?? null
@@ -168,76 +126,6 @@ export default function ContactsPage() {
 
   const allSelected = list.length > 0 && list.every((r) => sel.includes(r.id))
 
-  const openCreateSegment = () => {
-    setSegmentErrors({})
-    setSegmentForm(defaultSegmentForm)
-    setEditingSegment(null)
-    setNewTagInput('')
-    setSegmentDialog('create')
-  }
-
-  const openEditSegment = (seg: Segment) => {
-    setSegmentErrors({})
-    setEditingSegment(seg)
-    setSegmentForm({
-      name: seg.name,
-      description: seg.description || '',
-      tags: [...seg.tags],
-      matchType: seg.matchType || 'any',
-      status: seg.status || 'All statuses',
-      source: seg.source || 'All sources',
-    })
-    setNewTagInput('')
-    setSegmentDialog('edit')
-  }
-
-  const handleSaveSegment = async (e: React.FormEvent) => {
-    e.preventDefault()
-    const name = segmentForm.name.trim()
-    const errs: Record<string, string> = {}
-    if (!name) errs.name = 'Segment name is required'
-    else if (
-      segments.some(
-        (s) => s.name.toLowerCase() === name.toLowerCase() && s.id !== editingSegment?.id
-      )
-    ) {
-      errs.name = 'A segment with this name already exists'
-    }
-
-    setSegmentErrors(errs)
-    if (Object.keys(errs).length > 0) return
-
-    try {
-      if (editingSegment) {
-        const updated = await api.segments.update(editingSegment.id, {
-          name,
-          description: segmentForm.description.trim(),
-          tags: segmentForm.tags,
-          matchType: segmentForm.matchType,
-          status: segmentForm.status === 'All statuses' ? null : segmentForm.status,
-          source: segmentForm.source === 'All sources' ? null : segmentForm.source,
-        })
-        setSegments((prev) => prev.map((s) => (s.id === updated.id ? updated : s)))
-        toast.success(`Segment "${name}" updated`)
-      } else {
-        const created = await api.segments.create({
-          name,
-          description: segmentForm.description.trim(),
-          tags: segmentForm.tags,
-          matchType: segmentForm.matchType,
-          status: segmentForm.status === 'All statuses' ? null : segmentForm.status,
-          source: segmentForm.source === 'All sources' ? null : segmentForm.source,
-        })
-        setSegments((prev) => [created, ...prev])
-        setActiveSegmentId(created.id)
-        toast.success(`Segment "${name}" created with ${created.contactCount} contact(s)`)
-      }
-      setSegmentDialog(null)
-    } catch (err) {
-      toast.error(err instanceof Error ? err.message : 'Could not save segment')
-    }
-  }
-
   const handleDeleteSegment = async () => {
     if (!segmentToDelete) return
     try {
@@ -251,26 +139,6 @@ export default function ContactsPage() {
     } catch (err) {
       toast.error(err instanceof Error ? err.message : 'Could not delete segment')
     }
-  }
-
-  const toggleFormTag = (tagName: string) => {
-    setSegmentForm((prev) => ({
-      ...prev,
-      tags: prev.tags.includes(tagName)
-        ? prev.tags.filter((t) => t !== tagName)
-        : [...prev.tags, tagName],
-    }))
-  }
-
-  const handleAddCustomTag = (e: React.KeyboardEvent | React.MouseEvent) => {
-    if ('key' in e && e.key !== 'Enter') return
-    e.preventDefault()
-    const clean = newTagInput.trim()
-    if (!clean) return
-    if (!segmentForm.tags.includes(clean)) {
-      setSegmentForm((prev) => ({ ...prev, tags: [...prev.tags, clean] }))
-    }
-    setNewTagInput('')
   }
 
   const saveContact = async (e: React.FormEvent<HTMLFormElement>) => {
@@ -340,9 +208,11 @@ export default function ContactsPage() {
             <Button variant="outline" onClick={exportCsv}>
               <Download /> Export CSV
             </Button>
-            <Button variant="outline" onClick={openCreateSegment}>
-              <Layers /> Create Segment
-            </Button>
+            <Link href="/contacts/lists?create=1">
+              <Button variant="outline">
+                <Layers /> Create Segment
+              </Button>
+            </Link>
             <Button onClick={() => { setErrors({}); setEditing('new') }}>
               <Plus /> Add Contact
             </Button>
@@ -378,9 +248,11 @@ export default function ContactsPage() {
               {segments.length} saved
             </span>
           </div>
-          <Button size="sm" variant="ghost" className="h-7 gap-1 text-xs text-primary" onClick={openCreateSegment}>
-            <Plus className="size-3.5" /> New Segment
-          </Button>
+          <Link href="/contacts/lists?create=1">
+            <Button size="sm" variant="ghost" className="h-7 gap-1 text-xs text-primary">
+              <Plus className="size-3.5" /> New Segment
+            </Button>
+          </Link>
         </div>
 
         <div className="mt-2.5 flex flex-wrap items-center gap-2">
@@ -440,7 +312,7 @@ export default function ContactsPage() {
                     <MoreHorizontal className="size-3.5" />
                   </DropdownMenuTrigger>
                   <DropdownMenuContent align="end">
-                    <DropdownMenuItem onClick={() => openEditSegment(seg)}>
+                    <DropdownMenuItem onClick={() => router.push(`/contacts/lists?edit=${encodeURIComponent(seg.id)}`)}>
                       <Pencil className="mr-2 size-3.5" /> Edit Segment
                     </DropdownMenuItem>
                     <DropdownMenuSeparator />
@@ -629,151 +501,6 @@ export default function ContactsPage() {
         </table>
       </TableWrap>
       )}
-
-      {/* Create / Edit Segment Dialog */}
-      <Dialog open={!!segmentDialog} onOpenChange={(o) => !o && setSegmentDialog(null)}>
-        <DialogContent className="max-w-lg">
-          <form onSubmit={handleSaveSegment} className="flex flex-col gap-4">
-            <DialogHeader>
-              <DialogTitle className="flex items-center gap-2">
-                <Layers className="size-5 text-primary" />
-                {segmentDialog === 'edit' ? 'Edit Segment' : 'Create Segment'}
-              </DialogTitle>
-              <DialogDescription>
-                Define criteria to dynamically group subscribers for campaigns and automations.
-              </DialogDescription>
-            </DialogHeader>
-
-            <div className="flex flex-col gap-1.5">
-              <Label htmlFor="segment-name">Segment Name</Label>
-              <Input
-                id="segment-name"
-                value={segmentForm.name}
-                onChange={(e) => setSegmentForm((prev) => ({ ...prev, name: e.target.value }))}
-                placeholder="e.g. VIP Customers, High Intent Leads"
-                aria-invalid={!!segmentErrors.name}
-                required
-              />
-              {segmentErrors.name && (
-                <p className="text-xs text-destructive">{segmentErrors.name}</p>
-              )}
-            </div>
-
-            <div className="flex flex-col gap-1.5">
-              <Label htmlFor="segment-desc">Description (Optional)</Label>
-              <Input
-                id="segment-desc"
-                value={segmentForm.description}
-                onChange={(e) => setSegmentForm((prev) => ({ ...prev, description: e.target.value }))}
-                placeholder="What defines this audience group?"
-              />
-            </div>
-
-            <div className="grid grid-cols-2 gap-3">
-              <div className="flex flex-col gap-1.5">
-                <Label htmlFor="segment-status">Subscription Status</Label>
-                <select
-                  id="segment-status"
-                  value={segmentForm.status}
-                  onChange={(e) => setSegmentForm((prev) => ({ ...prev, status: e.target.value }))}
-                  className="h-9 w-full rounded-md border border-input bg-background px-3 text-sm focus:outline-none focus:ring-1 focus:ring-ring"
-                >
-                  <option value="All statuses">All statuses</option>
-                  <option value="Subscribed">Subscribed only</option>
-                  <option value="Pending">Pending only</option>
-                  <option value="Unsubscribed">Unsubscribed only</option>
-                </select>
-              </div>
-
-              <div className="flex flex-col gap-1.5">
-                <Label htmlFor="segment-match">Tag Matching Rule</Label>
-                <select
-                  id="segment-match"
-                  value={segmentForm.matchType}
-                  onChange={(e) =>
-                    setSegmentForm((prev) => ({
-                      ...prev,
-                      matchType: e.target.value as 'any' | 'all',
-                    }))
-                  }
-                  className="h-9 w-full rounded-md border border-input bg-background px-3 text-sm focus:outline-none focus:ring-1 focus:ring-ring"
-                >
-                  <option value="any">Match ANY selected tag</option>
-                  <option value="all">Match ALL selected tags</option>
-                </select>
-              </div>
-            </div>
-
-            {/* Tag Selection */}
-            <div className="flex flex-col gap-2">
-              <Label>Target Tags</Label>
-              <div className="flex flex-wrap gap-1.5 max-h-32 overflow-y-auto rounded-lg border border-border p-2 bg-muted/20">
-                {allTags.length === 0 && (
-                  <span className="text-xs text-muted-foreground p-1">No tags created yet.</span>
-                )}
-                {allTags.map((t) => {
-                  const isSelected = segmentForm.tags.includes(t)
-                  return (
-                    <button
-                      key={t}
-                      type="button"
-                      onClick={() => toggleFormTag(t)}
-                      className={`inline-flex items-center gap-1 rounded-md px-2 py-1 text-xs font-medium transition-all ${
-                        isSelected
-                          ? 'bg-primary text-primary-foreground shadow-xs'
-                          : 'border border-border bg-background hover:bg-muted text-muted-foreground'
-                      }`}
-                    >
-                      {t}
-                      {isSelected && <X className="size-3" />}
-                    </button>
-                  )
-                })}
-              </div>
-
-              {/* Add custom tag input */}
-              <div className="flex gap-2">
-                <Input
-                  value={newTagInput}
-                  onChange={(e) => setNewTagInput(e.target.value)}
-                  onKeyDown={handleAddCustomTag}
-                  placeholder="Type a tag name and hit Add"
-                  className="h-8 text-xs"
-                />
-                <Button
-                  type="button"
-                  variant="outline"
-                  size="sm"
-                  onClick={handleAddCustomTag}
-                  className="h-8 text-xs shrink-0"
-                >
-                  Add Tag
-                </Button>
-              </div>
-            </div>
-
-            {/* Real-Time Audience Preview Callout */}
-            <div className="flex items-center justify-between rounded-lg border border-primary/25 bg-primary/10 px-3.5 py-2.5 text-xs text-primary">
-              <div className="flex items-center gap-2">
-                <Sparkles className="size-4 animate-pulse" />
-                <span className="font-medium">Live Audience Estimate:</span>
-              </div>
-              <span className="font-bold text-sm">
-                {previewCount !== null ? `${previewCount} contact(s)` : 'Calculating...'}
-              </span>
-            </div>
-
-            <DialogFooter>
-              <Button type="button" variant="outline" onClick={() => setSegmentDialog(null)}>
-                Cancel
-              </Button>
-              <Button type="submit">
-                {segmentDialog === 'edit' ? 'Update Segment' : 'Create Segment'}
-              </Button>
-            </DialogFooter>
-          </form>
-        </DialogContent>
-      </Dialog>
 
       {/* Delete Segment Confirmation */}
       <ConfirmDialog

@@ -77,6 +77,8 @@ export function AppSidebar({ onNavigate }: { onNavigate?: () => void }) {
                         <li key={item.href}>
                           <Link
                             href={item.href}
+                            target={item.href === '/documentation' ? '_blank' : undefined}
+                            rel={item.href === '/documentation' ? 'noopener noreferrer' : undefined}
                             onClick={onNavigate}
                             aria-current={active ? 'page' : undefined}
                             title={item.label}
@@ -121,6 +123,8 @@ export function AppSidebar({ onNavigate }: { onNavigate?: () => void }) {
                         <li key={item.href}>
                           <Link
                             href={item.href}
+                            target={item.href === '/documentation' ? '_blank' : undefined}
+                            rel={item.href === '/documentation' ? 'noopener noreferrer' : undefined}
                             onClick={onNavigate}
                             aria-current={active ? 'page' : undefined}
                             className={cn(

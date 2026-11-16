@@ -5,20 +5,15 @@ import { useEffect, useState } from 'react'
 import { Button } from '@/components/ui/button'
 import { Input } from '@/components/ui/input'
 import { Textarea } from '@/components/ui/textarea'
-import {
-  AuthField,
-  AuthLink,
-  AuthScreen,
-  AuthSteps,
-  describedBy,
-  PasswordInput,
-  PasswordStrength,
-} from '@/components/app/auth-screen'
+import { AuthField, AuthLink, AuthScreen, AuthSteps, describedBy, PasswordInput, PasswordStrength } from '@/components/app/auth-screen'
+import { executeRecaptchaV3, RecaptchaBox, type RecaptchaVersion } from '@/components/auth/recaptcha-box'
 import { api } from '@/lib/api'
 import { getAccessToken, saveSession } from '@/lib/session'
 
 const timezones = ['UTC', 'Asia/Kolkata', 'America/New_York', 'America/Los_Angeles', 'Europe/London'] as const
 const steps = ['Account', 'Workspace', 'Sending'] as const
+const envSignupEnabled = process.env.NEXT_PUBLIC_SIGNUP_ENABLED === 'true'
+const envRecaptchaKey = process.env.NEXT_PUBLIC_RECAPTCHA_SITE_KEY || ''
 
 function initialTimezone() {
   const guessed = Intl.DateTimeFormat().resolvedOptions().timeZone
@@ -35,6 +30,7 @@ type Fields = {
   fromName?: string
   fromEmail?: string
   replyTo?: string
+  captcha?: string
 }
 
 const copy = [
@@ -51,8 +47,6 @@ const copy = [
     description: 'The from name and address people see when you send a campaign.',
   },
 ] as const
-
-const signupEnabled = process.env.NEXT_PUBLIC_SIGNUP_ENABLED === 'true'
 
 export default function SignupPage() {
   const router = useRouter()
@@ -71,13 +65,32 @@ export default function SignupPage() {
   const [errors, setErrors] = useState<Fields>({})
   const [formError, setFormError] = useState('')
   const [pending, setPending] = useState(false)
+  const [signupAllowed, setSignupAllowed] = useState(envSignupEnabled)
+  const [recaptchaSiteKey, setRecaptchaSiteKey] = useState(envRecaptchaKey)
+  const [recaptchaVersion, setRecaptchaVersion] = useState<RecaptchaVersion>('v2')
+  const [recaptchaRequired, setRecaptchaRequired] = useState(Boolean(envRecaptchaKey))
+  const [captchaToken, setCaptchaToken] = useState<string | null>(null)
+  const [captchaResetNonce, setCaptchaResetNonce] = useState(0)
 
   useEffect(() => {
-    if (!signupEnabled) {
-      router.replace('/login')
+    if (getAccessToken()) {
+      router.replace('/dashboard')
       return
     }
-    if (getAccessToken()) router.replace('/dashboard')
+    api.auth
+      .config()
+      .then((cfg) => {
+        const allowed = cfg.signupEnabled || envSignupEnabled
+        setSignupAllowed(allowed)
+        const key = cfg.recaptchaSiteKey || envRecaptchaKey
+        setRecaptchaSiteKey(key)
+        setRecaptchaVersion(cfg.recaptchaVersion === 'v3' ? 'v3' : 'v2')
+        setRecaptchaRequired(cfg.recaptchaEnabled && Boolean(key))
+        if (!allowed) router.replace('/login')
+      })
+      .catch(() => {
+        if (!envSignupEnabled) router.replace('/login')
+      })
   }, [router])
 
   useEffect(() => {
@@ -112,6 +125,7 @@ export default function SignupPage() {
       if (!fromName.trim()) next.fromName = 'Enter the name people see as the sender.'
       if (!fromEmail.trim() || !fromEmail.includes('@')) next.fromEmail = 'Enter the email address campaigns are sent from.'
       if (replyTo.trim() && !replyTo.includes('@')) next.replyTo = 'Enter a valid reply-to email, or leave it blank.'
+      if (recaptchaRequired && recaptchaVersion === 'v2' && !captchaToken) next.captcha = 'Complete the reCAPTCHA verification.'
     }
     setErrors(next)
     setFormError('')
@@ -121,6 +135,10 @@ export default function SignupPage() {
   const submit = async () => {
     setPending(true)
     try {
+      let tokenToSend = captchaToken
+      if (recaptchaRequired && recaptchaVersion === 'v3') {
+        tokenToSend = await executeRecaptchaV3(recaptchaSiteKey, 'signup')
+      }
       const session = await api.auth.signup({
         name: name.trim(),
         email: email.trim(),
@@ -132,17 +150,22 @@ export default function SignupPage() {
         fromName: fromName.trim(),
         fromEmail: fromEmail.trim(),
         replyTo: replyTo.trim() || undefined,
+        ...(tokenToSend ? { captchaToken: tokenToSend } : {}),
       })
       saveSession(session)
       router.replace('/dashboard')
     } catch (err) {
       setFormError(err instanceof Error ? err.message : 'Could not create the account')
+      if (recaptchaRequired && recaptchaVersion === 'v2') {
+        setCaptchaToken(null)
+        setCaptchaResetNonce((n) => n + 1)
+      }
     } finally {
       setPending(false)
     }
   }
 
-  if (!signupEnabled) return null
+  if (!signupAllowed) return null
 
   return (
     <AuthScreen
@@ -312,6 +335,30 @@ export default function SignupPage() {
                 onChange={(event) => { setReplyTo(event.target.value); clearError('replyTo') }}
               />
             </AuthField>
+            {recaptchaRequired && recaptchaSiteKey && (
+              <div className="flex flex-col gap-1.5">
+                <RecaptchaBox
+                  siteKey={recaptchaSiteKey}
+                  version={recaptchaVersion}
+                  resetNonce={captchaResetNonce}
+                  invalid={!!errors.captcha}
+                  onVerify={(token) => {
+                    setCaptchaToken(token)
+                    clearError('captcha')
+                  }}
+                />
+                {errors.captcha ? (
+                  <p className="text-xs text-destructive">{errors.captcha}</p>
+                ) : (
+                  recaptchaVersion === 'v2' &&
+                  !captchaToken && (
+                    <p className="text-xs text-muted-foreground">
+                      Check &ldquo;I&apos;m not a robot&rdquo; above to create your account.
+                    </p>
+                  )
+                )}
+              </div>
+            )}
           </>
         )}
 
@@ -321,7 +368,14 @@ export default function SignupPage() {
               Back
             </Button>
           )}
-          <Button type="submit" className="flex-1" disabled={pending}>
+          <Button
+            type="submit"
+            className="flex-1"
+            disabled={
+              pending ||
+              (step === 2 && recaptchaRequired && recaptchaVersion === 'v2' && !captchaToken)
+            }
+          >
             {step < 2 ? 'Continue' : pending ? 'Creating…' : 'Create account'}
           </Button>
         </div>

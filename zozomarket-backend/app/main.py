@@ -41,6 +41,10 @@ async def _ensure_workspace_aws_columns() -> None:
         "ALTER TABLE workspaces ADD COLUMN aws_s3_media_enabled BOOLEAN NOT NULL DEFAULT TRUE",
         "ALTER TABLE email_stats_daily ADD COLUMN aws_region VARCHAR(64) NOT NULL DEFAULT ''",
         "ALTER TABLE campaigns ADD COLUMN aws_region VARCHAR(64)",
+        "ALTER TABLE email_templates ADD COLUMN global_style JSON NOT NULL DEFAULT '{}'",
+        "ALTER TABLE campaigns ADD COLUMN global_style JSON NOT NULL DEFAULT '{}'",
+        "ALTER TABLE tags ADD COLUMN color VARCHAR(32) NOT NULL DEFAULT '#4f46e5'",
+        "ALTER TABLE tags ADD COLUMN description VARCHAR(300) NOT NULL DEFAULT ''",
     ]
     for sql in statements:
         try:

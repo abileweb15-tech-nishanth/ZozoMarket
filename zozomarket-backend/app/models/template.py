@@ -18,4 +18,5 @@ class EmailTemplate(UUIDMixin, WorkspaceMixin, TimestampMixin, Base):
     html: Mapped[str] = mapped_column(Text, default="", nullable=False)
     # Visual builder blocks; when present, `html` is regenerated from them on save.
     design: Mapped[list[dict[str, Any]]] = mapped_column(JSON, default=list, nullable=False)
+    global_style: Mapped[dict[str, Any]] = mapped_column(JSON, default=dict, nullable=False)
     is_system: Mapped[bool] = mapped_column(Boolean, default=False, nullable=False)

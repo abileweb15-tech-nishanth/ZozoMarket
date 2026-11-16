@@ -14,9 +14,12 @@ from sqlalchemy import select
 from app.api.deps import DbSession
 from app.core.exceptions import AppError, NotFoundError, UnauthorizedError
 from app.core.security import verify_token, verify_webhook_signature
+from app.core.tenancy import workspace_scope
+from app.models.automation import TriggerType
+from app.models.contact import Contact
 from app.models.message import EmailMessage
 from app.schemas.common import SuccessResponse
-from app.services import analytics_service
+from app.services import analytics_service, automation_service
 
 logger = logging.getLogger(__name__)
 router = APIRouter(prefix="/t", tags=["Tracking"], include_in_schema=True)
@@ -47,6 +50,16 @@ async def track_click(db: DbSession, token: str):
         raise NotFoundError("Link not found")
     try:
         await analytics_service.record_click(db, payload["m"])
+        msg = await db.get(EmailMessage, payload["m"])
+        if msg and msg.contact_id:
+            with workspace_scope(msg.workspace_id):
+                contact = await db.get(Contact, msg.contact_id)
+                if contact is not None:
+                    enrolled = await automation_service.handle_event(
+                        db, TriggerType.LINK_CLICKED, contact, {"url": url}
+                    )
+                    if enrolled:
+                        await db.commit()
     except Exception:
         logger.exception("Failed to record click")
         await db.rollback()

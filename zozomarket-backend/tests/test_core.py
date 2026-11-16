@@ -66,12 +66,13 @@ def test_password_hashing():
 def test_block_rendering_escapes_user_content():
     html = render_blocks(
         [
-            {"type": "paragraph", "text": "<script>alert(1)</script>"},
+            {"type": "paragraph", "text": "Compare 1 < 2 and <strong>safe</strong> <script>alert(1)</script>"},
             {"type": "button", "text": "Go", "link": "javascript:alert(1)"},
             {"type": "heading", "text": "Hi", "color": "red;background:url(x)"},
         ]
     )
-    assert "<script>" not in html and "&lt;script&gt;" in html
+    assert "<script>" not in html and "alert(1)" not in html
+    assert "1 &lt; 2" in html and "<strong>safe</strong>" in html
     assert "javascript:" not in html
     assert "url(x)" not in html
 

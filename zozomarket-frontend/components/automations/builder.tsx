@@ -13,7 +13,9 @@ import {
 } from '@/components/ui/dropdown-menu'
 import { Sheet, SheetContent, SheetDescription, SheetHeader, SheetTitle } from '@/components/ui/sheet'
 import { ConfirmDialog, StatusBadge } from '@/components/app/shared'
-import { api, type ExecutionFlow, type FlowNode, type LeadForm, type NodeExecutionState, type Template, type WorkspaceSettings } from '@/lib/api'
+import { SegmentSelect } from '@/components/app/segment-select'
+import { TagSelect } from '@/components/app/tag-select'
+import { api, type ExecutionFlow, type FlowNode, type LeadForm, type NodeExecutionState, type Segment, type Template, type WorkspaceSettings, type WorkspaceTag } from '@/lib/api'
 import {
   buildTree, countBranch, defaultStep, deleteUnreachable, ensureTrigger, hasChild, layout, placeAfter,
   removeStep, withEdges, type Graph, type Handle, type StepKind, type TreeNode,
@@ -37,6 +39,8 @@ export default function AutomationBuilder({ id }: { id: string }) {
   const [confirmDelete, setConfirmDelete] = useState<FlowNode | null>(null)
   const [templates, setTemplates] = useState<Template[]>([])
   const [forms, setForms] = useState<LeadForm[]>([])
+  const [tags, setTags] = useState<WorkspaceTag[]>([])
+  const [segments, setSegments] = useState<Segment[]>([])
   const [workspace, setWorkspace] = useState<WorkspaceSettings | null>(null)
   const [problems, setProblems] = useState<Problems>(noProblems)
   const [dirty, setDirty] = useState(false)
@@ -55,8 +59,15 @@ export default function AutomationBuilder({ id }: { id: string }) {
 
   useEffect(() => {
     let active = true
-    Promise.all([api.automations.get(id), api.templates.list(), api.forms.list(), api.workspace.get()])
-      .then(([automation, templateRows, formRows, workspaceRow]) => {
+    Promise.all([
+      api.automations.get(id),
+      api.templates.list(),
+      api.forms.list(),
+      api.workspace.get(),
+      api.tags.list().catch(() => [] as WorkspaceTag[]),
+      api.segments.list().catch(() => [] as Segment[]),
+    ])
+      .then(([automation, templateRows, formRows, workspaceRow, tagRows, segmentRows]) => {
         if (!active) return
         const type = automation.triggerType || 'contact_subscribed'
         const label = TRIGGERS.find((item) => item.type === type)?.label ?? 'Trigger'
@@ -67,6 +78,8 @@ export default function AutomationBuilder({ id }: { id: string }) {
         setGraph(ensureTrigger(withEdges({ nodes: automation.nodes ?? [], edges: automation.edges ?? [] }), label))
         setTemplates(templateRows)
         setForms(formRows)
+        setTags(tagRows)
+        setSegments(segmentRows)
         setWorkspace(workspaceRow)
         setReady(true)
         void refreshFlow()
@@ -99,7 +112,7 @@ export default function AutomationBuilder({ id }: { id: string }) {
 
   const { root, unreachable } = useMemo(() => buildTree(graph), [graph])
   const selectedNode = graph.nodes.find((node) => node.id === selected) ?? null
-  const ctx = { triggerType, triggerConfig, templates, forms }
+  const ctx = { triggerType, triggerConfig, templates, forms, segments }
 
   const patchNode = (nodeId: string, patch: Partial<FlowNode>) =>
     change((current) => ({ ...current, nodes: current.nodes.map((node) => node.id === nodeId ? { ...node, ...patch } : node) }))
@@ -411,7 +424,10 @@ export default function AutomationBuilder({ id }: { id: string }) {
                   triggerConfig={triggerConfig}
                   templates={templates}
                   forms={forms}
+                  tags={tags}
+                  segments={segments}
                   workspace={workspace}
+                  onTagsChanged={setTags}
                   onTriggerType={(value) => {
                     setTriggerType(value)
                     setTriggerConfig({})
@@ -689,14 +705,17 @@ function Field({ label, children }: { label: string; children: React.ReactNode }
 
 const selectClass = 'h-10 rounded-lg border border-input bg-background px-3 text-sm'
 
-function StepSettings({ automationId, node, triggerType, triggerConfig, templates, forms, workspace, onTriggerType, onTriggerConfig, onConfig, onTemplateCreated, saveDraft }: {
+function StepSettings({ automationId, node, triggerType, triggerConfig, templates, forms, tags, segments, workspace, onTagsChanged, onTriggerType, onTriggerConfig, onConfig, onTemplateCreated, saveDraft }: {
   automationId: string
   node: FlowNode
   triggerType: string
   triggerConfig: Record<string, string>
   templates: Template[]
   forms: LeadForm[]
+  tags: WorkspaceTag[]
+  segments: Segment[]
   workspace: WorkspaceSettings | null
+  onTagsChanged: (next: WorkspaceTag[]) => void
   onTriggerType: (value: string) => void
   onTriggerConfig: (value: Record<string, string>) => void
   onConfig: (config: Record<string, unknown>) => void
@@ -716,9 +735,36 @@ function StepSettings({ automationId, node, triggerType, triggerConfig, template
               {LATER_TRIGGERS.map((label) => <option key={label} disabled>{label} (currently unavailable)</option>)}
             </select>
           </Field>
-          {triggerType === 'tag_added' && (
+          {(triggerType === 'tag_added' || triggerType === 'tag_removed') && (
             <Field label="Tag">
-              <Input value={triggerConfig.tag ?? ''} placeholder="Leave empty for any tag" onChange={(event) => onTriggerConfig({ ...triggerConfig, tag: event.target.value })} />
+              <TagSelect
+                tags={tags}
+                onTagsChanged={onTagsChanged}
+                value={triggerConfig.tag ?? ''}
+                emptyLabel="Any tag"
+                placeholder="Any tag"
+                onChange={(tag) => onTriggerConfig({ ...triggerConfig, tag })}
+              />
+            </Field>
+          )}
+          {triggerType === 'list_added' && (
+            <Field label="List / Segment">
+              <SegmentSelect
+                segments={segments}
+                value={triggerConfig.segmentId ?? ''}
+                emptyLabel="Any list / segment"
+                placeholder="Any list / segment"
+                onChange={(segmentId) => onTriggerConfig({ ...triggerConfig, segmentId })}
+              />
+            </Field>
+          )}
+          {triggerType === 'link_clicked' && (
+            <Field label="URL contains (optional)">
+              <Input
+                value={triggerConfig.urlContains ?? ''}
+                placeholder="Leave blank for any link, or e.g. /pricing"
+                onChange={(event) => onTriggerConfig({ ...triggerConfig, urlContains: event.target.value })}
+              />
             </Field>
           )}
           {triggerType === 'form_submitted' && (
@@ -770,8 +816,64 @@ function StepSettings({ automationId, node, triggerType, triggerConfig, template
           </Field>
           {(config.type === 'has_tag' || config.type === 'not_has_tag') && (
             <Field label="Tag">
-              <Input value={String(config.tag ?? '')} onChange={(event) => set('tag', event.target.value)} />
+              <TagSelect
+                tags={tags}
+                onTagsChanged={onTagsChanged}
+                value={String(config.tag ?? '')}
+                placeholder="Choose or create a tag…"
+                onChange={(tag) => set('tag', tag)}
+              />
             </Field>
+          )}
+          {(config.type === 'in_segment' || config.type === 'not_in_segment') && (
+            <Field label="List / Segment">
+              <SegmentSelect
+                segments={segments}
+                value={String(config.segmentId ?? '')}
+                placeholder="Choose a list / segment…"
+                onChange={(segmentId) => set('segmentId', segmentId)}
+              />
+            </Field>
+          )}
+          {(config.type === 'field_equals' || config.type === 'field_contains') && (
+            <div className="space-y-3">
+              <Field label="Contact field">
+                <select
+                  className={selectClass}
+                  value={
+                    ['name', 'email', 'source', 'status'].includes(String(config.field ?? ''))
+                      ? String(config.field)
+                      : '_custom'
+                  }
+                  onChange={(event) => {
+                    const next = event.target.value
+                    set('field', next === '_custom' ? '' : next)
+                  }}
+                >
+                  <option value="name">Name</option>
+                  <option value="email">Email</option>
+                  <option value="source">Source</option>
+                  <option value="status">Status</option>
+                  <option value="_custom">Custom attribute…</option>
+                </select>
+              </Field>
+              {!['name', 'email', 'source', 'status'].includes(String(config.field ?? '')) && (
+                <Field label="Custom attribute key">
+                  <Input
+                    value={String(config.field ?? '')}
+                    placeholder="e.g. company, plan, city"
+                    onChange={(event) => set('field', event.target.value)}
+                  />
+                </Field>
+              )}
+              <Field label="Expected value">
+                <Input
+                  value={String(config.value ?? '')}
+                  placeholder="Value to match (case-insensitive)"
+                  onChange={(event) => set('value', event.target.value)}
+                />
+              </Field>
+            </div>
           )}
           <p className="text-xs text-muted-foreground">“Previous email” is the last email this contact got from this automation. Yes and No each continue on their own path.</p>
         </>
@@ -780,8 +882,53 @@ function StepSettings({ automationId, node, triggerType, triggerConfig, template
     case 'Remove tag':
       return (
         <Field label="Tag">
-          <Input value={String(config.tag ?? '')} placeholder="e.g. Engaged" onChange={(event) => set('tag', event.target.value)} />
+          <TagSelect
+            tags={tags}
+            onTagsChanged={onTagsChanged}
+            value={String(config.tag ?? '')}
+            placeholder="Search or create tag…"
+            onChange={(tag) => set('tag', tag)}
+          />
         </Field>
+      )
+    case 'Update field':
+      return (
+        <div className="space-y-3">
+          <Field label="Contact field">
+            <select
+              className={selectClass}
+              value={
+                ['name', 'source'].includes(String(config.field ?? 'name'))
+                  ? String(config.field ?? 'name')
+                  : '_custom'
+              }
+              onChange={(event) => {
+                const next = event.target.value
+                set('field', next === '_custom' ? '' : next)
+              }}
+            >
+              <option value="name">Name</option>
+              <option value="source">Source</option>
+              <option value="_custom">Custom attribute…</option>
+            </select>
+          </Field>
+          {!['name', 'source'].includes(String(config.field ?? '')) && (
+            <Field label="Custom attribute key">
+              <Input
+                value={String(config.field ?? '')}
+                placeholder="e.g. plan, lifecycle_stage, city"
+                onChange={(event) => set('field', event.target.value)}
+              />
+            </Field>
+          )}
+          <Field label="New value">
+            <Input
+              value={String(config.value ?? '')}
+              placeholder="e.g. Qualified"
+              onChange={(event) => set('value', event.target.value)}
+            />
+          </Field>
+        </div>
       )
     case 'Goal':
       return <p className="text-sm text-muted-foreground">The step name is recorded in the activity log, then the contact continues.</p>

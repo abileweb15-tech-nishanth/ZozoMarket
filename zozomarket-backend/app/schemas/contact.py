@@ -97,6 +97,26 @@ class TagCount(CamelModel):
     count: int
 
 
+class TagCreate(InputModel):
+    name: str = Field(min_length=1, max_length=64)
+    color: str = Field(default="#4f46e5", max_length=32)
+    description: str = Field(default="", max_length=300)
+
+
+class TagUpdate(InputModel):
+    name: str | None = Field(default=None, min_length=1, max_length=64)
+    color: str | None = Field(default=None, max_length=32)
+    description: str | None = Field(default=None, max_length=300)
+
+
+class TagRead(CamelModel):
+    id: str
+    name: str
+    color: str
+    description: str
+    count: int
+
+
 class ContactStats(CamelModel):
     total: int
     subscribed: int

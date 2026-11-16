@@ -352,10 +352,14 @@ async def duplicate_automation(session: AsyncSession, automation_id: str) -> Aut
 
 def _matches(automation: Automation, data: dict[str, Any]) -> bool:
     config = automation.trigger_config or {}
-    if automation.trigger_type is TriggerType.TAG_ADDED and config.get("tag"):
+    if automation.trigger_type in (TriggerType.TAG_ADDED, TriggerType.TAG_REMOVED) and config.get("tag"):
         return str(config["tag"]).lower() == str(data.get("tag", "")).lower()
+    if automation.trigger_type is TriggerType.LIST_ADDED and config.get("segmentId"):
+        return config["segmentId"] == data.get("segmentId")
     if automation.trigger_type is TriggerType.FORM_SUBMITTED and config.get("formId"):
         return config["formId"] == data.get("formId")
+    if automation.trigger_type is TriggerType.LINK_CLICKED and config.get("urlContains"):
+        return str(config["urlContains"]).lower() in str(data.get("url", "")).lower()
     return True
 
 
@@ -491,6 +495,40 @@ async def _evaluate_condition(
         return tag in contact_tags
     if kind == "not_has_tag":
         return tag not in contact_tags
+
+    if kind in ("in_segment", "not_in_segment"):
+        seg_id = str(config.get("segmentId", "")).strip()
+        if not seg_id:
+            return kind == "not_in_segment"
+        from app.models.segment import Segment
+        from app.services.segment_service import segment_query
+
+        seg = await session.get(Segment, seg_id)
+        if seg is None:
+            return kind == "not_in_segment"
+        matched = (
+            await session.scalar(segment_query(seg).where(Contact.id == contact.id).with_only_columns(Contact.id))
+        ) is not None
+        return matched if kind == "in_segment" else (not matched)
+
+    if kind in ("field_equals", "field_contains"):
+        field = str(config.get("field", "")).strip()
+        expected = str(config.get("value", "")).strip().lower()
+        if not field:
+            return False
+        if field == "name":
+            actual = (contact.name or "").strip().lower()
+        elif field == "email":
+            actual = (contact.email or "").strip().lower()
+        elif field == "source":
+            actual = (contact.source or "").strip().lower()
+        elif field == "status":
+            actual = (contact.status.value or "").strip().lower()
+        else:
+            actual = str((contact.attributes or {}).get(field, "")).strip().lower()
+        if kind == "field_equals":
+            return actual == expected
+        return bool(expected and expected in actual)
 
     # --- Email engagement conditions: strictly per-recipient ---
     if not enrollment.last_message_id:
@@ -774,6 +812,24 @@ async def advance(session: AsyncSession, enrollment: AutomationEnrollment) -> No
                 session, contact, str((node.get("config") or {}).get("tag", "")), remove=True
             )
             await _log(session, enrollment, node["id"], "remove_tag", result)
+        elif kind == NodeKind.UPDATE_FIELD.value:
+            cfg = node.get("config") or {}
+            field = str(cfg.get("field", "")).strip()
+            value = str(cfg.get("value", "")).strip()
+            if not field:
+                result = "No field was configured"
+            elif field == "name":
+                contact.name = value[:200]
+                result = f"Updated name to {contact.name}"
+            elif field == "source":
+                contact.source = value[:64]
+                result = f"Updated source to {contact.source}"
+            else:
+                attrs = dict(contact.attributes or {})
+                attrs[field[:64]] = value[:500]
+                contact.attributes = attrs
+                result = f"Updated {field} to {value}"
+            await _log(session, enrollment, node["id"], "update_field", result)
         elif kind == NodeKind.GOAL.value:
             await _log(session, enrollment, node["id"], "goal", node.get("label") or "Goal reached")
         else:

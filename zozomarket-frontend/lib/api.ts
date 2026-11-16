@@ -57,6 +57,61 @@ export type CalendarEvent = {
   status: string
 }
 
+export type TemplateGlobalStyle = {
+  outerBg: string
+  contentBg: string
+  contentWidth: number
+  fontFamily: string
+  textColor: string
+  linkColor: string
+  contentPadding: number
+  cardRadius: number
+}
+
+export type SocialPlatform =
+  | 'instagram'
+  | 'facebook'
+  | 'x'
+  | 'linkedin'
+  | 'youtube'
+  | 'tiktok'
+  | 'pinterest'
+  | 'discord'
+  | 'website'
+  | 'email'
+
+export type SocialItem = {
+  platform: SocialPlatform
+  url: string
+  label?: string
+}
+
+export type ProductMeta = {
+  title: string
+  description: string
+  price: string
+  compareAtPrice?: string
+  badge?: string
+  ctaLabel: string
+  ctaUrl: string
+  layout: 'horizontal' | 'vertical'
+  borderColor?: string
+  buttonColor?: string
+  buttonTextColor?: string
+}
+
+export type BannerMeta = {
+  eyebrow: string
+  headline: string
+  subtext: string
+  couponCode?: string
+  showCoupon: boolean
+  ctaLabel: string
+  ctaUrl: string
+  accentColor: string
+  ctaColor: string
+}
+
 export type EmailBlock = {
   id: string
   type: 'heading' | 'paragraph' | 'image' | 'button' | 'divider' | 'spacer' | 'columns' | 'social' | 'product' | 'banner' | 'footer' | 'logo'
@@ -70,6 +125,55 @@ export type EmailBlock = {
   image?: string
   font?: string
   width?: number
+  // Button enhancements
+  actionType?: 'url' | 'email' | 'phone'
+  mailtoEmail?: string
+  mailtoSubject?: string
+  mailtoBody?: string
+  phoneNumber?: string
+  target?: '_blank' | '_self'
+  hoverBg?: string
+  hoverColor?: string
+  borderColor?: string
+  borderWidth?: number
+  borderRadius?: number
+  paddingX?: number
+  paddingY?: number
+  fullWidth?: boolean
+  fontWeight?: '400' | '500' | '600' | '700'
+  // Multi-column nested blocks
+  columnLayout?: '50-50' | '60-40' | '40-60' | '33-33-33' | '25-75' | '75-25'
+  columnGap?: number
+  stackOnMobile?: boolean
+  columns?: EmailBlock[][]
+  // Footer customization
+  unsubscribeText?: string
+  showUnsubscribe?: boolean
+  // Social icons
+  socialItems?: SocialItem[]
+  socialTheme?: 'brand' | 'dark' | 'light' | 'outline'
+  socialShape?: 'circle' | 'rounded' | 'square' | 'plain'
+  socialSize?: number
+  socialGap?: number
+  // Structured blocks
+  productMeta?: ProductMeta
+  bannerMeta?: BannerMeta
+}
+
+export type WorkspaceTag = {
+  id: string
+  name: string
+  color: string
+  description: string
+  count: number
+}
+
+export type AuthConfig = {
+  signupEnabled: boolean
+  recaptchaEnabled: boolean
+  recaptchaVersion?: 'v2' | 'v3'
+  recaptchaSiteKey: string | null
+  sessionIdleMinutes: number
 }
 
 export type CampaignDraft = EmailCampaign & {
@@ -80,6 +184,7 @@ export type CampaignDraft = EmailCampaign & {
   replyTo: string | null
   templateId: string | null
   design: EmailBlock[]
+  globalStyle?: Partial<TemplateGlobalStyle>
   html: string
   audienceTags: string[]
 }
@@ -91,12 +196,14 @@ export type Template = {
   image: string
   subject?: string
   preheader?: string
+  globalStyle?: Partial<TemplateGlobalStyle>
 }
 
 export type TemplateDetail = Template & {
   subject: string
   preheader: string
   design: EmailBlock[]
+  globalStyle?: Partial<TemplateGlobalStyle>
   html: string
 }
 
@@ -478,6 +585,7 @@ function calendarYearRange() {
 
 export const api = {
   auth: {
+    config: () => publicRequest<AuthConfig>('/auth/config'),
     signup: (data: {
       name: string
       email: string
@@ -489,9 +597,10 @@ export const api = {
       fromName: string
       fromEmail: string
       replyTo?: string
+      captchaToken?: string
     }) =>
       request<AuthSession>('/auth/signup', { method: 'POST', body: JSON.stringify(data) }),
-    login: (data: { email: string; password: string }) =>
+    login: (data: { email: string; password: string; captchaToken?: string }) =>
       request<AuthSession>('/auth/login', { method: 'POST', body: JSON.stringify(data) }),
     me: () => request<SessionUser>('/auth/me'),
     updateProfile: (data: { name?: string; workspaceName?: string; currentPassword?: string; newPassword?: string }) =>
@@ -540,6 +649,7 @@ export const api = {
       replyTo?: string | null
       templateId?: string
       design?: EmailBlock[]
+      globalStyle?: Partial<TemplateGlobalStyle>
       html?: string
     }) => request<CampaignDraft>('/campaigns', { method: 'POST', body: JSON.stringify(data) }),
     update: (id: string, updates: {
@@ -553,6 +663,7 @@ export const api = {
       fromEmail?: string | null
       replyTo?: string | null
       design?: EmailBlock[]
+      globalStyle?: Partial<TemplateGlobalStyle>
       html?: string
     }) => request<CampaignDraft>(`/campaigns/${id}`, { method: 'PATCH', body: JSON.stringify(updates) }),
     estimate: (tags: string[]) => {
@@ -589,6 +700,16 @@ export const api = {
       body.append('file', file)
       return request<{ created: number; updated: number; skipped: number }>('/contacts/import', { method: 'POST', body })
     },
+  },
+
+  tags: {
+    list: () => request<WorkspaceTag[]>('/tags').then((rows) => rows ?? []),
+    create: (data: { name: string; color?: string; description?: string }) =>
+      request<WorkspaceTag>('/tags', { method: 'POST', body: JSON.stringify(data) }),
+    update: (id: string, data: { name?: string; color?: string; description?: string }) =>
+      request<WorkspaceTag>(`/tags/${id}`, { method: 'PATCH', body: JSON.stringify(data) }),
+    delete: (id: string) =>
+      request<unknown>(`/tags/${id}`, { method: 'DELETE' }).then(() => ({ success: true })),
   },
 
   segments: {
@@ -703,11 +824,11 @@ export const api = {
         rows.map((t) => ({ ...t, image: t.image ?? '' })),
       ),
     get: (id: string) => request<TemplateDetail>(`/templates/${id}`),
-    create: (data: { name: string; category?: string; subject?: string; preheader?: string; design?: EmailBlock[]; html?: string }) =>
+    create: (data: { name: string; category?: string; subject?: string; preheader?: string; design?: EmailBlock[]; globalStyle?: Partial<TemplateGlobalStyle>; html?: string }) =>
       request<TemplateDetail>('/templates', { method: 'POST', body: JSON.stringify(data) }),
-    update: (id: string, data: { name?: string; category?: string; subject?: string; preheader?: string; design?: EmailBlock[]; html?: string }) =>
+    update: (id: string, data: { name?: string; category?: string; subject?: string; preheader?: string; design?: EmailBlock[]; globalStyle?: Partial<TemplateGlobalStyle>; html?: string }) =>
       request<TemplateDetail>(`/templates/${id}`, { method: 'PATCH', body: JSON.stringify(data) }),
-    render: (data: { design: EmailBlock[]; preheader?: string; variables?: Record<string, string>; substituteTags?: boolean }) =>
+    render: (data: { design: EmailBlock[]; preheader?: string; globalStyle?: Partial<TemplateGlobalStyle>; variables?: Record<string, string>; substituteTags?: boolean }) =>
       request<{ html: string; text: string }>('/templates/render', { method: 'POST', body: JSON.stringify(data) }),
     previewHtml: async (id: string) => {
       const token = getAccessToken()

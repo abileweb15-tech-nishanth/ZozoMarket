@@ -1,24 +1,34 @@
-import type { Contact, EmailBlock, WorkspaceSettings } from '@/lib/api'
+import type {
+  Contact,
+  EmailBlock,
+  SocialItem,
+  TemplateGlobalStyle,
+  WorkspaceSettings,
+} from '@/lib/api'
 
-export type Brand = Pick<WorkspaceSettings, 'name' | 'brandColor' | 'font' | 'logoUrl' | 'mailingAddress' | 'fromName' | 'fromEmail' | 'replyTo'>
+export type Brand = Pick<
+  WorkspaceSettings,
+  'name' | 'brandColor' | 'font' | 'logoUrl' | 'mailingAddress' | 'fromName' | 'fromEmail' | 'replyTo'
+>
 
 export const MERGE_TAGS = [
-  { label: 'First name',       value: '{{first_name}}' },
-  { label: 'Last name',        value: '{{last_name}}' },
-  { label: 'Full name',        value: '{{name}}' },
-  { label: 'Email address',    value: '{{email}}' },
+  { label: 'First name', value: '{{first_name}}' },
+  { label: 'Last name', value: '{{last_name}}' },
+  { label: 'Full name', value: '{{name}}' },
+  { label: 'Email address', value: '{{email}}' },
+  { label: 'Company name', value: '{{company_name}}' },
   { label: 'Unsubscribe link', value: '{{unsubscribe_url}}' },
   { label: 'Preferences link', value: '{{preferences_url}}' },
 ] as const
 
-/** Sample values for canvas preview — mirrors backend SAMPLE_VARIABLES. */
 export const SAMPLE_VALUES: Record<string, string> = {
-  first_name:       'Alex',
-  last_name:        'Morgan',
-  name:             'Alex Morgan',
-  email:            'alex@example.com',
-  unsubscribe_url:  '#unsubscribe',
-  preferences_url:  '#preferences',
+  first_name: 'Alex',
+  last_name: 'Morgan',
+  name: 'Alex Morgan',
+  email: 'alex@example.com',
+  company_name: 'ZozoMarket',
+  unsubscribe_url: '#unsubscribe',
+  preferences_url: '#preferences',
 }
 
 const TAG_ALIASES: Record<string, string> = {
@@ -34,13 +44,14 @@ const TAG_ALIASES: Record<string, string> = {
   email: 'email',
   emailaddress: 'email',
   email_address: 'email',
+  companyname: 'company_name',
+  company_name: 'company_name',
   unsubscribeurl: 'unsubscribe_url',
   unsubscribe_url: 'unsubscribe_url',
   preferencesurl: 'preferences_url',
   preferences_url: 'preferences_url',
 }
 
-/** Resolve merge-tag placeholders against any variables dict, supporting aliases and dot notation. */
 export function applyMergeTags(
   text: string,
   variables: Record<string, string> = SAMPLE_VALUES,
@@ -63,7 +74,6 @@ export function applyMergeTags(
   })
 }
 
-/** Build preview variables for a selected Contact (or sample values when empty). */
 export function contactVariables(contact?: Contact | null): Record<string, string> {
   if (!contact) return { ...SAMPLE_VALUES }
   const extraLower: Record<string, string> = {}
@@ -79,7 +89,8 @@ export function contactVariables(contact?: Contact | null): Record<string, strin
 
   const first = parsedFirst || extraLower.first_name || extraLower.firstname || extraLower.fname || ''
   const last = parsedLast || extraLower.last_name || extraLower.lastname || extraLower.lname || ''
-  const fullName = cleanName || extraLower.full_name || extraLower.fullname || extraLower.name || [first, last].filter(Boolean).join(' ')
+  const fullName =
+    cleanName || extraLower.full_name || extraLower.fullname || extraLower.name || [first, last].filter(Boolean).join(' ')
 
   return {
     ...contact.attributes,
@@ -92,18 +103,44 @@ export function contactVariables(contact?: Contact | null): Record<string, strin
   }
 }
 
-/** Replace {{tag}} placeholders with sample values for display only. */
 export function applySampleTags(text: string): string {
   return applyMergeTags(text, SAMPLE_VALUES, true)
 }
 
+export function defaultGlobalStyle(brand?: Partial<Brand>): TemplateGlobalStyle {
+  return {
+    outerBg: '#f3f4f6',
+    contentBg: '#ffffff',
+    contentWidth: 600,
+    fontFamily: brand?.font || 'Inter',
+    textColor: '#1f2937',
+    linkColor: brand?.brandColor || '#4f46e5',
+    contentPadding: 0,
+    cardRadius: 8,
+  }
+}
+
 let blockSeq = 0
 
-export function makeBlock(type: EmailBlock['type'], brand?: Partial<Brand>, extra?: Partial<EmailBlock>): EmailBlock {
-  const color = brand?.brandColor || '#f59e0b'
+export function nextBlockId(type: string) {
+  return `b${++blockSeq}-${Date.now().toString(36).slice(-4)}-${type}`
+}
+
+const DEFAULT_SOCIAL_ITEMS: SocialItem[] = [
+  { platform: 'instagram', url: 'https://instagram.com', label: 'Instagram' },
+  { platform: 'facebook', url: 'https://facebook.com', label: 'Facebook' },
+  { platform: 'linkedin', url: 'https://linkedin.com', label: 'LinkedIn' },
+]
+
+export function makeBlock(
+  type: EmailBlock['type'],
+  brand?: Partial<Brand>,
+  extra?: Partial<EmailBlock>,
+): EmailBlock {
+  const color = brand?.brandColor || '#4f46e5'
   const font = brand?.font || 'Inter'
   const base: EmailBlock = {
-    id: `b${++blockSeq}-${type}`,
+    id: nextBlockId(type),
     type,
     text: '',
     align: 'center',
@@ -114,52 +151,407 @@ export function makeBlock(type: EmailBlock['type'], brand?: Partial<Brand>, extr
     font,
   }
   const presets: Partial<Record<EmailBlock['type'], Partial<EmailBlock>>> = {
-    logo: { text: brand?.name || 'Your brand', size: 18, color, image: brand?.logoUrl || undefined },
-    heading: { text: 'Headline', size: 28 },
-    paragraph: { text: 'Write your message here.', size: 15 },
-    image: { text: 'Image', image: '' },
-    button: { text: 'Call to action', link: 'https://example.com', size: 15, bg: color, color: '#ffffff' },
-    divider: { text: '' },
+    logo: { text: brand?.name || 'Your brand', size: 20, color, image: brand?.logoUrl || undefined },
+    heading: { text: 'Write a clear headline', size: 26, padding: 14 },
+    paragraph: {
+      text: 'Hi {{first_name}}, share your update here. You can format text or add a <a href="https://example.com" target="_blank">clickable link</a> directly.',
+      size: 15,
+      align: 'left',
+    },
+    image: { text: 'Featured image', image: '' },
+    button: {
+      text: 'Get started',
+      link: 'https://example.com',
+      size: 15,
+      bg: color,
+      color: '#ffffff',
+      actionType: 'url',
+      target: '_blank',
+      borderRadius: 6,
+      paddingX: 24,
+      paddingY: 12,
+      borderWidth: 0,
+      borderColor: color,
+      fullWidth: false,
+      fontWeight: '700',
+    },
+    divider: { text: '', color: '#e5e7eb', padding: 12 },
     spacer: { text: '', padding: 24 },
-    columns: { text: 'Left column|Right column', size: 14 },
-    social: { text: 'Instagram · Facebook · LinkedIn', size: 13 },
-    product: { text: 'Product name', image: '', size: 15 },
-    banner: { text: 'A short offer', size: 16, bg: color, color: '#ffffff' },
-    footer: { text: footerText(brand), size: 12, color: '#6b7280' },
+    columns: {
+      text: '',
+      size: 14,
+      padding: 12,
+      columnLayout: '50-50',
+      columnGap: 16,
+      stackOnMobile: true,
+      columns: [
+        [
+          {
+            id: nextBlockId('heading'),
+            type: 'heading',
+            text: 'First highlight',
+            align: 'left',
+            size: 17,
+            color: '#111827',
+            bg: '#f9fafb',
+            padding: 8,
+            font,
+          },
+          {
+            id: nextBlockId('paragraph'),
+            type: 'paragraph',
+            text: 'Add a heading, image, button, or paragraph inside this column.',
+            align: 'left',
+            size: 14,
+            color: '#4b5563',
+            bg: '#f9fafb',
+            padding: 8,
+            font,
+          },
+        ],
+        [
+          {
+            id: nextBlockId('heading'),
+            type: 'heading',
+            text: 'Second highlight',
+            align: 'left',
+            size: 17,
+            color: '#111827',
+            bg: '#f9fafb',
+            padding: 8,
+            font,
+          },
+          {
+            id: nextBlockId('paragraph'),
+            type: 'paragraph',
+            text: 'Customize widths (50/50, 60/40, or 3 columns) in the right panel.',
+            align: 'left',
+            size: 14,
+            color: '#4b5563',
+            bg: '#f9fafb',
+            padding: 8,
+            font,
+          },
+        ],
+      ],
+    },
+    social: {
+      text: 'Follow us',
+      size: 13,
+      padding: 16,
+      socialItems: DEFAULT_SOCIAL_ITEMS.map((i) => ({ ...i })),
+      socialTheme: 'brand',
+      socialShape: 'circle',
+      socialSize: 32,
+      socialGap: 10,
+    },
+    product: {
+      text: 'Featured Product',
+      image: '',
+      width: 140,
+      size: 16,
+      padding: 16,
+      align: 'left',
+      productMeta: {
+        title: 'Signature Starter Kit',
+        description: 'Everything your team needs to launch faster with clean analytics.',
+        price: '$49.00',
+        compareAtPrice: '$69.00',
+        badge: 'BESTSELLER',
+        ctaLabel: 'Shop now',
+        ctaUrl: 'https://example.com',
+        layout: 'horizontal',
+        borderColor: '#e5e7eb',
+        buttonColor: color,
+        buttonTextColor: '#ffffff',
+      },
+    },
+    banner: {
+      text: 'Save 20% this week',
+      size: 20,
+      bg: '#ffffff',
+      color: '#ffffff',
+      padding: 16,
+      bannerMeta: {
+        eyebrow: 'LIMITED TIME OFFER',
+        headline: 'Save 20% on your next order',
+        subtext: 'Use this exclusive subscriber code at checkout before Sunday midnight.',
+        couponCode: 'WELCOME20',
+        showCoupon: true,
+        ctaLabel: 'Claim offer',
+        ctaUrl: 'https://example.com',
+        accentColor: color,
+        ctaColor: '#ffffff',
+      },
+    },
+    footer: {
+      text: footerText(brand),
+      size: 12,
+      color: '#6b7280',
+      bg: '#f9fafb',
+      padding: 20,
+      unsubscribeText: 'Unsubscribe',
+      showUnsubscribe: true,
+    },
   }
   return { ...base, ...presets[type], ...extra }
 }
 
 export function footerText(brand?: Partial<Brand>) {
-  const place = brand?.mailingAddress?.trim() || brand?.name || 'Your company'
-  return `${place} · {{unsubscribe_url}}`
+  const company = brand?.name?.trim() || 'ZozoMarket'
+  const address = brand?.mailingAddress?.trim()
+  return address
+    ? `${company} · ${address}\nManage your email preferences or {{unsubscribe_url}}.`
+    : `${company} · You are receiving this email because you subscribed.\n{{unsubscribe_url}}`
 }
 
+/** Realistic default starter design inspired by modern CRM welcome layouts. */
 export function blankDesign(brand?: Partial<Brand>): EmailBlock[] {
-  return [makeBlock('logo', brand), makeBlock('paragraph', brand), makeBlock('footer', brand)]
+  const color = brand?.brandColor || '#4f46e5'
+  const brandName = brand?.name?.trim() || 'ZozoMarket'
+  return [
+    makeBlock('logo', brand, { padding: 20 }),
+    makeBlock('banner', brand, {
+      padding: 12,
+      bannerMeta: {
+        eyebrow: `WELCOME TO ${brandName.toUpperCase()}`,
+        headline: 'Glad to have you with us, {{first_name}}',
+        subtext: 'Here is everything you need to get started in just a couple of minutes.',
+        couponCode: '',
+        showCoupon: false,
+        ctaLabel: 'Explore your dashboard',
+        ctaUrl: 'https://example.com',
+        accentColor: color,
+        ctaColor: '#ffffff',
+      },
+    }),
+    makeBlock('heading', brand, {
+      text: 'Your first steps start here',
+      align: 'left',
+      size: 22,
+      padding: 16,
+    }),
+    makeBlock('paragraph', brand, {
+      text: 'Hi {{first_name}},<br><br>Thank you for joining <strong>' + brandName + '</strong>. You can use this space to share product tips, onboarding resources, or include helpful <a href="https://example.com" target="_blank">getting started links</a> for your subscribers.',
+      align: 'left',
+      size: 15,
+      padding: 12,
+    }),
+    makeBlock('button', brand, {
+      text: 'Get started now',
+      link: 'https://example.com',
+      align: 'center',
+      padding: 16,
+    }),
+    makeBlock('divider', brand),
+    makeBlock('columns', brand, { padding: 12 }),
+    makeBlock('social', brand, { padding: 16 }),
+    makeBlock('footer', brand),
+  ]
 }
 
 const PLACEHOLDER_FOOTER = 'Your company · {{unsubscribe_url}}'
 
+function normalizeBlock(block: EmailBlock, brand?: Partial<Brand>): EmailBlock {
+  if (block.type === 'footer') {
+    const text = (block.text || '').trim()
+    return {
+      ...block,
+      text: !text || text === PLACEHOLDER_FOOTER ? footerText(brand) : block.text,
+      unsubscribeText: block.unsubscribeText ?? 'Unsubscribe',
+      showUnsubscribe: block.showUnsubscribe ?? true,
+    }
+  }
+  if (block.type === 'columns' && (!block.columns || block.columns.length === 0)) {
+    const [left, right] = (block.text || '').split('|')
+    return {
+      ...block,
+      columnLayout: block.columnLayout || '50-50',
+      columnGap: block.columnGap ?? 16,
+      stackOnMobile: block.stackOnMobile ?? true,
+      columns: [
+        [makeBlock('paragraph', brand, { text: (left ?? '').trim() || 'Left column', align: 'left', bg: '#f9fafb', padding: 10 })],
+        [makeBlock('paragraph', brand, { text: (right ?? '').trim() || 'Right column', align: 'left', bg: '#f9fafb', padding: 10 })],
+      ],
+    }
+  }
+  if (block.type === 'social' && (!block.socialItems || block.socialItems.length === 0)) {
+    return {
+      ...block,
+      socialItems: DEFAULT_SOCIAL_ITEMS.map((i) => ({ ...i })),
+      socialTheme: block.socialTheme || 'brand',
+      socialShape: block.socialShape || 'circle',
+      socialSize: block.socialSize ?? 32,
+      socialGap: block.socialGap ?? 10,
+    }
+  }
+  return block
+}
+
 export function preserveSavedDesign(blocks: EmailBlock[], brand?: Partial<Brand>): EmailBlock[] {
-  const next = blocks.map((block) => {
-    if (block.type !== 'footer') return block
-    const text = block.text.trim()
-    if (!text || text === PLACEHOLDER_FOOTER) return { ...block, text: footerText(brand) }
-    return block
-  })
-  return ensureFooter(next, brand)
+  const normalized = blocks.map((block) => normalizeBlock(block, brand))
+  return ensureFooter(normalized, brand)
 }
 
 export function ensureFooter(blocks: EmailBlock[], brand?: Partial<Brand>): EmailBlock[] {
-  const has = blocks.some((block) => block.type === 'footer' || block.text.includes('unsubscribe_url'))
+  const has = blocks.some(
+    (block) => block.type === 'footer' || (block.text && block.text.includes('unsubscribe_url')),
+  )
   return has ? blocks : [...blocks, makeBlock('footer', brand)]
+}
+
+/** Deep block tree helpers supporting nested blocks inside multi-column layouts. */
+export function findBlockLocation(
+  blocks: EmailBlock[],
+  targetId: string | null,
+): { block: EmailBlock; parentId: string | null; colIndex: number | null } | null {
+  if (!targetId) return null
+  for (const block of blocks) {
+    if (block.id === targetId) return { block, parentId: null, colIndex: null }
+    if (block.columns) {
+      for (let colIndex = 0; colIndex < block.columns.length; colIndex++) {
+        const match = block.columns[colIndex].find((child) => child.id === targetId)
+        if (match) return { block: match, parentId: block.id, colIndex }
+      }
+    }
+  }
+  return null
+}
+
+export function updateBlockInTree(
+  blocks: EmailBlock[],
+  targetId: string,
+  updater: (block: EmailBlock) => EmailBlock,
+): EmailBlock[] {
+  return blocks.map((block) => {
+    if (block.id === targetId) return updater(block)
+    if (!block.columns) return block
+    let changed = false
+    const nextCols = block.columns.map((col) =>
+      col.map((child) => {
+        if (child.id === targetId) {
+          changed = true
+          return updater(child)
+        }
+        return child
+      }),
+    )
+    return changed ? { ...block, columns: nextCols } : block
+  })
+}
+
+export function removeBlockFromTree(blocks: EmailBlock[], targetId: string): EmailBlock[] {
+  return blocks
+    .filter((block) => block.id !== targetId)
+    .map((block) =>
+      block.columns
+        ? { ...block, columns: block.columns.map((col) => col.filter((child) => child.id !== targetId)) }
+        : block,
+    )
+}
+
+export function cloneBlockWithFreshIds(block: EmailBlock): EmailBlock {
+  return {
+    ...block,
+    id: nextBlockId(block.type),
+    columns: block.columns?.map((col) => col.map((child) => cloneBlockWithFreshIds(child))),
+  }
+}
+
+export function duplicateBlockInTree(
+  blocks: EmailBlock[],
+  targetId: string,
+): { next: EmailBlock[]; createdId: string | null } {
+  let createdId: string | null = null
+  const out: EmailBlock[] = []
+  for (const block of blocks) {
+    if (block.id === targetId) {
+      const copy = cloneBlockWithFreshIds(block)
+      createdId = copy.id
+      out.push(block, copy)
+      continue
+    }
+    if (block.columns) {
+      const nextCols = block.columns.map((col) => {
+        const list: EmailBlock[] = []
+        for (const child of col) {
+          list.push(child)
+          if (child.id === targetId) {
+            const copy = cloneBlockWithFreshIds(child)
+            createdId = copy.id
+            list.push(copy)
+          }
+        }
+        return list
+      })
+      out.push({ ...block, columns: nextCols })
+      continue
+    }
+    out.push(block)
+  }
+  return { next: out, createdId }
+}
+
+export function shiftChildInColumn(
+  blocks: EmailBlock[],
+  parentId: string,
+  colIndex: number,
+  childId: string,
+  dir: -1 | 1,
+): EmailBlock[] {
+  return blocks.map((block) => {
+    if (block.id !== parentId || !block.columns) return block
+    const cols = block.columns.map((col, idx) => {
+      if (idx !== colIndex) return col
+      const from = col.findIndex((c) => c.id === childId)
+      const to = from + dir
+      if (from < 0 || to < 0 || to >= col.length) return col
+      const copy = [...col]
+      const [item] = copy.splice(from, 1)
+      copy.splice(to, 0, item)
+      return copy
+    })
+    return { ...block, columns: cols }
+  })
+}
+
+export function addChildToColumn(
+  blocks: EmailBlock[],
+  columnBlockId: string,
+  colIndex: number,
+  child: EmailBlock,
+): EmailBlock[] {
+  return blocks.map((block) => {
+    if (block.id !== columnBlockId) return block
+    const existing = block.columns ?? [[], []]
+    const nextCols = existing.map((col, idx) => (idx === colIndex ? [...col, child] : col))
+    return { ...block, columns: nextCols }
+  })
+}
+
+export function resizeColumnLayout(
+  block: EmailBlock,
+  layout: NonNullable<EmailBlock['columnLayout']>,
+  brand?: Partial<Brand>,
+): EmailBlock {
+  const targetCount = layout === '33-33-33' ? 3 : 2
+  const current = block.columns ? [...block.columns] : [[], []]
+  while (current.length < targetCount) {
+    current.push([makeBlock('paragraph', brand, { text: 'New column content', align: 'left', bg: '#f9fafb', padding: 8 })])
+  }
+  if (current.length > targetCount) {
+    const overflow = current.slice(targetCount).flat()
+    current.length = targetCount
+    current[targetCount - 1] = [...current[targetCount - 1], ...overflow]
+  }
+  return { ...block, columnLayout: layout, columns: current }
 }
 
 export type StarterLayout = {
   key: string
   name: string
   category: string
+  description: string
   subject: string
   preheader: string
   design: (brand?: Partial<Brand>) => EmailBlock[]
@@ -167,43 +559,99 @@ export type StarterLayout = {
 
 export const starterLayouts: StarterLayout[] = [
   {
-    key: 'newsletter',
-    name: 'Newsletter',
-    category: 'Newsletter',
-    subject: 'This week from {{first_name}}’s inbox',
-    preheader: 'A short note and one clear next step.',
-    design: (brand) => ensureFooter([
-      makeBlock('logo', brand),
-      makeBlock('heading', brand, { text: 'What is new this week' }),
-      makeBlock('paragraph', brand, { text: 'Hi {{first_name}}, here is the update we saved for you.' }),
-      makeBlock('button', brand, { text: 'Read the update', link: 'https://example.com' }),
-    ], brand),
+    key: 'welcome',
+    name: 'Modern Welcome',
+    category: 'Welcome Email',
+    description: 'Clean header, hero welcome banner, intro letter, primary CTA, 2-column tips, and social footer.',
+    subject: 'Welcome to {{company_name}}, {{first_name}}!',
+    preheader: 'Here is how to get the most out of your new account.',
+    design: (brand) => blankDesign(brand),
+  },
+  {
+    key: 'product-launch',
+    name: 'Product Showcase',
+    category: 'Promotional',
+    description: 'Spotlight a hero product card with pricing, badge, description, and customer benefits.',
+    subject: 'Just launched for {{first_name}}',
+    preheader: 'See what is new in our latest release.',
+    design: (brand) =>
+      ensureFooter(
+        [
+          makeBlock('logo', brand),
+          makeBlock('heading', brand, { text: 'Introducing our latest release', size: 28 }),
+          makeBlock('paragraph', brand, {
+            text: 'Designed to help your team save hours every week. Read the full breakdown on <a href="https://example.com">our release page</a>.',
+            align: 'center',
+          }),
+          makeBlock('product', brand),
+          makeBlock('columns', brand),
+          makeBlock('social', brand),
+        ],
+        brand,
+      ),
   },
   {
     key: 'promotional',
-    name: 'Promotional',
+    name: 'Flash Sale Promo',
     category: 'Promotional',
-    subject: 'A short offer for {{first_name}}',
-    preheader: 'One offer, one button, one deadline.',
-    design: (brand) => ensureFooter([
-      makeBlock('logo', brand),
-      makeBlock('banner', brand, { text: 'Limited time' }),
-      makeBlock('heading', brand, { text: 'Save on your next order' }),
-      makeBlock('paragraph', brand, { text: 'Use this note to tell {{first_name}} exactly what they get.' }),
-      makeBlock('button', brand, { text: 'Shop the offer', link: 'https://example.com' }),
-    ], brand),
+    description: 'High-contrast promo banner with coupon code pill and focused shop call-to-action.',
+    subject: 'Exclusive offer inside for {{first_name}}',
+    preheader: 'Use your subscriber discount code before it expires.',
+    design: (brand) =>
+      ensureFooter(
+        [
+          makeBlock('logo', brand),
+          makeBlock('banner', brand),
+          makeBlock('paragraph', brand, {
+            text: 'Hi {{first_name}}, enjoy 20% off storewide this weekend. Tap below to apply your subscriber discount automatically.',
+          }),
+          makeBlock('button', brand, { text: 'Shop the sale', link: 'https://example.com' }),
+          makeBlock('social', brand),
+        ],
+        brand,
+      ),
   },
   {
-    key: 'welcome',
-    name: 'Welcome',
-    category: 'Welcome Email',
-    subject: 'Welcome, {{first_name}}',
-    preheader: 'Thanks for subscribing.',
-    design: (brand) => ensureFooter([
-      makeBlock('logo', brand),
-      makeBlock('heading', brand, { text: `Welcome to ${brand?.name || 'our list'}` }),
-      makeBlock('paragraph', brand, { text: 'Hi {{first_name}}, thanks for joining. Here is what happens next.' }),
-      makeBlock('button', brand, { text: 'Get started', link: 'https://example.com' }),
-    ], brand),
+    key: 'newsletter',
+    name: 'Weekly Newsletter',
+    category: 'Newsletter',
+    description: 'Editorial digest with top story heading, multi-column highlights, and social links.',
+    subject: 'This week’s top highlights, {{first_name}}',
+    preheader: 'Quick reads and updates curated for you.',
+    design: (brand) =>
+      ensureFooter(
+        [
+          makeBlock('logo', brand),
+          makeBlock('heading', brand, { text: 'Weekly Digest', align: 'left', size: 26 }),
+          makeBlock('paragraph', brand, {
+            text: 'Hi {{first_name}}, here are this week’s top stories and product updates from our team.',
+            align: 'left',
+          }),
+          makeBlock('columns', brand),
+          makeBlock('button', brand, { text: 'Read full issue', link: 'https://example.com' }),
+          makeBlock('divider', brand),
+          makeBlock('social', brand),
+        ],
+        brand,
+      ),
+  },
+  {
+    key: 'minimal',
+    name: 'Plain Founder Note',
+    category: 'General',
+    description: 'Personal, distraction-free letter focused on plain copy and one direct link.',
+    subject: 'Quick note for you, {{first_name}}',
+    preheader: 'Wanted to check in personally.',
+    design: (brand) =>
+      ensureFooter(
+        [
+          makeBlock('paragraph', brand, {
+            text: 'Hi {{first_name}},<br><br>I wanted to share a quick personal update and ask how things are going so far. Reply directly to this email anytime, or <a href="https://example.com">book a 15-minute chat here</a>.<br><br>Best,<br>The Team',
+            align: 'left',
+            padding: 24,
+          }),
+        ],
+        brand,
+      ),
   },
 ]

@@ -5,27 +5,62 @@ import { useEffect, useState } from 'react'
 import { Button } from '@/components/ui/button'
 import { Input } from '@/components/ui/input'
 import { AuthField, AuthLink, AuthScreen, describedBy, PasswordInput } from '@/components/app/auth-screen'
+import { executeRecaptchaV3, RecaptchaBox, type RecaptchaVersion } from '@/components/auth/recaptcha-box'
 import { api } from '@/lib/api'
 import { getAccessToken, saveSession } from '@/lib/session'
 
-const signupEnabled = process.env.NEXT_PUBLIC_SIGNUP_ENABLED === 'true'
+const envSignupEnabled = process.env.NEXT_PUBLIC_SIGNUP_ENABLED === 'true'
+const envRecaptchaKey = process.env.NEXT_PUBLIC_RECAPTCHA_SITE_KEY || ''
 
 export default function LoginPage() {
   const router = useRouter()
   const [email, setEmail] = useState('')
   const [password, setPassword] = useState('')
-  const [errors, setErrors] = useState<{ email?: string; password?: string }>({})
+  const [errors, setErrors] = useState<{ email?: string; password?: string; captcha?: string }>({})
   const [formError, setFormError] = useState('')
   const [pending, setPending] = useState(false)
+  const [configLoaded, setConfigLoaded] = useState(false)
+  const [signupEnabled, setSignupEnabled] = useState(envSignupEnabled)
+  const [recaptchaSiteKey, setRecaptchaSiteKey] = useState(envRecaptchaKey)
+  const [recaptchaVersion, setRecaptchaVersion] = useState<RecaptchaVersion>('v2')
+  const [recaptchaRequired, setRecaptchaRequired] = useState(Boolean(envRecaptchaKey))
+  const [captchaToken, setCaptchaToken] = useState<string | null>(null)
+  const [captchaResetNonce, setCaptchaResetNonce] = useState(0)
+
+  const applyConfig = (cfg: {
+    signupEnabled: boolean
+    recaptchaEnabled: boolean
+    recaptchaVersion?: RecaptchaVersion
+    recaptchaSiteKey: string | null
+  }) => {
+    setSignupEnabled(cfg.signupEnabled || envSignupEnabled)
+    const key = cfg.recaptchaSiteKey || envRecaptchaKey
+    const version: RecaptchaVersion = cfg.recaptchaVersion === 'v3' ? 'v3' : 'v2'
+    const required = cfg.recaptchaEnabled && Boolean(key)
+    setRecaptchaSiteKey(key)
+    setRecaptchaVersion(version)
+    setRecaptchaRequired(required)
+    setConfigLoaded(true)
+    return { key, version, required }
+  }
 
   useEffect(() => {
-    if (getAccessToken()) router.replace('/dashboard')
+    if (getAccessToken()) {
+      router.replace('/dashboard')
+      return
+    }
+    api.auth
+      .config()
+      .then((cfg) => applyConfig(cfg))
+      .catch(() => {
+        setConfigLoaded(true)
+      })
   }, [router])
 
   return (
     <AuthScreen
       title="Sign in"
-      description="Use the email and password from when you created the account."
+      description="Use your email and password to start your session. Sessions end when your browser closes."
       error={formError}
       footer={signupEnabled ? <>New here? <AuthLink href="/signup">Create an account</AuthLink></> : undefined}
     >
@@ -33,20 +68,50 @@ export default function LoginPage() {
         className="flex flex-col gap-4"
         onSubmit={async (event) => {
           event.preventDefault()
-          const next = {
+          const next: { email?: string; password?: string; captcha?: string } = {
             email: !email.trim() || !email.includes('@') ? 'Enter the email from your account.' : undefined,
             password: password ? undefined : 'Enter your password.',
           }
           setErrors(next)
           setFormError('')
           if (next.email || next.password) return
+
           setPending(true)
+          let activeRequired = recaptchaRequired
+          let activeVersion = recaptchaVersion
+          let activeKey = recaptchaSiteKey
+
           try {
-            const session = await api.auth.login({ email: email.trim(), password })
+            if (!configLoaded) {
+              const cfg = await api.auth.config()
+              const applied = applyConfig(cfg)
+              activeRequired = applied.required
+              activeVersion = applied.version
+              activeKey = applied.key
+            }
+
+            let tokenToSend = captchaToken
+            if (activeRequired && activeVersion === 'v3') {
+              tokenToSend = await executeRecaptchaV3(activeKey, 'login')
+            } else if (activeRequired && !tokenToSend) {
+              setErrors((c) => ({ ...c, captcha: 'Complete the reCAPTCHA verification.' }))
+              setPending(false)
+              return
+            }
+
+            const session = await api.auth.login({
+              email: email.trim(),
+              password,
+              ...(tokenToSend ? { captchaToken: tokenToSend } : {}),
+            })
             saveSession(session)
             router.replace('/dashboard')
           } catch (err) {
             setFormError(err instanceof Error ? err.message : 'Could not sign in')
+            if (activeRequired && activeVersion === 'v2') {
+              setCaptchaToken(null)
+              setCaptchaResetNonce((n) => n + 1)
+            }
           } finally {
             setPending(false)
           }
@@ -83,7 +148,41 @@ export default function LoginPage() {
             }}
           />
         </AuthField>
-        <Button type="submit" className="w-full" disabled={pending}>{pending ? 'Signing in…' : 'Sign in'}</Button>
+        {recaptchaRequired && recaptchaSiteKey && (
+          <div className="flex flex-col gap-1.5">
+            <RecaptchaBox
+              siteKey={recaptchaSiteKey}
+              version={recaptchaVersion}
+              resetNonce={captchaResetNonce}
+              invalid={!!errors.captcha}
+              onVerify={(token) => {
+                setCaptchaToken(token)
+                setErrors((c) => (c.captcha ? { ...c, captcha: undefined } : c))
+              }}
+            />
+            {errors.captcha ? (
+              <p className="text-xs text-destructive">{errors.captcha}</p>
+            ) : (
+              recaptchaVersion === 'v2' &&
+              !captchaToken && (
+                <p className="text-xs text-muted-foreground">
+                  Check &ldquo;I&apos;m not a robot&rdquo; above to enable Sign in.
+                </p>
+              )
+            )}
+          </div>
+        )}
+        <Button
+          type="submit"
+          className="w-full"
+          disabled={
+            pending ||
+            !configLoaded ||
+            (recaptchaRequired && recaptchaVersion === 'v2' && !captchaToken)
+          }
+        >
+          {pending ? 'Signing in…' : !configLoaded ? 'Checking security…' : 'Sign in'}
+        </Button>
       </form>
     </AuthScreen>
   )

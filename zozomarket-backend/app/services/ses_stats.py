@@ -26,7 +26,7 @@ _METRIC_KEYS = {
     "Bounce": "bounces",
 }
 _CACHE: dict[tuple[str, str, str, str], tuple[float, dict[dt.date, dict[str, int]]]] = {}
-_TTL_SECONDS = 60.0
+_TTL_SECONDS = 120.0
 
 
 def _blank() -> dict[str, int]:
@@ -61,6 +61,60 @@ def _query_daily_dimensions(
                 continue
             bucket = days.setdefault(day, _blank())
             bucket[key] = int(point.get("Sum") or 0)
+    return days
+
+
+def _query_daily_batch_get_metric_data(
+    client,
+    campaigns: list[str],
+    start: dt.date,
+    end: dt.date,
+    start_at: dt.datetime,
+    end_at: dt.datetime,
+) -> dict[dt.date, dict[str, int]]:
+    """Fetch all campaign x metric daily sums in a single CloudWatch GetMetricData call."""
+    queries = []
+    id_to_key: dict[str, str] = {}
+    for c_idx, camp in enumerate(campaigns):
+        for m_idx, (metric, key) in enumerate(_METRIC_KEYS.items()):
+            qid = f"m_{c_idx}_{m_idx}"
+            id_to_key[qid] = key
+            queries.append(
+                {
+                    "Id": qid,
+                    "MetricStat": {
+                        "Metric": {
+                            "Namespace": "AWS/SES",
+                            "MetricName": metric,
+                            "Dimensions": [{"Name": "campaign", "Value": camp}],
+                        },
+                        "Period": 86400,
+                        "Stat": "Sum",
+                    },
+                    "ReturnData": True,
+                }
+            )
+    days: dict[dt.date, dict[str, int]] = {}
+    for offset in range(0, len(queries), 500):
+        chunk = queries[offset : offset + 500]
+        paginator = client.get_paginator("get_metric_data")
+        for page in paginator.paginate(
+            MetricDataQueries=chunk,
+            StartTime=start_at,
+            EndTime=end_at,
+        ):
+            for res in page.get("MetricDataResults", []):
+                key = id_to_key.get(res.get("Id", ""))
+                if not key:
+                    continue
+                for stamp, val in zip(res.get("Timestamps", []), res.get("Values", [])):
+                    if stamp.tzinfo is None:
+                        stamp = stamp.replace(tzinfo=dt.UTC)
+                    day = stamp.astimezone(dt.UTC).date()
+                    if day < start or day > end:
+                        continue
+                    bucket = days.setdefault(day, _blank())
+                    bucket[key] += int(val or 0)
     return days
 
 
@@ -124,19 +178,28 @@ def _fetch(start: dt.date, end: dt.date, campaign_name: str | None = None) -> di
                 end_at,
             )
         if not days:
-            for camp in _discover_campaign_dimensions(client):
-                camp_days = _query_daily_dimensions(
-                    client,
-                    [{"Name": "campaign", "Value": camp}],
-                    start,
-                    end,
-                    start_at,
-                    end_at,
-                )
-                for day, counts in camp_days.items():
-                    bucket = days.setdefault(day, _blank())
-                    for k, v in counts.items():
-                        bucket[k] += v
+            camps = _discover_campaign_dimensions(client)
+            if camps and hasattr(client, "get_metric_data"):
+                try:
+                    days = _query_daily_batch_get_metric_data(
+                        client, camps, start, end, start_at, end_at
+                    )
+                except Exception:
+                    days = {}
+            if not days:
+                for camp in camps:
+                    camp_days = _query_daily_dimensions(
+                        client,
+                        [{"Name": "campaign", "Value": camp}],
+                        start,
+                        end,
+                        start_at,
+                        end_at,
+                    )
+                    for day, counts in camp_days.items():
+                        bucket = days.setdefault(day, _blank())
+                        for k, v in counts.items():
+                            bucket[k] += v
     except ClientError as exc:
         code = exc.response.get("Error", {}).get("Code", "ClientError")
         logger.warning("SES CloudWatch stats unavailable (%s)", code)

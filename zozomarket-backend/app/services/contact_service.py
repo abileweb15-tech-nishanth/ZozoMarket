@@ -66,6 +66,70 @@ async def tag_counts(session: AsyncSession) -> list[tuple[str, int]]:
     return [(name, count) for name, count in rows.all()]
 
 
+async def list_tags_detailed(session: AsyncSession) -> list[tuple[Tag, int]]:
+    rows = await session.execute(
+        select(Tag, func.count(contact_tags.c.contact_id))
+        .outerjoin(contact_tags, contact_tags.c.tag_id == Tag.id)
+        .group_by(Tag.id)
+        .order_by(func.count(contact_tags.c.contact_id).desc(), Tag.name)
+    )
+    return [(tag, count) for tag, count in rows.all()]
+
+
+async def create_tag(
+    session: AsyncSession, *, name: str, color: str = "#4f46e5", description: str = ""
+) -> tuple[Tag, int]:
+    clean = name.strip()[:64]
+    existing = await session.scalar(select(Tag).where(func.lower(Tag.name) == clean.lower()))
+    if existing:
+        raise ConflictError(f"Tag '{existing.name}' already exists")
+    tag = Tag(name=clean, color=color.strip() or "#4f46e5", description=description.strip()[:300])
+    session.add(tag)
+    await session.commit()
+    return tag, 0
+
+
+async def update_tag(
+    session: AsyncSession,
+    tag_id: str,
+    *,
+    name: str | None = None,
+    color: str | None = None,
+    description: str | None = None,
+) -> tuple[Tag, int]:
+    tag = await session.get(Tag, tag_id)
+    if tag is None:
+        raise NotFoundError(f"Tag {tag_id} not found")
+    if name is not None:
+        clean = name.strip()[:64]
+        dup = await session.scalar(
+            select(Tag).where(func.lower(Tag.name) == clean.lower(), Tag.id != tag_id)
+        )
+        if dup:
+            raise ConflictError(f"Tag '{dup.name}' already exists")
+        tag.name = clean
+    if color is not None:
+        tag.color = color.strip() or "#4f46e5"
+    if description is not None:
+        tag.description = description.strip()[:300]
+    await session.commit()
+    count = (
+        await session.scalar(
+            select(func.count(contact_tags.c.contact_id)).where(contact_tags.c.tag_id == tag.id)
+        )
+        or 0
+    )
+    return tag, count
+
+
+async def delete_tag(session: AsyncSession, tag_id: str) -> None:
+    tag = await session.get(Tag, tag_id)
+    if tag is None:
+        raise NotFoundError(f"Tag {tag_id} not found")
+    await session.delete(tag)
+    await session.commit()
+
+
 # --- Queries -----------------------------------------------------------------------
 
 
@@ -190,7 +254,12 @@ async def create_contact(
 
 
 async def _fire_contact_events(
-    session: AsyncSession, contact: Contact, added_tags: Sequence[str], *, newly_subscribed: bool
+    session: AsyncSession,
+    contact: Contact,
+    added_tags: Sequence[str],
+    *,
+    newly_subscribed: bool,
+    removed_tags: Sequence[str] = (),
 ) -> None:
     if contact.status is not SubscriptionStatus.SUBSCRIBED:
         return
@@ -198,6 +267,8 @@ async def _fire_contact_events(
         await automation_service.handle_event(session, TriggerType.CONTACT_SUBSCRIBED, contact)
     for tag in added_tags:
         await automation_service.handle_event(session, TriggerType.TAG_ADDED, contact, {"tag": tag})
+    for tag in removed_tags:
+        await automation_service.handle_event(session, TriggerType.TAG_REMOVED, contact, {"tag": tag})
 
 
 async def update_contact(session: AsyncSession, contact_id: str, data: ContactUpdate) -> Contact:
@@ -226,6 +297,7 @@ async def update_contact(session: AsyncSession, contact_id: str, data: ContactUp
         contact,
         [t for t in contact.tag_names if t not in previous_tags],
         newly_subscribed=not was_subscribed,
+        removed_tags=[t for t in previous_tags if t not in set(contact.tag_names)],
     )
     await session.commit()
     return contact

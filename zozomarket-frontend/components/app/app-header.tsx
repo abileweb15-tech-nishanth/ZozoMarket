@@ -3,8 +3,7 @@
 import Link from 'next/link'
 import { usePathname, useRouter } from 'next/navigation'
 import { useEffect, useState } from 'react'
-import { ChevronRight, CircleHelp, Menu, PanelLeft, PanelLeftClose } from 'lucide-react'
-import { toast } from 'sonner'
+import { BookOpen, ChevronRight, CircleHelp, Menu, PanelLeft, PanelLeftClose } from 'lucide-react'
 import { Button } from '@/components/ui/button'
 import {
   DropdownMenu, DropdownMenuContent, DropdownMenuItem, DropdownMenuLabel, DropdownMenuSeparator, DropdownMenuTrigger, DropdownMenuGroup,
@@ -73,9 +72,22 @@ export function AppHeader() {
         <span className="hidden max-w-40 truncate text-sm font-medium sm:inline">{user?.workspaceName ?? 'Workspace'}</span>
 
         <ThemeToggle />
-        <Button variant="ghost" size="icon" aria-label="Help" onClick={() => toast.info('Help center is currently not available.')}>
-          <CircleHelp />
-        </Button>
+        <Link href="/documentation" target="_blank" rel="noopener noreferrer">
+          <Button variant="outline" size="sm" className="hidden h-8 gap-1.5 px-2.5 text-xs sm:inline-flex">
+            <BookOpen className="size-3.5" />
+            Docs
+          </Button>
+        </Link>
+        <Link href="/documentation" target="_blank" rel="noopener noreferrer" aria-label="Help & Documentation" title="Documentation" className="sm:hidden">
+          <Button variant="ghost" size="icon" aria-label="Help & Documentation">
+            <CircleHelp />
+          </Button>
+        </Link>
+        <Link href="/documentation" target="_blank" rel="noopener noreferrer" aria-label="Open Documentation" title="Open Documentation" className="hidden sm:inline-flex">
+          <Button variant="ghost" size="icon" aria-label="Help & Documentation">
+            <CircleHelp />
+          </Button>
+        </Link>
 
         <DropdownMenu>
           <DropdownMenuTrigger render={<button type="button" aria-label="Account menu" className="flex size-8 items-center justify-center rounded-full bg-accent text-xs font-semibold text-accent-foreground focus-visible:outline-2 focus-visible:outline-ring" />}>

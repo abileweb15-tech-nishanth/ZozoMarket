@@ -17,20 +17,34 @@ export type AuthSession = {
 const ACCESS = 'zozo.accessToken'
 const REFRESH = 'zozo.refreshToken'
 const USER = 'zozo.user'
+const LAST_ACTIVE = 'zozo.lastActive'
+
+function clearLegacyLocalStorage() {
+  if (typeof window === 'undefined') return
+  try {
+    window.localStorage.removeItem(ACCESS)
+    window.localStorage.removeItem(REFRESH)
+    window.localStorage.removeItem(USER)
+    window.localStorage.removeItem(LAST_ACTIVE)
+  } catch {
+    // Ignore storage access restrictions
+  }
+}
 
 export function getAccessToken() {
   if (typeof window === 'undefined') return null
-  return localStorage.getItem(ACCESS)
+  clearLegacyLocalStorage()
+  return window.sessionStorage.getItem(ACCESS)
 }
 
 export function getRefreshToken() {
   if (typeof window === 'undefined') return null
-  return localStorage.getItem(REFRESH)
+  return window.sessionStorage.getItem(REFRESH)
 }
 
 export function loadUser(): SessionUser | null {
   if (typeof window === 'undefined') return null
-  const raw = localStorage.getItem(USER)
+  const raw = window.sessionStorage.getItem(USER)
   if (!raw) return null
   try {
     return JSON.parse(raw) as SessionUser
@@ -39,16 +53,40 @@ export function loadUser(): SessionUser | null {
   }
 }
 
+export function touchSessionActivity() {
+  if (typeof window === 'undefined') return
+  try {
+    window.sessionStorage.setItem(LAST_ACTIVE, String(Date.now()))
+  } catch {
+    // Ignore storage access restrictions
+  }
+}
+
+export function isSessionExpired(idleMinutes: number): boolean {
+  if (typeof window === 'undefined' || idleMinutes <= 0) return false
+  const raw = window.sessionStorage.getItem(LAST_ACTIVE)
+  if (!raw) return false
+  const last = Number(raw)
+  if (!Number.isFinite(last)) return false
+  return Date.now() - last > idleMinutes * 60_000
+}
+
 export function saveSession(session: AuthSession) {
-  localStorage.setItem(ACCESS, session.accessToken)
-  localStorage.setItem(REFRESH, session.refreshToken)
-  localStorage.setItem(USER, JSON.stringify(session.user))
+  if (typeof window === 'undefined') return
+  clearLegacyLocalStorage()
+  window.sessionStorage.setItem(ACCESS, session.accessToken)
+  window.sessionStorage.setItem(REFRESH, session.refreshToken)
+  window.sessionStorage.setItem(USER, JSON.stringify(session.user))
+  window.sessionStorage.setItem(LAST_ACTIVE, String(Date.now()))
   window.dispatchEvent(new Event('zozo-session'))
 }
 
 export function clearSession() {
-  localStorage.removeItem(ACCESS)
-  localStorage.removeItem(REFRESH)
-  localStorage.removeItem(USER)
+  if (typeof window === 'undefined') return
+  clearLegacyLocalStorage()
+  window.sessionStorage.removeItem(ACCESS)
+  window.sessionStorage.removeItem(REFRESH)
+  window.sessionStorage.removeItem(USER)
+  window.sessionStorage.removeItem(LAST_ACTIVE)
   window.dispatchEvent(new Event('zozo-session'))
 }

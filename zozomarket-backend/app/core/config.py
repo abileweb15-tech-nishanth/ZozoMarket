@@ -48,6 +48,12 @@ class Settings(BaseSettings):
     # open the management API.
     API_KEYS: Annotated[list[str], NoDecode] = Field(default_factory=list)
     WEBHOOK_SECRET: SecretStr | None = None
+    RECAPTCHA_ENABLED: bool = False
+    RECAPTCHA_VERSION: Literal["v2", "v3"] = "v2"
+    RECAPTCHA_SITE_KEY: str = ""
+    RECAPTCHA_SECRET_KEY: SecretStr | None = None
+    RECAPTCHA_MIN_SCORE: float = 0.5
+    SESSION_IDLE_MINUTES: int = 0
 
     # --- CORS ---
     CORS_ORIGINS: Annotated[list[str], NoDecode] = Field(
@@ -145,6 +151,14 @@ class Settings(BaseSettings):
                 raise ValueError("AUTO_CREATE_TABLES must be false in production")
             if "localhost" in self.PUBLIC_BASE_URL or "127.0.0.1" in self.PUBLIC_BASE_URL:
                 raise ValueError("PUBLIC_BASE_URL must be the public API address in production")
+            if self.RECAPTCHA_ENABLED and (
+                not self.RECAPTCHA_SITE_KEY.strip()
+                or self.RECAPTCHA_SECRET_KEY is None
+                or not self.RECAPTCHA_SECRET_KEY.get_secret_value().strip()
+            ):
+                raise ValueError(
+                    "RECAPTCHA_SITE_KEY and RECAPTCHA_SECRET_KEY must be set when RECAPTCHA_ENABLED is true"
+                )
         return self
 
     @property

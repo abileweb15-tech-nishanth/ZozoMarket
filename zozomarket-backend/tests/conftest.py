@@ -22,6 +22,9 @@ os.environ.update(
         "PUBLIC_BASE_URL": "http://testserver",
         "TASK_BACKEND": "inline",
         "SIGNUP_ENABLED": "true",
+        "RECAPTCHA_ENABLED": "false",
+        "RECAPTCHA_VERSION": "v2",
+        "RECAPTCHA_SITE_KEY": "",
     }
 )
 

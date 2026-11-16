@@ -223,4 +223,38 @@ def test_provision_aws_infrastructure_least_privilege_sender(monkeypatch):
         res.sqs_queue_url
         == "https://sqs.ap-southeast-2.amazonaws.com/998882071456/zozomarket-ses-events-queue"
     )
-    assert res.warnings == []
+    assert res.s3_bucket_name == ""
+    joined = " | ".join(res.warnings)
+    assert "SQS queue" in joined
+    assert "SNS topic" in joined
+    assert "SES configuration set" in joined
+    assert "S3 bucket" in joined
+    assert "AccessDenied" in joined
+
+
+def test_provision_aws_infrastructure_warns_when_bucket_missing_and_create_denied(monkeypatch):
+    from botocore.exceptions import ClientError
+
+    from app.services.aws_provisioner import provision_aws_infrastructure
+
+    class S3MissingCreateDenied:
+        def head_bucket(self, **kwargs):
+            raise ClientError({"Error": {"Code": "404", "Message": "Not Found"}}, "HeadBucket")
+
+        def create_bucket(self, **kwargs):
+            raise ClientError(
+                {"Error": {"Code": "AccessDenied", "Message": "Access Denied"}},
+                "CreateBucket",
+            )
+
+    def fake_client(service: str, **kwargs):
+        if service == "sts":
+            return type("FakeSts", (), {"get_caller_identity": lambda self: {"Account": "998882071456"}})()
+        if service == "s3":
+            return S3MissingCreateDenied()
+        raise ClientError({"Error": {"Code": "AccessDenied", "Message": "Access Denied"}}, service)
+
+    monkeypatch.setattr("boto3.client", fake_client)
+    res = provision_aws_infrastructure("AKIA...", "SECRET...", "ap-southeast-2", enable_s3_media=True)
+    assert res.s3_bucket_name == ""
+    assert any("S3 bucket" in w and "AccessDenied" in w for w in res.warnings)

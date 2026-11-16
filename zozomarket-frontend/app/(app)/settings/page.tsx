@@ -126,7 +126,12 @@ export default function SettingsPage() {
         setReplacingAccessKey(false)
         setReplacingSecretKey(false)
         if (saved.awsProvisioningWarnings && saved.awsProvisioningWarnings.length > 0) {
-          toast.success('AWS connection saved. Some optional resources could not be configured automatically.')
+          toast.warning(
+            saved.awsProvisioningWarnings.length === 1
+              ? saved.awsProvisioningWarnings[0]
+              : `AWS connection saved with ${saved.awsProvisioningWarnings.length} setup warnings. See details below.`,
+            { duration: 8000 },
+          )
         } else {
           toast.success('AWS connection & tracking infrastructure saved')
         }
@@ -351,6 +356,43 @@ export default function SettingsPage() {
                       }}
                     />
                   </Field>
+
+                  <div className="rounded-xl border border-border bg-muted/30 p-4">
+                    <h3 className="text-xs font-semibold tracking-wider text-muted-foreground uppercase">
+                      How Brand Settings Apply
+                    </h3>
+                    <ul className="mt-2 space-y-1 text-xs text-muted-foreground">
+                      <li>• <strong>Primary Brand Color</strong> sets the default CTA button fill, promo highlights, and link accent in new emails and forms.</li>
+                      <li>• <strong>Default Font</strong> sets the Global Style font family for new templates and campaigns.</li>
+                      <li>• <strong>Workspace Logo</strong> automatically populates header logo blocks on new templates, and can be synced onto open drafts via <em>Global Style → Apply Brand Defaults</em> in the Email Builder.</li>
+                    </ul>
+                    <div
+                      className="mt-4 overflow-hidden rounded-lg border border-border bg-background p-4 text-center"
+                      style={{ fontFamily: workspace.font }}
+                    >
+                      {workspace.logoUrl ? (
+                        <img
+                          src={workspace.logoUrl}
+                          alt="Brand preview logo"
+                          className="mx-auto mb-3 h-8 w-auto object-contain"
+                        />
+                      ) : (
+                        <p className="mb-2 text-sm font-bold" style={{ color: workspace.brandColor }}>
+                          {workspace.name || 'ZozoMarket'}
+                        </p>
+                      )}
+                      <p className="text-xs text-muted-foreground">
+                        Preview email body copy using <span className="font-medium text-foreground">{workspace.font.split(',')[0]}</span> and{' '}
+                        <span className="underline" style={{ color: workspace.brandColor }}>accent links</span>.
+                      </p>
+                      <span
+                        className="mt-3 inline-block rounded-md px-4 py-1.5 text-xs font-semibold text-white"
+                        style={{ backgroundColor: workspace.brandColor }}
+                      >
+                        Sample CTA Button
+                      </span>
+                    </div>
+                  </div>
                 </div>
               </div>
             )}
@@ -766,16 +808,30 @@ export default function SettingsPage() {
                             className="mt-1 truncate font-mono font-medium text-foreground"
                             title={
                               workspace.awsS3MediaEnabled
-                                ? workspace.s3BucketName || 'Auto-created S3 bucket on save'
+                                ? workspace.s3BucketName ||
+                                  'S3 bucket not verified/created (using Inline MIME fallback)'
                                 : 'Local Storage + Inline MIME (CID)'
                             }
                           >
                             {workspace.awsS3MediaEnabled
-                              ? workspace.s3BucketName || 'S3 (Auto-created on save)'
+                              ? workspace.s3BucketName || 'Not created (Inline MIME active)'
                               : 'Inline MIME (CID)'}
                           </p>
                         </div>
                       </div>
+                      {workspace.awsProvisioningWarnings &&
+                        workspace.awsProvisioningWarnings.length > 0 && (
+                          <div className="mt-3 space-y-1.5 rounded-md border border-amber-500/40 bg-amber-500/10 p-3 text-xs text-amber-800 dark:text-amber-200">
+                            <p className="font-semibold">
+                              Missing AWS Resources / Permissions ({workspace.awsProvisioningWarnings.length}):
+                            </p>
+                            <ul className="list-disc space-y-1 pl-4">
+                              {workspace.awsProvisioningWarnings.map((warn, idx) => (
+                                <li key={idx} className="break-words">{warn}</li>
+                              ))}
+                            </ul>
+                          </div>
+                        )}
                     </div>
                   </div>
                 </div>

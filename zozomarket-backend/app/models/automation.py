@@ -19,7 +19,10 @@ class AutomationStatus(StrEnum):
 class TriggerType(StrEnum):
     CONTACT_SUBSCRIBED = "contact_subscribed"
     TAG_ADDED = "tag_added"
+    TAG_REMOVED = "tag_removed"
+    LIST_ADDED = "list_added"
     FORM_SUBMITTED = "form_submitted"
+    LINK_CLICKED = "link_clicked"
     ORDER_COMPLETED = "order_completed"
     CART_ABANDONED = "cart_abandoned"
     FORM_ABANDONED = "form_abandoned"
@@ -34,6 +37,7 @@ class NodeKind(StrEnum):
     EMAIL = "Email"
     ADD_TAG = "Add tag"
     REMOVE_TAG = "Remove tag"
+    UPDATE_FIELD = "Update field"
     GOAL = "Goal"
     END = "End"
 

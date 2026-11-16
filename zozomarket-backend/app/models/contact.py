@@ -28,6 +28,8 @@ class Tag(UUIDMixin, WorkspaceMixin, Base):
     __table_args__ = (UniqueConstraint("workspace_id", "name"),)
 
     name: Mapped[str] = mapped_column(String(64), nullable=False)
+    color: Mapped[str] = mapped_column(String(32), default="#4f46e5", nullable=False)
+    description: Mapped[str] = mapped_column(String(300), default="", nullable=False)
 
 
 class Contact(UUIDMixin, WorkspaceMixin, TimestampMixin, Base):

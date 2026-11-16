@@ -2,11 +2,15 @@
 
 Merge tags use `{{ name }}` syntax and are substituted with HTML-escaped values via a
 regex — deliberately not a template engine, so user content can never execute code.
+Inline rich text inside builder blocks is passed through a strict allowlist HTML
+sanitizer so safe inline links/formatting work without introducing XSS.
 """
 
 import html as html_lib
 import re
+import urllib.parse
 from collections.abc import Mapping, Sequence
+from html.parser import HTMLParser
 from typing import Any
 
 from sqlalchemy import func, select
@@ -19,14 +23,16 @@ from app.services.query import ilike, paginate
 
 MERGE_TAG = re.compile(r"\{\{\s*([a-zA-Z_][a-zA-Z0-9_.]*)\s*\}\}")
 _COLOR = re.compile(r"^(#[0-9a-fA-F]{3,8}|[a-zA-Z]{3,20})$")
-_FONT = re.compile(r"^[A-Za-z0-9 ,\-]{1,64}$")
-_SAFE_URL = re.compile(r"^(https?://|mailto:|/|\{\{)", re.IGNORECASE)
+_FONT = re.compile(r"^[A-Za-z0-9 ,\-']{1,64}$")
+_SAFE_URL = re.compile(r"^(https?://|mailto:|tel:|/|#|\{\{)", re.IGNORECASE)
+_SAFE_CSS_VALUE = re.compile(r"^[#a-zA-Z0-9 ,.%()-]{1,80}$")
 
 SAMPLE_VARIABLES: dict[str, str] = {
     "first_name": "Alex",
     "last_name": "Morgan",
     "name": "Alex Morgan",
     "email": "alex@example.com",
+    "company_name": "ZozoMarket",
     "unsubscribe_url": "#unsubscribe",
     "preferences_url": "#preferences",
 }
@@ -44,10 +50,43 @@ _TAG_ALIASES: dict[str, str] = {
     "email": "email",
     "emailaddress": "email",
     "email_address": "email",
+    "companyname": "company_name",
+    "company_name": "company_name",
     "unsubscribeurl": "unsubscribe_url",
     "unsubscribe_url": "unsubscribe_url",
     "preferencesurl": "preferences_url",
     "preferences_url": "preferences_url",
+}
+
+_ALLOWED_INLINE_TAGS = frozenset(
+    {"a", "b", "strong", "i", "em", "u", "s", "span", "br", "p", "ul", "ol", "li"}
+)
+_VOID_INLINE_TAGS = frozenset({"br"})
+_DROP_CONTENT_TAGS = frozenset({"script", "style", "iframe", "object", "embed", "noscript"})
+_ALLOWED_CSS_PROPS = frozenset(
+    {"color", "background-color", "font-weight", "font-style", "text-decoration"}
+)
+
+_COLUMN_WIDTHS: dict[str, list[int]] = {
+    "50-50": [50, 50],
+    "60-40": [60, 40],
+    "40-60": [40, 60],
+    "33-33-33": [33, 34, 33],
+    "25-75": [25, 75],
+    "75-25": [75, 25],
+}
+
+_SOCIAL_BRANDS: dict[str, tuple[str, str]] = {
+    "instagram": ("#E1306C", "IG"),
+    "facebook": ("#1877F2", "FB"),
+    "x": ("#111827", "X"),
+    "linkedin": ("#0A66C2", "IN"),
+    "youtube": ("#FF0000", "YT"),
+    "tiktok": ("#111827", "TT"),
+    "pinterest": ("#E60023", "PI"),
+    "discord": ("#5865F2", "DC"),
+    "website": ("#4F46E5", "WEB"),
+    "email": ("#0D9488", "@"),
 }
 
 
@@ -134,17 +173,136 @@ def html_to_text(markup: str) -> str:
     return re.sub(r"\n\s*\n+", "\n\n", text).strip()
 
 
+# --- Safe HTML sanitization ----------------------------------------------------
+
+
+def _sanitize_css_style(raw: str) -> str:
+    kept: list[str] = []
+    for decl in raw.split(";"):
+        if ":" not in decl:
+            continue
+        prop, val = decl.split(":", 1)
+        prop_clean = prop.strip().lower()
+        val_clean = val.strip()
+        lowered = val_clean.lower()
+        if (
+            prop_clean in _ALLOWED_CSS_PROPS
+            and _SAFE_CSS_VALUE.match(val_clean)
+            and "url(" not in lowered
+            and "expression" not in lowered
+        ):
+            kept.append(f"{prop_clean}:{val_clean}")
+    return ";".join(kept)
+
+
+class _RichTextSanitizer(HTMLParser):
+    """Strict allowlist HTML serializer for safe inline formatting and links."""
+
+    def __init__(self, *, link_color: str = "#4f46e5") -> None:
+        super().__init__(convert_charrefs=True)
+        self.link_color = link_color
+        self.parts: list[str] = []
+        self.open_tags: list[str] = []
+        self.drop_depth = 0
+
+    def handle_starttag(self, tag: str, attrs: list[tuple[str, str | None]]) -> None:
+        tag_l = tag.lower()
+        if tag_l in _DROP_CONTENT_TAGS:
+            self.drop_depth += 1
+            return
+        if self.drop_depth > 0 or tag_l not in _ALLOWED_INLINE_TAGS:
+            return
+        attr_map = {k.lower(): v or "" for k, v in attrs}
+        rendered_attrs: list[str] = []
+        if tag_l == "a":
+            href = _url(attr_map.get("href"))
+            rendered_attrs.append(f'href="{href}"')
+            target = attr_map.get("target")
+            if target in ("_blank", "_self"):
+                rendered_attrs.append(f'target="{target}"')
+                if target == "_blank":
+                    rendered_attrs.append('rel="noopener noreferrer"')
+            title = attr_map.get("title", "").strip()
+            if title:
+                rendered_attrs.append(f'title="{html_lib.escape(title[:200], quote=True)}"')
+            style = _sanitize_css_style(attr_map.get("style", ""))
+            if "color:" not in style.lower():
+                style = (f"color:{self.link_color};" + style).strip(";")
+            if "text-decoration:" not in style.lower():
+                style = (f"{style};text-decoration:underline").strip(";")
+            rendered_attrs.append(f'style="{html_lib.escape(style, quote=True)}"')
+        elif "style" in attr_map:
+            style = _sanitize_css_style(attr_map["style"])
+            if style:
+                rendered_attrs.append(f'style="{html_lib.escape(style, quote=True)}"')
+
+        attr_str = (" " + " ".join(rendered_attrs)) if rendered_attrs else ""
+        if tag_l in _VOID_INLINE_TAGS:
+            self.parts.append(f"<{tag_l}>")
+        else:
+            self.open_tags.append(tag_l)
+            self.parts.append(f"<{tag_l}{attr_str}>")
+
+    def handle_startendtag(self, tag: str, attrs: list[tuple[str, str | None]]) -> None:
+        tag_l = tag.lower()
+        if tag_l in _VOID_INLINE_TAGS and self.drop_depth == 0:
+            self.parts.append("<br>")
+
+    def handle_endtag(self, tag: str) -> None:
+        tag_l = tag.lower()
+        if tag_l in _DROP_CONTENT_TAGS:
+            if self.drop_depth > 0:
+                self.drop_depth -= 1
+            return
+        if self.drop_depth > 0 or tag_l not in _ALLOWED_INLINE_TAGS or tag_l in _VOID_INLINE_TAGS:
+            return
+        if tag_l in self.open_tags:
+            while self.open_tags:
+                top = self.open_tags.pop()
+                self.parts.append(f"</{top}>")
+                if top == tag_l:
+                    break
+
+    def handle_data(self, data: str) -> None:
+        if self.drop_depth > 0 or not data:
+            return
+        escaped = html_lib.escape(data, quote=False).replace("\r\n", "\n").replace("\n", "<br>")
+        self.parts.append(escaped)
+
+    def sanitize(self, value: str) -> str:
+        self.feed(value)
+        self.close()
+        while self.open_tags:
+            self.parts.append(f"</{self.open_tags.pop()}>")
+        return "".join(self.parts)
+
+
+def sanitize_rich_html(value: Any, *, link_color: str = "#4f46e5") -> str:
+    raw = str(value or "")
+    if not raw:
+        return ""
+    return _RichTextSanitizer(link_color=link_color).sanitize(raw)
+
+
 # --- Builder blocks → HTML ---------------------------------------------------------
 
 
+def _get(mapping: Mapping[str, Any], snake: str, camel: str, default: Any = None) -> Any:
+    if snake in mapping and mapping[snake] is not None:
+        return mapping[snake]
+    if camel in mapping and mapping[camel] is not None:
+        return mapping[camel]
+    return default
+
+
 def _color(value: Any, default: str) -> str:
-    value = str(value or "")
+    value = str(value or "").strip()
     return value if _COLOR.match(value) else default
 
 
-def _font(value: Any) -> str:
+def _font(value: Any, default: str = "Arial,Helvetica,sans-serif") -> str:
     value = str(value or "").strip()
-    return value if _FONT.match(value) else "Arial,Helvetica,sans-serif"
+    return value if _FONT.match(value) else default
 
 
 def _url(value: Any) -> str:
@@ -164,17 +322,295 @@ def _px(value: Any, default: int, low: int, high: int) -> int:
     return max(low, min(number, high))
 
 
-def _block_html(block: Mapping[str, Any]) -> str:
+def _resolve_global_style(
+    global_style: Mapping[str, Any] | None, workspace: Any = None
+) -> dict[str, Any]:
+    raw = dict(global_style or {})
+    ws_font = getattr(workspace, "font", None) if workspace else None
+    ws_color = getattr(workspace, "brand_color", None) if workspace else None
+    return {
+        "outer_bg": _color(_get(raw, "outer_bg", "outerBg"), "#f3f4f6"),
+        "content_bg": _color(_get(raw, "content_bg", "contentBg"), "#ffffff"),
+        "content_width": _px(_get(raw, "content_width", "contentWidth"), 600, 420, 760),
+        "font_family": _font(_get(raw, "font_family", "fontFamily") or ws_font),
+        "text_color": _color(_get(raw, "text_color", "textColor"), "#1f2937"),
+        "link_color": _color(_get(raw, "link_color", "linkColor") or ws_color, "#4f46e5"),
+        "content_padding": _px(_get(raw, "content_padding", "contentPadding"), 0, 0, 64),
+        "card_radius": _px(_get(raw, "card_radius", "cardRadius"), 8, 0, 32),
+    }
+
+
+def _button_href(block: Mapping[str, Any]) -> str:
+    action_type = _get(block, "action_type", "actionType", "url")
+    if action_type == "email":
+        to = str(_get(block, "mailto_email", "mailtoEmail", "") or "").strip()
+        if not to:
+            return "#"
+        params: dict[str, str] = {}
+        subj = str(_get(block, "mailto_subject", "mailtoSubject", "") or "").strip()
+        body = str(_get(block, "mailto_body", "mailtoBody", "") or "").strip()
+        if subj:
+            params["subject"] = subj
+        if body:
+            params["body"] = body
+        qs = f"?{urllib.parse.urlencode(params)}" if params else ""
+        return html_lib.escape(f"mailto:{to}{qs}", quote=True)
+    if action_type == "phone":
+        phone = re.sub(r"[^0-9+\-().]", "", str(_get(block, "phone_number", "phoneNumber", "") or ""))
+        return html_lib.escape(f"tel:{phone}", quote=True) if phone else "#"
+    return _url(block.get("link"))
+
+
+def _social_html(block: Mapping[str, Any], align: str, padding: int, bg: str, family: str) -> str:
+    items = _get(block, "social_items", "socialItems")
+    if not items:
+        return (
+            f'<tr><td style="padding:{padding}px;text-align:{align};background-color:{bg};'
+            f'font-family:{family};font-size:14px;color:{_color(block.get("color"), "#4b5563")};">'
+            f'{_text(block.get("text"))}</td></tr>'
+        )
+    theme = _get(block, "social_theme", "socialTheme", "brand")
+    shape = _get(block, "social_shape", "socialShape", "circle")
+    size = _px(_get(block, "social_size", "socialSize"), 32, 16, 56)
+    gap = _px(_get(block, "social_gap", "socialGap"), 10, 2, 32)
+    radius = (
+        f"{size}px"
+        if shape == "circle"
+        else "6px"
+        if shape == "rounded"
+        else "0px"
+    )
+
+    cells: list[str] = []
+    for item in items:
+        if not isinstance(item, Mapping):
+            continue
+        platform = str(item.get("platform") or "website").lower()
+        brand_hex, short_code = _SOCIAL_BRANDS.get(platform, ("#4f46e5", platform[:2].upper()))
+        href = _url(item.get("url") or "#")
+        label = html_lib.escape(str(item.get("label") or platform.capitalize()), quote=True)
+        if theme == "dark":
+            badge_bg, badge_fg, border = "#111827", "#ffffff", "none"
+        elif theme == "light":
+            badge_bg, badge_fg, border = "#f3f4f6", "#1f2937", "1px solid #d1d5db"
+        elif theme == "outline":
+            badge_bg, badge_fg, border = "transparent", brand_hex, f"1px solid {brand_hex}"
+        else:
+            badge_bg, badge_fg, border = brand_hex, "#ffffff", "none"
+
+        if shape == "plain":
+            badge_bg = "transparent"
+            badge_fg = brand_hex if theme in ("brand", "outline") else "#1f2937"
+            border = "none"
+
+        font_px = max(10, int(size * 0.36))
+        cells.append(
+            f'<td style="padding:0 {gap // 2}px;">'
+            f'<a href="{href}" title="{label}" target="_blank" rel="noopener noreferrer" '
+            f'style="display:inline-block;width:{size}px;height:{size}px;line-height:{size}px;'
+            f"text-align:center;background-color:{badge_bg};color:{badge_fg};border:{border};"
+            f'border-radius:{radius};font-family:{family};font-size:{font_px}px;font-weight:700;'
+            f'text-decoration:none;box-sizing:border-box;">{short_code}</a></td>'
+        )
+    table_align = "center" if align == "center" else align
+    return (
+        f'<tr><td style="padding:{padding}px;text-align:{align};background-color:{bg};">'
+        f'<table role="presentation" align="{table_align}" cellpadding="0" cellspacing="0" '
+        f'style="margin:{("0 auto" if align == "center" else ("0 0 0 auto" if align == "right" else "0"))};">'
+        f"<tr>{''.join(cells)}</tr></table></td></tr>"
+    )
+
+
+def _product_html(
+    block: Mapping[str, Any],
+    *,
+    align: str,
+    padding: int,
+    bg: str,
+    color: str,
+    size: int,
+    family: str,
+    link_color: str,
+) -> str:
+    meta = _get(block, "product_meta", "productMeta")
+    src = _url(block.get("image"))
+    width = _px(block.get("width"), 140, 40, 600)
+    if not isinstance(meta, Mapping):
+        text = _text(block.get("text"))
+        return (
+            f'<tr><td style="padding:{padding}px;text-align:left;color:{color};background-color:{bg};'
+            f'font-size:{size}px;font-family:{family};line-height:1.5;">'
+            f'<table role="presentation" cellpadding="0" cellspacing="0"><tr>'
+            f'<td style="padding-right:16px;"><img src="{src}" alt="" width="{width}" '
+            f'style="display:block;width:{width}px;max-width:100%;height:auto;border-radius:6px;"></td>'
+            f'<td style="font-weight:bold;">{text}</td></tr></table></td></tr>'
+        )
+
+    title = html_lib.escape(str(meta.get("title") or "Featured product"))
+    desc = sanitize_rich_html(meta.get("description") or "", link_color=link_color)
+    price = html_lib.escape(str(meta.get("price") or ""))
+    compare_at = html_lib.escape(str(_get(meta, "compare_at_price", "compareAtPrice", "") or ""))
+    badge = html_lib.escape(str(meta.get("badge") or ""))
+    cta_label = html_lib.escape(str(_get(meta, "cta_label", "ctaLabel", "Shop now") or "Shop now"))
+    cta_url = _url(_get(meta, "cta_url", "ctaUrl", "#"))
+    layout = meta.get("layout") if meta.get("layout") in ("horizontal", "vertical") else "horizontal"
+    border_color = _color(_get(meta, "border_color", "borderColor"), "#e5e7eb")
+    btn_color = _color(_get(meta, "button_color", "buttonColor"), link_color)
+    btn_text = _color(_get(meta, "button_text_color", "buttonTextColor"), "#ffffff")
+
+    badge_html = (
+        f'<span style="display:inline-block;padding:2px 8px;margin-bottom:6px;border-radius:999px;'
+        f'background-color:{btn_color}1a;color:{btn_color};font-size:11px;font-weight:700;">'
+        f"{badge}</span><br>"
+        if badge
+        else ""
+    )
+    price_html = ""
+    if price or compare_at:
+        old = (
+            f'<span style="color:#9ca3af;text-decoration:line-through;font-weight:400;margin-left:8px;'
+            f'font-size:13px;">{compare_at}</span>'
+            if compare_at
+            else ""
+        )
+        price_html = f'<div style="margin:6px 0 12px;font-size:16px;font-weight:700;color:{color};">{price}{old}</div>'
+
+    cta_html = (
+        f'<a href="{cta_url}" target="_blank" rel="noopener noreferrer" '
+        f'style="display:inline-block;padding:9px 18px;border-radius:6px;'
+        f'background-color:{btn_color};color:{btn_text};font-size:13px;font-weight:700;'
+        f'text-decoration:none;font-family:{family};">{cta_label}</a>'
+        if cta_label
+        else ""
+    )
+    info_html = (
+        f"{badge_html}"
+        f'<div style="font-size:{max(15, size)}px;font-weight:700;color:{color};margin-bottom:4px;">{title}</div>'
+        + (f'<div style="font-size:14px;color:#4b5563;line-height:1.5;margin-bottom:6px;">{desc}</div>' if desc else "")
+        + price_html
+        + cta_html
+    )
+    img_html = (
+        f'<img src="{src}" alt="{title}" width="{width}" '
+        f'style="display:block;width:{width}px;max-width:100%;height:auto;border-radius:6px;border:0;">'
+        if block.get("image")
+        else ""
+    )
+    if layout == "vertical":
+        inner = (
+            f'<table role="presentation" width="100%" cellpadding="0" cellspacing="0" '
+            f'style="border:1px solid {border_color};border-radius:8px;overflow:hidden;">'
+            + (f'<tr><td style="padding:16px 16px 0;text-align:{align};">{img_html}</td></tr>' if img_html else "")
+            + f'<tr><td style="padding:16px;text-align:{align};font-family:{family};">{info_html}</td></tr></table>'
+        )
+    else:
+        inner = (
+            f'<table role="presentation" width="100%" cellpadding="0" cellspacing="0" '
+            f'style="border:1px solid {border_color};border-radius:8px;overflow:hidden;"><tr>'
+            + (
+                f'<td class="zm-col-stack" width="38%" valign="top" style="padding:16px;">{img_html}</td>'
+                if img_html
+                else ""
+            )
+            + f'<td class="zm-col-stack" valign="top" style="padding:16px;text-align:left;font-family:{family};">{info_html}</td>'
+            "</tr></table>"
+        )
+    return f'<tr><td style="padding:{padding}px;background-color:{bg};">{inner}</td></tr>'
+
+
+def _banner_html(
+    block: Mapping[str, Any],
+    *,
+    align: str,
+    padding: int,
+    bg: str,
+    color: str,
+    size: int,
+    family: str,
+    link_color: str,
+) -> str:
+    meta = _get(block, "banner_meta", "bannerMeta")
+    if not isinstance(meta, Mapping):
+        text = sanitize_rich_html(block.get("text"), link_color=link_color)
+        return (
+            f'<tr><td style="padding:{padding}px;text-align:{align};color:{color};'
+            f'background-color:{bg};font-size:{size}px;font-family:{family};'
+            f'line-height:1.5;font-weight:bold;">{text}</td></tr>'
+        )
+    eyebrow = html_lib.escape(str(meta.get("eyebrow") or ""))
+    headline = html_lib.escape(str(meta.get("headline") or ""))
+    subtext = sanitize_rich_html(meta.get("subtext") or "", link_color=link_color)
+    coupon = html_lib.escape(str(_get(meta, "coupon_code", "couponCode", "") or ""))
+    show_coupon = bool(_get(meta, "show_coupon", "showCoupon", True))
+    cta_label = html_lib.escape(str(_get(meta, "cta_label", "ctaLabel", "") or ""))
+    cta_url = _url(_get(meta, "cta_url", "ctaUrl", "#"))
+    accent = _color(_get(meta, "accent_color", "accentColor"), bg if bg != "#ffffff" else "#4f46e5")
+    cta_color = _color(_get(meta, "cta_color", "ctaColor"), "#ffffff")
+
+    eyebrow_html = (
+        f'<div style="font-size:11px;font-weight:700;letter-spacing:0.08em;text-transform:uppercase;'
+        f'color:{color};opacity:0.9;margin-bottom:6px;">{eyebrow}</div>'
+        if eyebrow
+        else ""
+    )
+    headline_html = (
+        f'<div style="font-size:{max(20, size)}px;font-weight:700;color:{color};line-height:1.25;'
+        f'margin-bottom:8px;">{headline}</div>'
+        if headline
+        else ""
+    )
+    sub_html = (
+        f'<div style="font-size:14px;color:{color};opacity:0.95;line-height:1.5;margin-bottom:14px;">'
+        f"{subtext}</div>"
+        if subtext
+        else ""
+    )
+    coupon_html = (
+        f'<div style="display:inline-block;padding:6px 14px;margin:0 8px 10px 0;'
+        f'border:1px dashed {cta_color};border-radius:6px;font-family:monospace;font-size:14px;'
+        f'font-weight:700;color:{cta_color};letter-spacing:0.06em;">CODE: {coupon}</div>'
+        if (show_coupon and coupon)
+        else ""
+    )
+    btn_html = (
+        f'<a href="{cta_url}" target="_blank" rel="noopener noreferrer" '
+        f'style="display:inline-block;padding:10px 20px;border-radius:6px;'
+        f'background-color:{cta_color};color:{accent};font-size:14px;font-weight:700;'
+        f'text-decoration:none;font-family:{family};">{cta_label}</a>'
+        if cta_label
+        else ""
+    )
+    return (
+        f'<tr><td style="padding:{padding}px;background-color:{bg};text-align:{align};'
+        f'font-family:{family};">'
+        f'<table role="presentation" width="100%" cellpadding="0" cellspacing="0" '
+        f'style="background-color:{accent};border-radius:8px;">'
+        f'<tr><td style="padding:24px;text-align:{align};color:{color};font-family:{family};">'
+        f"{eyebrow_html}{headline_html}{sub_html}"
+        f"<div>{coupon_html}{btn_html}</div>"
+        "</td></tr></table></td></tr>"
+    )
+
+
+def _block_html(
+    block: Mapping[str, Any],
+    *,
+    gstyle: Mapping[str, Any] | None = None,
+    css_rules: list[str] | None = None,
+) -> str:
+    style = gstyle or _resolve_global_style(None)
     kind = block.get("type")
     align = block.get("align") if block.get("align") in ("left", "center", "right") else "center"
     size = max(8, min(int(block.get("size") or 15), 96))
     padding = max(
         0, min(int(block.get("padding") if block.get("padding") is not None else 16), 200)
     )
-    color = _color(block.get("color"), "#1f2937")
-    bg = _color(block.get("bg"), "#ffffff")
-    text = _text(block.get("text"))
-    family = _font(block.get("font"))
+    color = _color(block.get("color"), str(style["text_color"]))
+    bg = _color(block.get("bg"), str(style["content_bg"]))
+    raw_text = str(block.get("text") or "")
+    text = _text(raw_text)
+    link_color = str(style["link_color"])
+    family = _font(block.get("font") or style["font_family"])
     cell = (
         f"padding:{padding}px;text-align:{align};color:{color};background-color:{bg};"
         f"font-size:{size}px;font-family:{family};line-height:1.5;"
@@ -184,11 +620,11 @@ def _block_html(block: Mapping[str, Any]) -> str:
         return f'<tr><td style="height:{padding}px;line-height:{padding}px;">&nbsp;</td></tr>'
     if kind == "image":
         src = _url(block.get("image"))
-        width = _px(block.get("width"), 600, 40, 600)
+        width = _px(block.get("width"), 600, 40, 760)
         return (
             f'<tr><td style="padding:{padding}px;text-align:{align};background-color:{bg};">'
             f'<img src="{src}" alt="{text}" width="{width}" '
-            f'style="display:inline-block;width:{width}px;max-width:100%;height:auto;border:0;">'
+            f'style="display:inline-block;width:{width}px;max-width:100%;height:auto;border:0;border-radius:4px;">'
             "</td></tr>"
         )
     if kind == "logo" and block.get("image"):
@@ -200,13 +636,45 @@ def _block_html(block: Mapping[str, Any]) -> str:
             "</td></tr>"
         )
     if kind == "button":
-        btn_bg = bg if bg.lower() not in {"#fff", "#ffffff"} else "#4f46e5"
+        btn_bg = bg if bg.lower() not in {"#fff", "#ffffff"} else link_color
+        href = _button_href(block)
+        target = _get(block, "target", "target", "_blank")
+        target_attr = (
+            ' target="_blank" rel="noopener noreferrer"'
+            if target == "_blank" and _get(block, "action_type", "actionType", "url") == "url"
+            else ""
+        )
+        radius = _px(_get(block, "border_radius", "borderRadius"), 6, 0, 64)
+        px = _px(_get(block, "padding_x", "paddingX"), 22, 4, 80)
+        py = _px(_get(block, "padding_y", "paddingY"), 12, 2, 48)
+        bw = _px(_get(block, "border_width", "borderWidth"), 0, 0, 12)
+        bc = _color(_get(block, "border_color", "borderColor"), btn_bg)
+        border_css = f"border:{bw}px solid {bc};" if bw > 0 else "border:0;"
+        full_width = bool(_get(block, "full_width", "fullWidth", False))
+        display_css = "display:block;width:100%;box-sizing:border-box;text-align:center;" if full_width else "display:inline-block;"
+        fw = str(_get(block, "font_weight", "fontWeight", "700") or "700")
+        if fw not in ("400", "500", "600", "700"):
+            fw = "700"
+
+        raw_id = re.sub(r"[^a-zA-Z0-9_-]", "", str(block.get("id") or "btn")) or "btn"
+        btn_cls = f"zm-btn-{raw_id}"
+        hover_bg = _get(block, "hover_bg", "hoverBg")
+        hover_color = _get(block, "hover_color", "hoverColor")
+        if css_rules is not None and (hover_bg or hover_color):
+            decls = []
+            if hover_bg:
+                decls.append(f"background-color:{_color(hover_bg, btn_bg)} !important")
+            if hover_color:
+                decls.append(f"color:{_color(hover_color, color)} !important")
+            css_rules.append(f".{btn_cls}:hover {{ {';'.join(decls)}; }}")
+
+        outer_bg = style["content_bg"]
         return (
-            f'<tr><td style="padding:{padding}px;text-align:{align};background-color:#ffffff;'
+            f'<tr><td style="padding:{padding}px;text-align:{align};background-color:{outer_bg};'
             f'font-family:{family};">'
-            f'<a href="{_url(block.get("link"))}" '
-            f'style="display:inline-block;padding:12px 22px;border-radius:6px;'
-            f"background-color:{btn_bg};color:{color};font-weight:bold;text-decoration:none;"
+            f'<a class="{btn_cls}" href="{href}"{target_attr} '
+            f'style="{display_css}padding:{py}px {px}px;border-radius:{radius}px;{border_css}'
+            f"background-color:{btn_bg};color:{color};font-weight:{fw};text-decoration:none;"
             f'font-family:{family};font-size:{size}px;">{text}</a></td></tr>'
         )
     if kind == "divider":
@@ -215,38 +683,100 @@ def _block_html(block: Mapping[str, Any]) -> str:
             "</td></tr>"
         )
     if kind == "columns":
-        left, _, right = str(block.get("text") or "").partition("|")
-        col = "width:50%;vertical-align:top;padding:12px;background-color:#f3f4f6;"
+        nested_cols = block.get("columns")
+        gap = _px(_get(block, "column_gap", "columnGap"), 16, 0, 48)
+        stack = bool(_get(block, "stack_on_mobile", "stackOnMobile", True))
+        col_cls = ' class="zm-col-stack"' if stack else ""
+        if isinstance(nested_cols, list) and len(nested_cols) > 0:
+            layout_key = str(_get(block, "column_layout", "columnLayout") or "50-50")
+            default_widths = [100 // len(nested_cols)] * len(nested_cols)
+            widths = _COLUMN_WIDTHS.get(layout_key, default_widths)
+            if len(widths) != len(nested_cols):
+                widths = default_widths
+            tds: list[str] = []
+            for idx, col_blocks in enumerate(nested_cols):
+                col_w = widths[idx]
+                pad_left = 0 if idx == 0 else gap // 2
+                pad_right = 0 if idx == len(nested_cols) - 1 else gap // 2
+                child_rows = "".join(
+                    _block_html(child, gstyle=style, css_rules=css_rules)
+                    for child in (col_blocks if isinstance(col_blocks, list) else [])
+                )
+                if not child_rows:
+                    child_rows = '<tr><td style="padding:12px;">&nbsp;</td></tr>'
+                tds.append(
+                    f'<td{col_cls} width="{col_w}%" valign="top" '
+                    f'style="width:{col_w}%;vertical-align:top;padding:0 {pad_right}px 0 {pad_left}px;">'
+                    f'<table role="presentation" width="100%" cellpadding="0" cellspacing="0">{child_rows}</table>'
+                    "</td>"
+                )
+            return (
+                f'<tr><td style="padding:{padding}px;background-color:{bg};">'
+                f'<table role="presentation" width="100%" cellpadding="0" cellspacing="0">'
+                f"<tr>{''.join(tds)}</tr></table></td></tr>"
+            )
+        # Legacy pipe-separated two-column fallback
+        left, _, right = raw_text.partition("|")
+        col_style = f"width:50%;vertical-align:top;padding:12px;background-color:#f3f4f6;font-family:{family};"
         return (
             f'<tr><td style="{cell}"><table role="presentation" width="100%" cellpadding="0" '
-            f'cellspacing="8"><tr><td style="{col}">{_text(left)}</td>'
-            f'<td style="{col}">{_text(right)}</td></tr></table></td></tr>'
+            f'cellspacing="8"><tr><td{col_cls} style="{col_style}">{sanitize_rich_html(left, link_color=link_color)}</td>'
+            f'<td{col_cls} style="{col_style}">{sanitize_rich_html(right, link_color=link_color)}</td></tr></table></td></tr>'
         )
+    if kind == "social":
+        return _social_html(block, align, padding, bg, family)
     if kind == "product":
-        src = _url(block.get("image"))
-        width = _px(block.get("width"), 80, 40, 240)
-        return (
-            f'<tr><td style="{cell}text-align:left;"><table role="presentation" cellpadding="0" '
-            f'cellspacing="0"><tr><td style="padding-right:16px;"><img src="{src}" alt="" '
-            f'width="{width}" style="display:block;width:{width}px;max-width:100%;height:auto;'
-            f'border-radius:6px;"></td>'
-            f'<td style="font-weight:bold;">{text}</td></tr></table></td></tr>'
+        return _product_html(
+            block,
+            align=align,
+            padding=padding,
+            bg=bg,
+            color=color,
+            size=size,
+            family=family,
+            link_color=link_color,
+        )
+    if kind == "banner":
+        return _banner_html(
+            block,
+            align=align,
+            padding=padding,
+            bg=bg,
+            color=color,
+            size=size,
+            family=family,
+            link_color=link_color,
         )
     if kind == "heading":
+        safe_heading = sanitize_rich_html(raw_text, link_color=link_color)
         return (
-            f'<tr><td style="{cell}"><h2 style="margin:0;font-size:{size}px;">{text}</h2></td></tr>'
+            f'<tr><td style="{cell}"><h2 style="margin:0;font-size:{size}px;line-height:1.25;">'
+            f"{safe_heading}</h2></td></tr>"
         )
+    if kind == "paragraph":
+        safe_body = sanitize_rich_html(raw_text, link_color=link_color)
+        return f'<tr><td style="{cell}">{safe_body}</td></tr>'
     if kind == "footer":
-        link = (
-            '<a href="{{unsubscribe_url}}" style="color:#6b7280;text-decoration:underline;">'
-            "Unsubscribe</a>"
+        show_unsub = bool(_get(block, "show_unsubscribe", "showUnsubscribe", True))
+        unsub_label = html_lib.escape(
+            str(_get(block, "unsubscribe_text", "unsubscribeText", "Unsubscribe") or "Unsubscribe")
         )
-        if "unsubscribe_url" in str(block.get("text") or ""):
-            body = re.sub(r"\{\{\s*unsubscribe_url\s*\}\}", link, text)
+        safe_footer = sanitize_rich_html(raw_text, link_color="#6b7280")
+        link_html = (
+            f'<a href="{{{{unsubscribe_url}}}}" style="color:#6b7280;text-decoration:underline;">'
+            f"{unsub_label}</a>"
+        )
+        if "unsubscribe_url" in raw_text:
+            if re.search(r'href=["\'][^"\']*unsubscribe_url[^"\']*["\']', safe_footer, re.IGNORECASE):
+                body = safe_footer
+            else:
+                body = re.sub(r"\{\{\s*unsubscribe_url\s*\}\}", link_html, safe_footer)
+        elif show_unsub:
+            body = f"{safe_footer}<br>{link_html}" if safe_footer else link_html
         else:
-            body = f"{text}<br>{link}"
+            body = safe_footer
         return f'<tr><td style="{cell}">{body}</td></tr>'
-    weight = "font-weight:bold;" if kind in ("logo", "banner") else ""
+    weight = "font-weight:bold;" if kind == "logo" else ""
     return f'<tr><td style="{cell}{weight}">{text}</td></tr>'
 
 
@@ -308,20 +838,41 @@ def brand_blocks(blocks: Sequence[Mapping[str, Any]], workspace: Any) -> list[di
     return branded
 
 
-def render_blocks(blocks: Sequence[Mapping[str, Any]], preheader: str = "") -> str:
-    rendered = [_block_html(b) for b in blocks]
+def render_blocks(
+    blocks: Sequence[Mapping[str, Any]],
+    preheader: str = "",
+    *,
+    global_style: Mapping[str, Any] | None = None,
+    workspace: Any = None,
+) -> str:
+    style = _resolve_global_style(global_style, workspace)
+    css_rules: list[str] = [
+        "@media only screen and (max-width:600px){"
+        ".zm-col-stack{display:block !important;width:100% !important;"
+        "padding-left:0 !important;padding-right:0 !important;box-sizing:border-box !important;}"
+        "}"
+    ]
+    rendered = [_block_html(b, gstyle=style, css_rules=css_rules) for b in blocks]
     if not any("unsubscribe_url" in row for row in rendered):
         rendered.append(_unsubscribe_row())
     rows = "\n".join(rendered)
     hidden = _preheader_div(preheader) if preheader else ""
+    style_tag = f"<style>{''.join(css_rules)}</style>"
+    width = style["content_width"]
+    outer_bg = style["outer_bg"]
+    content_bg = style["content_bg"]
+    content_pad = style["content_padding"]
+    card_radius = style["card_radius"]
+    radius_css = f"border-radius:{card_radius}px;overflow:hidden;" if card_radius > 0 else ""
     return (
         '<!DOCTYPE html><html><head><meta charset="utf-8">'
-        '<meta name="viewport" content="width=device-width,initial-scale=1"></head>'
-        f'<body style="margin:0;padding:0;background-color:#f4f4f5;">{hidden}'
+        '<meta name="viewport" content="width=device-width,initial-scale=1">'
+        f"{style_tag}</head>"
+        f'<body style="margin:0;padding:0;background-color:{outer_bg};">{hidden}'
         '<table role="presentation" width="100%" cellpadding="0" cellspacing="0" '
-        'style="background-color:#f4f4f5;"><tr><td align="center" style="padding:24px 12px;">'
-        '<table role="presentation" width="600" cellpadding="0" cellspacing="0" '
-        'style="max-width:600px;width:100%;background-color:#ffffff;">'
+        f'style="background-color:{outer_bg};"><tr><td align="center" style="padding:24px 12px;">'
+        f'<table role="presentation" width="{width}" cellpadding="0" cellspacing="0" '
+        f'style="max-width:{width}px;width:100%;background-color:{content_bg};padding:{content_pad}px;{radius_css}">'
         f"{rows}</table></td></tr></table></body></html>"
     )
 
@@ -330,7 +881,15 @@ def render_blocks(blocks: Sequence[Mapping[str, Any]], preheader: str = "") -> s
 
 
 def _blocks(design: Sequence[Any] | None) -> list[dict[str, Any]]:
-    return [b if isinstance(b, dict) else b.model_dump() for b in design or []]
+    return [b if isinstance(b, dict) else b.model_dump(by_alias=True, exclude_none=True) for b in design or []]
+
+
+def _style_dict(global_style: Any) -> dict[str, Any]:
+    if global_style is None:
+        return {}
+    if isinstance(global_style, dict):
+        return global_style
+    return global_style.model_dump(by_alias=True, exclude_none=True)
 
 
 async def list_templates(
@@ -355,8 +914,11 @@ async def get_template(session: AsyncSession, template_id: str) -> EmailTemplate
 async def create_template(session: AsyncSession, data: TemplateCreate) -> EmailTemplate:
     values = data.model_dump()
     values["design"] = _blocks(data.design)
+    values["global_style"] = _style_dict(data.global_style)
     if values["design"] and not values["html"]:
-        values["html"] = render_blocks(values["design"], data.preheader)
+        values["html"] = render_blocks(
+            values["design"], data.preheader, global_style=values["global_style"]
+        )
     template = EmailTemplate(**values)
     session.add(template)
     await session.commit()
@@ -370,14 +932,18 @@ async def update_template(
     changes = data.model_dump(exclude_unset=True)
     if "design" in changes:
         changes["design"] = _blocks(data.design)
+    if "global_style" in changes:
+        changes["global_style"] = _style_dict(data.global_style)
     for key, value in changes.items():
         setattr(template, key, value)
     if (
-        ("design" in changes or "preheader" in changes)
+        ("design" in changes or "preheader" in changes or "global_style" in changes)
         and "html" not in changes
         and template.design
     ):
-        template.html = render_blocks(template.design, template.preheader)
+        template.html = render_blocks(
+            template.design, template.preheader, global_style=template.global_style
+        )
     await session.commit()
     return template
 
@@ -392,6 +958,7 @@ async def duplicate_template(session: AsyncSession, template_id: str) -> EmailTe
         preheader=src.preheader,
         html=src.html,
         design=list(src.design or []),
+        global_style=dict(src.global_style or {}),
     )
     session.add(copy)
     await session.commit()
@@ -416,4 +983,6 @@ async def category_counts(session: AsyncSession) -> list[tuple[str, int]]:
 def template_html(template: EmailTemplate) -> str:
     if template.html:
         return template.html
-    return render_blocks(template.design or [], template.preheader)
+    return render_blocks(
+        template.design or [], template.preheader, global_style=template.global_style
+    )

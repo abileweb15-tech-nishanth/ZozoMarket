@@ -27,7 +27,7 @@ from app.models.contact import Contact
 from app.models.message import EmailMessage, MessageStatus
 from app.models.template import EmailTemplate
 from app.schemas.campaign import CampaignCreate, CampaignUpdate
-from app.services import analytics_service, contact_service, email_service
+from app.services import analytics_service, contact_service, email_service, template_service
 from app.services.query import ilike, paginate
 from app.services.template_service import (
     SAMPLE_VARIABLES,
@@ -105,8 +105,12 @@ async def _apply_template(session: AsyncSession, campaign: Campaign, template_id
     if template is None:
         raise NotFoundError(f"Template {template_id} not found")
     campaign.template_id = template.id
+    if not campaign.global_style and getattr(template, "global_style", None):
+        campaign.global_style = dict(template.global_style)
     if not campaign.html:
-        campaign.html = template.html or render_blocks(template.design or [], template.preheader)
+        campaign.html = template.html or render_blocks(
+            template.design or [], template.preheader, global_style=template.global_style
+        )
     if not campaign.design:
         campaign.design = list(template.design or [])
     campaign.subject = campaign.subject or template.subject
@@ -115,7 +119,9 @@ async def _apply_template(session: AsyncSession, campaign: Campaign, template_id
 
 def _sync_html(campaign: Campaign, html_explicit: bool) -> None:
     if campaign.design and not html_explicit:
-        campaign.html = render_blocks(campaign.design, campaign.preheader)
+        campaign.html = render_blocks(
+            campaign.design, campaign.preheader, global_style=campaign.global_style
+        )
 
 
 def _assert_sendable(campaign: Campaign) -> None:
@@ -132,6 +138,10 @@ def _assert_sendable(campaign: Campaign) -> None:
 
 async def create_campaign(session: AsyncSession, data: CampaignCreate) -> Campaign:
     values = data.model_dump(exclude={"scheduled_at", "template_id"}, exclude_none=True)
+    if data.design is not None:
+        values["design"] = template_service._blocks(data.design)
+    if data.global_style is not None:
+        values["global_style"] = template_service._style_dict(data.global_style)
     campaign = Campaign(**values)
     campaign.subject = campaign.subject or ""
     campaign.preheader = campaign.preheader or ""
@@ -159,11 +169,15 @@ async def update_campaign(
     if campaign.status not in EDITABLE_STATUSES:
         raise InvalidStateError(f"Cannot edit a campaign in status {campaign.status.value}")
     changes = data.model_dump(exclude_unset=True)
+    if "design" in changes:
+        changes["design"] = template_service._blocks(data.design)
+    if "global_style" in changes:
+        changes["global_style"] = template_service._style_dict(data.global_style)
     template_id = changes.pop("template_id", None)
     for key, value in changes.items():
         if value is not None:
             setattr(campaign, key, value)
-    if "design" in changes or "preheader" in changes:
+    if "design" in changes or "preheader" in changes or "global_style" in changes:
         _sync_html(campaign, html_explicit="html" in changes)
     if template_id:
         await _apply_template(session, campaign, template_id)
@@ -316,7 +330,12 @@ def campaign_tag_value(campaign: Campaign) -> str:
 def outbound_html(campaign: Campaign, workspace: Workspace | None) -> str:
     design = brand_blocks(campaign.design or [], workspace)
     if design:
-        return render_blocks(design, campaign.preheader)
+        return render_blocks(
+            design,
+            campaign.preheader,
+            global_style=campaign.global_style,
+            workspace=workspace,
+        )
     return ensure_preheader(campaign.html or "", campaign.preheader)
 
 

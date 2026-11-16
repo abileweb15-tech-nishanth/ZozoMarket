@@ -16,7 +16,7 @@ export type TreeNode = {
   no: TreeNode | null
 }
 
-export const STEP_KINDS = ['Email', 'Delay', 'Condition', 'Add tag', 'Remove tag', 'Goal', 'End'] as const
+export const STEP_KINDS = ['Email', 'Delay', 'Condition', 'Add tag', 'Remove tag', 'Update field', 'Goal', 'End'] as const
 export type StepKind = (typeof STEP_KINDS)[number]
 
 const newId = (): string => {
@@ -34,7 +34,7 @@ export function defaultStep(kind: StepKind | 'Trigger'): FlowNode {
   const config: Record<string, unknown> =
     kind === 'Delay' ? { amount: 1, unit: 'days' }
       : kind === 'Condition' ? { type: 'opened_previous' }
-        : kind === 'Email' ? { subject: '' }
+        : kind === 'Email' ? { subject: '' } : kind === 'Update field' ? { field: 'name', value: '' }
           : {}
   const label =
     kind === 'Delay' ? 'Wait'

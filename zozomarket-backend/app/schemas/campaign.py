@@ -17,6 +17,7 @@ class CampaignContent(InputModel):
     template_id: str | None = None
     html: str | None = Field(default=None, max_length=2_000_000)
     design: list[dict[str, Any]] | None = None
+    global_style: dict[str, Any] | None = None
 
 
 class CampaignCreate(CampaignContent):
@@ -112,6 +113,7 @@ class CampaignRead(CamelModel):
 class CampaignDetail(CampaignRead):
     html: str
     design: list[dict[str, Any]]
+    global_style: dict[str, Any] = Field(default_factory=dict)
     sent_count: int
     delivered_count: int
     opened_count: int
@@ -126,6 +128,7 @@ class CampaignDetail(CampaignRead):
             **base,
             html=c.html,
             design=c.design or [],
+            global_style=c.global_style or {},
             sent_count=c.sent_count,
             delivered_count=c.delivered_count,
             opened_count=c.opened_count,

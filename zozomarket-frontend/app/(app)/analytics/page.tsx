@@ -105,6 +105,8 @@ export default function EmailAnalyticsPage() {
   const [barCampaignId, setBarCampaignId] = useState<string>('all')
   const [barTypeFilter, setBarTypeFilter] = useState<string>('All Types')
   const [barMetricFilter, setBarMetricFilter] = useState<string>('Open & Click %')
+  const [analyticsError, setAnalyticsError] = useState<string | null>(null)
+  const [reloadNonce, setReloadNonce] = useState(0)
 
   // AWS SES CloudWatch State
   const [timeframe, setTimeframe] = useState<string>('30d')
@@ -112,18 +114,20 @@ export default function EmailAnalyticsPage() {
   const [availableCampaigns, setAvailableCampaigns] = useState<string[]>([])
   const [sesData, setSesData] = useState<SesAnalyticsResponse | null>(null)
   const [loadingSes, setLoadingSes] = useState<boolean>(true)
+  const [sesError, setSesError] = useState<string | null>(null)
 
   // Fetch CloudWatch SES Metrics
   const loadSesMetrics = useCallback(async (camp: string, tf: string) => {
     setLoadingSes(true)
+    setSesError(null)
     try {
       const data = await api.analytics.getSesMetrics(camp, tf)
       setSesData(data)
       if (data.availableCampaigns && data.availableCampaigns.length > 0) {
         setAvailableCampaigns(data.availableCampaigns)
       }
-    } catch {
-      // Keep previous state or empty state on failure
+    } catch (err) {
+      setSesError(err instanceof Error ? err.message : 'Could not load AWS SES CloudWatch metrics.')
     } finally {
       setLoadingSes(false)
     }
@@ -138,18 +142,30 @@ export default function EmailAnalyticsPage() {
   useEffect(() => {
     let active = true
     setLoadingAnalytics(true)
+    setAnalyticsError(null)
     const { start, end } = computeDateRange(range)
-    Promise.allSettled([
-      api.analytics.getOverview(start, end).then((d) => { if (active) setOverview(d) }),
-      api.analytics.getEmailPerformance(trendInterval, start, end, selectedCampaignId).then((d) => { if (active) setEmailPerformance(d) }),
-      api.analytics.getCampaigns().then((d) => { if (active) setCampaigns(d) }),
-    ]).finally(() => {
-      if (active) setLoadingAnalytics(false)
-    })
+    Promise.all([
+      api.analytics.getOverview(start, end),
+      api.analytics.getEmailPerformance(trendInterval, start, end, selectedCampaignId),
+      api.analytics.getCampaigns(),
+    ])
+      .then(([ov, perf, camps]) => {
+        if (!active) return
+        setOverview(ov)
+        setEmailPerformance(perf)
+        setCampaigns(camps)
+      })
+      .catch((err) => {
+        if (!active) return
+        setAnalyticsError(err instanceof Error ? err.message : 'Could not load email analytics.')
+      })
+      .finally(() => {
+        if (active) setLoadingAnalytics(false)
+      })
     return () => {
       active = false
     }
-  }, [range, trendInterval, selectedCampaignId])
+  }, [range, trendInterval, selectedCampaignId, reloadNonce])
 
   useEffect(() => {
     api.analytics
@@ -446,6 +462,14 @@ export default function EmailAnalyticsPage() {
           />
 
           {/* Key Delivery & Engagement Metrics */}
+          {analyticsError && !loadingAnalytics && (
+            <div className="mb-6 flex items-center justify-between gap-3 rounded-xl border border-destructive/30 bg-destructive/5 px-4 py-3 text-sm text-destructive">
+              <span>{analyticsError}</span>
+              <Button variant="outline" size="sm" onClick={() => setReloadNonce((n) => n + 1)}>
+                Retry
+              </Button>
+            </div>
+          )}
           <section aria-labelledby="kpi-heading" className="mb-8">
             <h2 id="kpi-heading" className="mb-4 text-xs font-semibold tracking-wider text-muted-foreground uppercase">
               Key Delivery & Engagement Metrics
@@ -701,6 +725,14 @@ export default function EmailAnalyticsPage() {
           </div>
 
           {/* CloudWatch SES Key Performance Indicators */}
+          {sesError && !loadingSes && (
+            <div className="mb-6 flex items-center justify-between gap-3 rounded-xl border border-destructive/30 bg-destructive/5 px-4 py-3 text-sm text-destructive">
+              <span>{sesError}</span>
+              <Button variant="outline" size="sm" onClick={() => loadSesMetrics(campaign, timeframe)}>
+                Retry
+              </Button>
+            </div>
+          )}
           <section aria-labelledby="ses-kpis-heading">
             <div className="mb-4 flex items-center justify-between">
               <h2 id="ses-kpis-heading" className="text-xs font-semibold tracking-wider text-muted-foreground uppercase">

@@ -125,6 +125,8 @@ async def update_aws_settings(
             workspace.sqs_queue_url = provisioned.sqs_queue_url
         if enable_s3 and provisioned.s3_bucket_name:
             workspace.s3_bucket_name = provisioned.s3_bucket_name
+        else:
+            workspace.s3_bucket_name = None
         warnings = provisioned.warnings
 
     await session.commit()

@@ -53,6 +53,7 @@ class Campaign(UUIDMixin, WorkspaceMixin, TimestampMixin, Base):
     )
     html: Mapped[str] = mapped_column(Text, default="", nullable=False)
     design: Mapped[list[dict[str, Any]]] = mapped_column(JSON, default=list, nullable=False)
+    global_style: Mapped[dict[str, Any]] = mapped_column(JSON, default=dict, nullable=False)
 
     # Lifecycle
     scheduled_at: Mapped[datetime | None] = mapped_column(UTCDateTime(), index=True)
