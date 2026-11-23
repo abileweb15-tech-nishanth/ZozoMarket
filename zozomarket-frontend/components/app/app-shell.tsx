@@ -3,6 +3,7 @@
 import React from 'react'
 import { AppSidebar } from '@/components/app/app-sidebar'
 import { AppHeader } from '@/components/app/app-header'
+import { ApprovalNotificationProvider } from '@/components/app/automation-approval-tray'
 import { SidebarProvider, useSidebar } from '@/components/app/sidebar-provider'
 import { cn } from '@/lib/utils'
 
@@ -32,7 +33,9 @@ function AppShellContent({ children }: { children: React.ReactNode }) {
 export function AppShell({ children }: { children: React.ReactNode }) {
   return (
     <SidebarProvider>
-      <AppShellContent>{children}</AppShellContent>
+      <ApprovalNotificationProvider>
+        <AppShellContent>{children}</AppShellContent>
+      </ApprovalNotificationProvider>
     </SidebarProvider>
   )
 }

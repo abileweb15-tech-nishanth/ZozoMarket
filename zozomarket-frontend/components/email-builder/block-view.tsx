@@ -1,14 +1,18 @@
 'use client'
 
-import { Globe, Mail, Plus, Share2 } from 'lucide-react'
+import { Plus, Share2 } from 'lucide-react'
 import {
   DropdownMenu,
   DropdownMenuContent,
   DropdownMenuItem,
   DropdownMenuTrigger,
 } from '@/components/ui/dropdown-menu'
+import {
+  SOCIAL_PLATFORM_MAP,
+  SocialBrandIcon,
+} from '@/components/email-builder/social-icons'
 import type { EmailBlock, SocialItem, TemplateGlobalStyle } from '@/lib/api'
-import { applySampleTags } from '@/lib/email-design'
+import { applySampleTags, blockPaddingCss } from '@/lib/email-design'
 import { sanitizeRichHtml } from '@/lib/sanitize-html'
 import { cn } from '@/lib/utils'
 
@@ -19,32 +23,6 @@ const COLUMN_GRID: Record<NonNullable<EmailBlock['columnLayout']>, string> = {
   '33-33-33': 'grid-cols-3',
   '25-75': 'grid-cols-[1fr_3fr]',
   '75-25': 'grid-cols-[3fr_1fr]',
-}
-
-const SOCIAL_COLORS: Record<string, string> = {
-  instagram: '#E1306C',
-  facebook: '#1877F2',
-  x: '#111827',
-  linkedin: '#0A66C2',
-  youtube: '#FF0000',
-  tiktok: '#111827',
-  pinterest: '#E60023',
-  discord: '#5865F2',
-  website: '#4F46E5',
-  email: '#0D9488',
-}
-
-const SOCIAL_SHORT: Record<string, string> = {
-  instagram: 'IG',
-  facebook: 'FB',
-  x: 'X',
-  linkedin: 'in',
-  youtube: 'YT',
-  tiktok: 'TT',
-  pinterest: 'PI',
-  discord: 'DC',
-  website: 'Web',
-  email: '@',
 }
 
 const COLUMN_CHILD_TYPES: { type: EmailBlock['type']; label: string }[] = [
@@ -96,11 +74,15 @@ function renderSocialBadge(
   shape: NonNullable<EmailBlock['socialShape']>,
   size: number,
 ) {
-  const brandColor = SOCIAL_COLORS[item.platform] ?? '#4F46E5'
+  const meta = SOCIAL_PLATFORM_MAP[item.platform] ?? SOCIAL_PLATFORM_MAP.website
   const radius =
-    shape === 'circle' ? '9999px' : shape === 'rounded' ? '6px' : '0px'
-  let bg = brandColor
-  let color = '#ffffff'
+    shape === 'circle'
+      ? '9999px'
+      : shape === 'rounded'
+        ? `${Math.max(4, Math.round(size * 0.19))}px`
+        : '0px'
+  let bg = meta.brandColor
+  let color = meta.brandFg
   let border = 'none'
 
   if (theme === 'dark') {
@@ -110,22 +92,30 @@ function renderSocialBadge(
     bg = '#f3f4f6'
     color = '#1f2937'
     border = '1px solid #d1d5db'
+  } else if (theme === 'white') {
+    bg = '#ffffff'
+    color = '#111827'
   } else if (theme === 'outline') {
     bg = 'transparent'
-    color = brandColor
-    border = `1px solid ${brandColor}`
+    color = meta.outlineColor
+    border = `1.5px solid ${meta.outlineColor}`
   }
 
   if (shape === 'plain') {
     bg = 'transparent'
-    color = theme === 'dark' || theme === 'light' ? '#1f2937' : brandColor
     border = 'none'
+    if (theme === 'dark') color = '#111827'
+    else if (theme === 'light') color = '#6b7280'
+    else if (theme === 'white') color = '#ffffff'
+    else color = meta.outlineColor
   }
+
+  const glyphSize = Math.round(size * (shape === 'plain' ? 0.75 : 0.525))
 
   return (
     <span
-      title={item.label || item.platform}
-      className="inline-flex items-center justify-center font-bold select-none"
+      title={item.label || meta.label}
+      className="inline-flex items-center justify-center select-none"
       style={{
         width: size,
         height: size,
@@ -133,16 +123,10 @@ function renderSocialBadge(
         backgroundColor: bg,
         color,
         border,
-        fontSize: Math.max(10, Math.round(size * 0.36)),
+        boxSizing: 'border-box',
       }}
     >
-      {item.platform === 'website' ? (
-        <Globe style={{ width: size * 0.45, height: size * 0.45 }} />
-      ) : item.platform === 'email' ? (
-        <Mail style={{ width: size * 0.45, height: size * 0.45 }} />
-      ) : (
-        SOCIAL_SHORT[item.platform] ?? item.platform.slice(0, 2).toUpperCase()
-      )}
+      <SocialBrandIcon platform={item.platform} size={glyphSize} />
     </span>
   )
 }
@@ -179,12 +163,35 @@ export function BlockView({
 
   const style = {
     textAlign: block.align,
-    color: block.color || globalStyle?.textColor || '#1f2937',
-    backgroundColor: block.bg || globalStyle?.contentBg || '#ffffff',
-    padding: block.padding,
-    fontSize: block.size,
-    fontFamily: block.font || globalStyle?.fontFamily || 'Inter',
+    color:
+      block.color ||
+      (block.type === 'heading' ? globalStyle?.headingColor : undefined) ||
+      globalStyle?.textColor ||
+      '#1f2937',
+    backgroundColor: block.bgTransparent
+      ? 'transparent'
+      : block.bg || globalStyle?.contentBg || '#ffffff',
+    padding: blockPaddingCss(block),
+    fontSize: block.size || globalStyle?.fontSize || 15,
+    fontFamily:
+      block.font ||
+      (block.type === 'heading' ? globalStyle?.headingFont : undefined) ||
+      globalStyle?.fontFamily ||
+      'Inter',
+    lineHeight: block.lineHeight ?? globalStyle?.lineHeight ?? 1.5,
+    letterSpacing: block.letterSpacing ? `${block.letterSpacing}px` : undefined,
+    fontWeight: block.fontWeight,
+    border:
+      block.type !== 'button' && block.type !== 'spacer' && (block.borderWidth ?? 0) > 0
+        ? `${block.borderWidth}px ${block.borderStyle ?? 'solid'} ${block.borderColor || '#e5e7eb'}`
+        : undefined,
+    borderRadius:
+      block.type !== 'button' && block.type !== 'spacer' && (block.borderRadius ?? 0) > 0
+        ? block.borderRadius
+        : undefined,
   } as React.CSSProperties
+
+  const linkCls = globalStyle?.linkUnderline === false ? '[&_a]:no-underline' : '[&_a]:underline'
 
   switch (block.type) {
     case 'logo':
@@ -203,21 +210,23 @@ export function BlockView({
         </div>
       )
 
-    case 'heading':
+    case 'heading': {
+      const HeadingTag = block.headingLevel ?? 'h2'
       return (
-        <h2
-          style={style}
-          className="font-bold leading-tight [&_a]:underline"
+        <HeadingTag
+          style={{ ...style, lineHeight: block.lineHeight ?? 1.25 }}
+          className={cn('font-bold', linkCls)}
           onClick={suppressNavClick}
           dangerouslySetInnerHTML={{ __html: renderHtml(block.text) }}
         />
       )
+    }
 
     case 'paragraph':
       return (
         <div
           style={style}
-          className="leading-relaxed [&_a]:underline"
+          className={cn(linkCls)}
           onClick={suppressNavClick}
           dangerouslySetInnerHTML={{ __html: renderHtml(block.text) }}
         />
@@ -225,19 +234,35 @@ export function BlockView({
 
     case 'image':
       return (
-        <div style={{ textAlign: block.align, backgroundColor: block.bg, padding: block.padding }}>
-          <Picture
-            src={block.image}
-            alt={display(block.text)}
-            width={block.width ?? 600}
-            className="inline-block rounded"
-          />
+        <div
+          style={{
+            textAlign: block.align,
+            backgroundColor: block.bgTransparent ? 'transparent' : block.bg,
+            padding: blockPaddingCss(block),
+            border:
+              (block.borderWidth ?? 0) > 0
+                ? `${block.borderWidth}px ${block.borderStyle ?? 'solid'} ${block.borderColor || '#e5e7eb'}`
+                : undefined,
+            borderRadius: (block.borderRadius ?? 0) > 0 ? block.borderRadius : undefined,
+          }}
+        >
+          <span
+            className="inline-block overflow-hidden"
+            style={{ borderRadius: block.imageRadius ?? 4 }}
+          >
+            <Picture
+              src={block.image}
+              alt={display(block.text)}
+              width={block.width ?? 600}
+              className="block"
+            />
+          </span>
         </div>
       )
 
     case 'button': {
       const fill = ['#fff', '#ffffff'].includes((block.bg || '').toLowerCase())
-        ? linkColor
+        ? globalStyle?.buttonBg || linkColor
         : block.bg
       const btnCls = `zm-canvas-btn-${block.id.replace(/[^a-zA-Z0-9_-]/g, '')}`
       const hasHover = Boolean(block.hoverBg || block.hoverColor)
@@ -245,8 +270,8 @@ export function BlockView({
         <div
           style={{
             textAlign: block.align,
-            padding: block.padding,
-            backgroundColor: globalStyle?.contentBg || '#ffffff',
+            padding: blockPaddingCss(block),
+            backgroundColor: block.bgTransparent ? 'transparent' : globalStyle?.contentBg || '#ffffff',
             fontFamily: block.font || globalStyle?.fontFamily,
           }}
         >
@@ -261,10 +286,10 @@ export function BlockView({
             )}
             style={{
               backgroundColor: fill,
-              color: block.color,
+              color: block.color || globalStyle?.buttonColor || '#ffffff',
               fontSize: block.size,
               fontWeight: block.fontWeight ?? '700',
-              borderRadius: block.borderRadius ?? 6,
+              borderRadius: block.borderRadius ?? globalStyle?.buttonRadius ?? 6,
               padding: `${block.paddingY ?? 12}px ${block.paddingX ?? 22}px`,
               border:
                 (block.borderWidth ?? 0) > 0
@@ -278,12 +303,22 @@ export function BlockView({
       )
     }
 
-    case 'divider':
+    case 'divider': {
+      const hrMargin =
+        block.align === 'center' ? '0 auto' : block.align === 'right' ? '0 0 0 auto' : '0'
       return (
         <div style={style}>
-          <hr style={{ borderColor: block.color }} className="border-t" />
+          <hr
+            style={{
+              border: 0,
+              borderTop: `${block.dividerThickness ?? 1}px ${block.dividerStyle ?? 'solid'} ${block.color || '#e5e7eb'}`,
+              width: `${block.dividerWidth ?? 100}%`,
+              margin: hrMargin,
+            }}
+          />
         </div>
       )
+    }
 
     case 'spacer':
       return <div style={{ height: block.padding }} aria-hidden />
@@ -307,81 +342,137 @@ export function BlockView({
       }
       const gridCls = COLUMN_GRID[block.columnLayout ?? '50-50'] ?? 'grid-cols-2'
       return (
-        <div style={{ padding: block.padding, backgroundColor: block.bg }}>
+        <div
+          style={{
+            padding: blockPaddingCss(block),
+            backgroundColor: block.bgTransparent ? 'transparent' : block.bg,
+            border:
+              (block.borderWidth ?? 0) > 0
+                ? `${block.borderWidth}px ${block.borderStyle ?? 'solid'} ${block.borderColor || '#e5e7eb'}`
+                : undefined,
+            borderRadius: (block.borderRadius ?? 0) > 0 ? block.borderRadius : undefined,
+          }}
+        >
           <div
-            className={cn('grid items-start', gridCls)}
+            className={cn('grid items-stretch', gridCls)}
             style={{ gap: block.columnGap ?? 16 }}
           >
-            {cols.map((colBlocks, colIndex) => (
-              <div
-                key={`${block.id}-col-${colIndex}`}
-                className="flex min-h-[72px] flex-col gap-1 rounded-md border border-dashed border-border/80 bg-muted/20 p-1.5"
-              >
-                {colBlocks.map((child) => {
-                  const isChildSelected = selectedId === child.id
-                  return (
-                    <div
-                      key={child.id}
-                      role="button"
-                      tabIndex={0}
-                      onClick={(event) => {
-                        event.stopPropagation()
-                        onSelectBlock?.(child.id)
-                      }}
-                      onKeyDown={(event) => {
-                        if (event.key === 'Enter' || event.key === ' ') {
-                          event.preventDefault()
+            {cols.map((colBlocks, colIndex) => {
+              const cs = block.columnStyles?.[colIndex]
+              const justifyCls =
+                cs?.verticalAlign === 'middle'
+                  ? 'justify-center'
+                  : cs?.verticalAlign === 'bottom'
+                    ? 'justify-end'
+                    : 'justify-start'
+              return (
+                <div
+                  key={`${block.id}-col-${colIndex}`}
+                  onDragOver={(event) => {
+                    if (readOnly) return
+                    event.preventDefault()
+                    event.stopPropagation()
+                  }}
+                  onDrop={(event) => {
+                    if (readOnly || !onAddColumnChild) return
+                    const payload = event.dataTransfer.getData('text/plain')
+                    if (!payload.startsWith('add:')) return
+                    const dropType = payload.slice(4) as EmailBlock['type']
+                    if (dropType === 'columns' || dropType === 'footer') return
+                    event.preventDefault()
+                    event.stopPropagation()
+                    onAddColumnChild(block.id, colIndex, dropType)
+                  }}
+                  style={{
+                    backgroundColor: cs?.bgTransparent
+                      ? 'transparent'
+                      : cs?.bg || undefined,
+                    padding: cs?.padding !== undefined ? cs.padding : 6,
+                    border:
+                      (cs?.borderWidth ?? 0) > 0
+                        ? `${cs?.borderWidth}px ${cs?.borderStyle ?? 'solid'} ${cs?.borderColor || '#e5e7eb'}`
+                        : undefined,
+                    borderRadius: cs?.borderRadius ?? 6,
+                  }}
+                  className={cn(
+                    'flex min-h-[72px] flex-col gap-1 transition-colors',
+                    justifyCls,
+                    !(cs?.borderWidth && cs.borderWidth > 0) &&
+                      'border border-dashed border-border/70',
+                    !cs?.bg && !cs?.bgTransparent && 'bg-muted/15',
+                  )}
+                >
+                  {colBlocks.length === 0 && (
+                    <div className="flex flex-1 items-center justify-center py-3 text-center text-[11px] text-muted-foreground">
+                      Drop block here
+                    </div>
+                  )}
+                  {colBlocks.map((child) => {
+                    const isChildSelected = selectedId === child.id
+                    return (
+                      <div
+                        key={child.id}
+                        role="button"
+                        tabIndex={0}
+                        onClick={(event) => {
                           event.stopPropagation()
                           onSelectBlock?.(child.id)
+                        }}
+                        onKeyDown={(event) => {
+                          if (event.key === 'Enter' || event.key === ' ') {
+                            event.preventDefault()
+                            event.stopPropagation()
+                            onSelectBlock?.(child.id)
+                          }
+                        }}
+                        className={cn(
+                          'cursor-pointer rounded outline-2 -outline-offset-2 outline-transparent transition-colors hover:outline-primary/40',
+                          isChildSelected && 'outline-primary',
+                        )}
+                      >
+                        <BlockView
+                          block={child}
+                          showSampleTags={showSampleTags}
+                          globalStyle={globalStyle}
+                          selectedId={selectedId}
+                          readOnly={readOnly}
+                          onSelectBlock={onSelectBlock}
+                          onAddColumnChild={onAddColumnChild}
+                        />
+                      </div>
+                    )
+                  })}
+                  {!readOnly && onAddColumnChild && (
+                    <DropdownMenu>
+                      <DropdownMenuTrigger
+                        render={
+                          <button
+                            type="button"
+                            onClick={(e) => e.stopPropagation()}
+                            className="mt-1 flex w-full items-center justify-center gap-1 rounded border border-dashed border-border py-1 text-[11px] font-medium text-muted-foreground hover:border-primary hover:text-primary"
+                          >
+                            <Plus className="size-3" /> Add block
+                          </button>
                         }
-                      }}
-                      className={cn(
-                        'cursor-pointer rounded outline-2 -outline-offset-2 outline-transparent transition-colors hover:outline-primary/40',
-                        isChildSelected && 'outline-primary',
-                      )}
-                    >
-                      <BlockView
-                        block={child}
-                        showSampleTags={showSampleTags}
-                        globalStyle={globalStyle}
-                        selectedId={selectedId}
-                        readOnly={readOnly}
-                        onSelectBlock={onSelectBlock}
-                        onAddColumnChild={onAddColumnChild}
                       />
-                    </div>
-                  )
-                })}
-                {!readOnly && onAddColumnChild && (
-                  <DropdownMenu>
-                    <DropdownMenuTrigger
-                      render={
-                        <button
-                          type="button"
-                          onClick={(e) => e.stopPropagation()}
-                          className="mt-1 flex w-full items-center justify-center gap-1 rounded border border-dashed border-border py-1 text-[11px] font-medium text-muted-foreground hover:border-primary hover:text-primary"
-                        >
-                          <Plus className="size-3" /> Add block
-                        </button>
-                      }
-                    />
-                    <DropdownMenuContent align="center">
-                      {COLUMN_CHILD_TYPES.map((opt) => (
-                        <DropdownMenuItem
-                          key={opt.type}
-                          onClick={(e) => {
-                            e.stopPropagation()
-                            onAddColumnChild(block.id, colIndex, opt.type)
-                          }}
-                        >
-                          {opt.label}
-                        </DropdownMenuItem>
-                      ))}
-                    </DropdownMenuContent>
-                  </DropdownMenu>
-                )}
-              </div>
-            ))}
+                      <DropdownMenuContent align="center">
+                        {COLUMN_CHILD_TYPES.map((opt) => (
+                          <DropdownMenuItem
+                            key={opt.type}
+                            onClick={(e) => {
+                              e.stopPropagation()
+                              onAddColumnChild(block.id, colIndex, opt.type)
+                            }}
+                          >
+                            {opt.label}
+                          </DropdownMenuItem>
+                        ))}
+                      </DropdownMenuContent>
+                    </DropdownMenu>
+                  )}
+                </div>
+              )
+            })}
           </div>
         </div>
       )

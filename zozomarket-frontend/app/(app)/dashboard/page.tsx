@@ -37,8 +37,16 @@ import {
   type CalendarEvent,
   type EmailPerformancePoint,
   type DashboardKPIs,
-  type SesCampaignBreakdown,
+  type MailSource,
 } from '@/lib/api'
+import { cachedFetch, invalidateCache, peekCache } from '@/lib/query-cache'
+
+const SOURCE_LABELS = ['All mail', 'Campaigns only', 'Automations only'] as const
+const LABEL_TO_SOURCE: Record<(typeof SOURCE_LABELS)[number], MailSource> = {
+  'All mail': 'all',
+  'Campaigns only': 'campaigns',
+  'Automations only': 'automations',
+}
 
 function computeDashboardRange(label: string): {
   start: string
@@ -74,24 +82,52 @@ function computeDashboardRange(label: string): {
 }
 
 export default function DashboardPage() {
-  const [kpis, setKpis] = useState<DashboardKPIs | null>(null)
-  const [campaigns, setCampaigns] = useState<EmailCampaign[]>([])
-  const [analyticsCampaigns, setAnalyticsCampaigns] = useState<EmailCampaign[]>([])
-  const [sesBreakdown, setSesBreakdown] = useState<SesCampaignBreakdown[]>([])
-  const [calendar, setCalendar] = useState<CalendarEvent[]>([])
-  const [emailPerf, setEmailPerf] = useState<EmailPerformancePoint[]>([])
+  const initialRange = computeDashboardRange('Last 30 days')
+  const [kpis, setKpis] = useState<DashboardKPIs | null>(() =>
+    peekCache<DashboardKPIs>(`dashboard:kpis:${initialRange.windowDays}:all`),
+  )
+  const [campaigns, setCampaigns] = useState<EmailCampaign[]>(
+    () => peekCache<EmailCampaign[]>('dashboard:campaigns') ?? [],
+  )
+  const [analyticsCampaigns, setAnalyticsCampaigns] = useState<EmailCampaign[]>(
+    () => peekCache<EmailCampaign[]>('dashboard:analytics-campaigns') ?? [],
+  )
+  const [calendar, setCalendar] = useState<CalendarEvent[]>(
+    () => peekCache<CalendarEvent[]>('dashboard:calendar') ?? [],
+  )
+  const [emailPerf, setEmailPerf] = useState<EmailPerformancePoint[]>(
+    () =>
+      peekCache<EmailPerformancePoint[]>(
+        `dashboard:perf:day:${initialRange.start}:${initialRange.end}:all:all`,
+      ) ?? [],
+  )
 
-  // Independent per-section loading states so widgets display only from live API responses
-  const [loadingKpis, setLoadingKpis] = useState(true)
-  const [loadingCampaigns, setLoadingCampaigns] = useState(true)
-  const [loadingCalendar, setLoadingCalendar] = useState(true)
-  const [loadingTrend, setLoadingTrend] = useState(true)
-  const [loadingComparison, setLoadingComparison] = useState(true)
+  // Independent per-section loading states (skip skeleton flash when warm cache exists)
+  const [loadingKpis, setLoadingKpis] = useState(
+    () => !peekCache<DashboardKPIs>(`dashboard:kpis:${initialRange.windowDays}:all`),
+  )
+  const [loadingCampaigns, setLoadingCampaigns] = useState(
+    () => !peekCache<EmailCampaign[]>('dashboard:campaigns'),
+  )
+  const [loadingCalendar, setLoadingCalendar] = useState(
+    () => !peekCache<CalendarEvent[]>('dashboard:calendar'),
+  )
+  const [loadingTrend, setLoadingTrend] = useState(
+    () =>
+      !peekCache<EmailPerformancePoint[]>(
+        `dashboard:perf:day:${initialRange.start}:${initialRange.end}:all:all`,
+      ),
+  )
+  const [loadingComparison, setLoadingComparison] = useState(
+    () => !peekCache<EmailCampaign[]>('dashboard:analytics-campaigns'),
+  )
   const [loadError, setLoadError] = useState<string | null>(null)
   const [refreshNonce, setRefreshNonce] = useState(0)
 
   // Graph & Bar Chart Filters
   const [dateRange, setDateRange] = useState('Last 30 days')
+  const [sourceLabel, setSourceLabel] = useState<(typeof SOURCE_LABELS)[number]>('All mail')
+  const mailSource: MailSource = LABEL_TO_SOURCE[sourceLabel]
   const [trendInterval, setTrendInterval] = useState<'day' | 'week' | 'month'>('day')
   const [trendCampaignId, setTrendCampaignId] = useState('all')
   const [trendMetric, setTrendMetric] = useState('All Metrics')
@@ -101,20 +137,21 @@ export default function DashboardPage() {
 
   const refreshAll = useCallback(() => {
     setLoadError(null)
+    invalidateCache(['dashboard:', 'analytics:'])
     setRefreshNonce((n) => n + 1)
   }, [])
 
-  // 1. Live workspace data (Campaigns, Calendar, Comparison) — display strictly from live API responses
+  // 1. Live workspace data (Campaigns, Calendar, Local Campaign Comparison — no blocking CloudWatch call)
   useEffect(() => {
     let active = true
+    const force = refreshNonce > 0
     const fail = (err: Error) => {
       if (active) setLoadError(err.message)
       toast.error(err.message)
     }
 
-    setLoadingCampaigns(true)
-    api.campaigns
-      .list()
+    if (!peekCache<EmailCampaign[]>('dashboard:campaigns')) setLoadingCampaigns(true)
+    cachedFetch('dashboard:campaigns', () => api.campaigns.list(), { force })
       .then((d) => {
         if (!active) return
         setCampaigns(d)
@@ -124,9 +161,8 @@ export default function DashboardPage() {
         if (active) setLoadingCampaigns(false)
       })
 
-    setLoadingCalendar(true)
-    api.calendar
-      .list()
+    if (!peekCache<CalendarEvent[]>('dashboard:calendar')) setLoadingCalendar(true)
+    cachedFetch('dashboard:calendar', () => api.calendar.list(), { force })
       .then((d) => {
         if (!active) return
         setCalendar(d)
@@ -136,22 +172,13 @@ export default function DashboardPage() {
         if (active) setLoadingCalendar(false)
       })
 
-    setLoadingComparison(true)
-    Promise.allSettled([
-      api.analytics.getCampaigns(),
-      api.analytics.getSesMetrics('all', '30d'),
-    ])
-      .then(([campRes, sesRes]) => {
+    if (!peekCache<EmailCampaign[]>('dashboard:analytics-campaigns')) setLoadingComparison(true)
+    cachedFetch('dashboard:analytics-campaigns', () => api.analytics.getCampaigns(), { force })
+      .then((d) => {
         if (!active) return
-        if (campRes.status === 'fulfilled') {
-          setAnalyticsCampaigns(campRes.value)
-        } else {
-          fail(campRes.reason instanceof Error ? campRes.reason : new Error('Failed to load campaign analytics'))
-        }
-        if (sesRes.status === 'fulfilled') {
-          setSesBreakdown(sesRes.value.breakdown ?? [])
-        }
+        setAnalyticsCampaigns(d)
       })
+      .catch(fail)
       .finally(() => {
         if (active) setLoadingComparison(false)
       })
@@ -161,14 +188,21 @@ export default function DashboardPage() {
     }
   }, [refreshNonce])
 
-  // 2. KPIs — display only once live response for the active dateRange arrives
+  // 2. KPIs — instant from SWR cache if warm, refreshes in background or on Refresh button
   useEffect(() => {
     let active = true
+    const force = refreshNonce > 0
     const { windowDays } = computeDashboardRange(dateRange)
-    setLoadingKpis(true)
+    const key = `dashboard:kpis:${windowDays}:${mailSource}`
+    const warm = peekCache<DashboardKPIs>(key)
+    if (warm && !force) {
+      setKpis(warm)
+      setLoadingKpis(false)
+    } else {
+      setLoadingKpis(true)
+    }
 
-    api.dashboard
-      .getKPIs(windowDays)
+    cachedFetch(key, () => api.dashboard.getKPIs(windowDays, force, mailSource), { force })
       .then((d) => {
         if (!active) return
         setKpis(d)
@@ -184,16 +218,35 @@ export default function DashboardPage() {
     return () => {
       active = false
     }
-  }, [dateRange, refreshNonce])
+  }, [dateRange, mailSource, refreshNonce])
 
-  // 3. Email trend line graph — display only once live response for active filters arrives
+  // 3. Email trend line graph — instant from SWR cache if warm
   useEffect(() => {
     let active = true
+    const force = refreshNonce > 0
     const { start, end } = computeDashboardRange(dateRange)
-    setLoadingTrend(true)
+    const key = `dashboard:perf:${trendInterval}:${start}:${end}:${trendCampaignId}:${mailSource}`
+    const warm = peekCache<EmailPerformancePoint[]>(key)
+    if (warm && !force) {
+      setEmailPerf(warm)
+      setLoadingTrend(false)
+    } else {
+      setLoadingTrend(true)
+    }
 
-    api.analytics
-      .getEmailPerformance(trendInterval, start, end, trendCampaignId)
+    cachedFetch(
+      key,
+      () =>
+        api.analytics.getEmailPerformance(
+          trendInterval,
+          start,
+          end,
+          trendCampaignId,
+          force,
+          mailSource,
+        ),
+      { force },
+    )
       .then((d) => {
         if (!active) return
         setEmailPerf(d)
@@ -209,7 +262,7 @@ export default function DashboardPage() {
     return () => {
       active = false
     }
-  }, [dateRange, trendInterval, trendCampaignId, refreshNonce])
+  }, [dateRange, trendInterval, trendCampaignId, mailSource, refreshNonce])
 
   const sentCampaigns = campaigns.filter((c) => c.status === 'Sent')
   const upcomingEvents = calendar.filter((e) => e.status === 'Scheduled').slice(0, 5)
@@ -231,24 +284,7 @@ export default function DashboardPage() {
       : []),
   ]
 
-  const comparisonSource: EmailCampaign[] =
-    analyticsCampaigns.length > 0
-      ? analyticsCampaigns
-      : sesBreakdown
-          .filter((b) => b.sent > 0 || b.delivered > 0)
-          .map((b) => ({
-            id: b.campaign,
-            name: b.campaign.replace(/_/g, ' '),
-            type: 'Newsletter' as const,
-            status: 'Sent' as const,
-            audience: `${b.sent.toLocaleString()} sent`,
-            subject: '',
-            date: '',
-            recipients: b.sent,
-            delivery: b.sent > 0 ? Math.round((b.delivered / b.sent) * 1000) / 10 : 0,
-            open: b.openRate,
-            click: b.delivered > 0 ? Math.round((b.clicked / b.delivered) * 1000) / 10 : 0,
-          }))
+  const comparisonSource: EmailCampaign[] = analyticsCampaigns
 
   const filteredBarCampaigns = comparisonSource
     .filter(
@@ -273,7 +309,13 @@ export default function DashboardPage() {
         title="Email Marketing Dashboard"
         description="Campaigns, delivery, and scheduled mail for this workspace."
         actions={
-          <div className="flex items-center gap-2">
+          <div className="flex flex-wrap items-center gap-2">
+            <NativeSelect
+              label="Mail source"
+              value={sourceLabel}
+              onChange={(v) => setSourceLabel(v as (typeof SOURCE_LABELS)[number])}
+              options={SOURCE_LABELS}
+            />
             <NativeSelect
               label="Dashboard date range"
               value={dateRange}
@@ -321,7 +363,7 @@ export default function DashboardPage() {
       {loadingKpis ? (
         <div className="mb-8 grid grid-cols-1 gap-4 sm:grid-cols-2 lg:grid-cols-4">
           {Array.from({ length: 6 }).map((_, idx) => (
-            <KpiCardSkeleton key={idx} withDetail={idx >= 1 && idx <= 3} />
+            <KpiCardSkeleton key={idx} withDetail={idx <= 3} />
           ))}
         </div>
       ) : kpis ? (
@@ -329,6 +371,7 @@ export default function DashboardPage() {
           <KpiCard
             label="Emails delivered"
             value={kpis.emailsDelivered.value}
+            detail={kpis.emailsDelivered.detail}
             trend={kpis.emailsDelivered.trend}
             icon={MailCheck}
           />

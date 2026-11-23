@@ -29,11 +29,16 @@ class AnalyticsOverview(CamelModel):
     click_to_open_rate: float | None
     bounce_rate: float | None
     unsubscribe_rate: float | None
+    campaign_sent: int = 0
+    campaign_delivered: int = 0
+    automation_sent: int = 0
+    automation_delivered: int = 0
 
 
 class CampaignPerformance(CamelModel):
     id: str
     name: str
+    audience: str = "All Subscribers"
     type: str
     status: str
     date: dt.date

@@ -1,5 +1,5 @@
 from datetime import datetime
-from typing import Any
+from typing import Any, Literal
 
 from pydantic import EmailStr, Field, model_validator
 
@@ -216,3 +216,20 @@ class SesSyncResult(CamelModel):
     opened_count: int = 0
     clicked_count: int = 0
     results: list[SesMessageSyncResult] = Field(default_factory=list)
+
+
+class PendingApprovalRead(CamelModel):
+    id: str
+    automation_id: str
+    automation_name: str
+    trigger_label: str
+    contact_id: str
+    contact_name: str
+    contact_email: str
+    contact_source: str
+    requested_at: datetime
+
+
+class BulkApprovalRequest(InputModel):
+    ids: list[str] = Field(min_length=1, max_length=200)
+    decision: Literal["approve", "reject"]

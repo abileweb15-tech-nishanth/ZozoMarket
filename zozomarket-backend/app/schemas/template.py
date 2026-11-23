@@ -12,10 +12,29 @@ class TemplateGlobalStyle(CamelModel):
     content_bg: str = Field(default="#ffffff", max_length=32)
     content_width: int = Field(default=600, ge=420, le=760)
     font_family: str = Field(default="Arial,Helvetica,sans-serif", max_length=64)
+    font_size: int = Field(default=15, ge=10, le=28)
+    line_height: float = Field(default=1.5, ge=1.0, le=2.5)
     text_color: str = Field(default="#1f2937", max_length=32)
+    heading_color: str | None = Field(default=None, max_length=32)
+    heading_font: str | None = Field(default=None, max_length=64)
     link_color: str = Field(default="#4f46e5", max_length=32)
+    link_underline: bool = True
+    button_bg: str | None = Field(default=None, max_length=32)
+    button_color: str = Field(default="#ffffff", max_length=32)
+    button_radius: int = Field(default=6, ge=0, le=40)
     content_padding: int = Field(default=0, ge=0, le=64)
     card_radius: int = Field(default=8, ge=0, le=32)
+
+
+class ColumnStyle(CamelModel):
+    bg: str | None = Field(default=None, max_length=32)
+    bg_transparent: bool = False
+    padding: int = Field(default=8, ge=0, le=64)
+    border_width: int = Field(default=0, ge=0, le=12)
+    border_style: Literal["solid", "dashed", "dotted"] = "solid"
+    border_color: str = Field(default="#e5e7eb", max_length=32)
+    border_radius: int = Field(default=0, ge=0, le=32)
+    vertical_align: Literal["top", "middle", "bottom"] = "top"
 
 
 class SocialItem(CamelModel):
@@ -27,7 +46,17 @@ class SocialItem(CamelModel):
         "youtube",
         "tiktok",
         "pinterest",
+        "whatsapp",
+        "telegram",
+        "threads",
         "discord",
+        "reddit",
+        "github",
+        "snapchat",
+        "vimeo",
+        "spotify",
+        "medium",
+        "rss",
         "website",
         "email",
     ] = "instagram"
@@ -85,6 +114,19 @@ class BuilderBlock(CamelModel):
     color: str = Field(default="#1f2937", max_length=32)
     bg: str = Field(default="#ffffff", max_length=32)
     padding: int = Field(default=16, ge=0, le=200)
+    padding_top: int | None = Field(default=None, ge=0, le=200)
+    padding_right: int | None = Field(default=None, ge=0, le=200)
+    padding_bottom: int | None = Field(default=None, ge=0, le=200)
+    padding_left: int | None = Field(default=None, ge=0, le=200)
+    bg_transparent: bool = False
+    border_style: Literal["solid", "dashed", "dotted"] = "solid"
+    line_height: float | None = Field(default=None, ge=1.0, le=2.5)
+    letter_spacing: float | None = Field(default=None, ge=-2.0, le=10.0)
+    heading_level: Literal["h1", "h2", "h3", "h4"] = "h2"
+    divider_style: Literal["solid", "dashed", "dotted"] = "solid"
+    divider_thickness: int = Field(default=1, ge=1, le=10)
+    divider_width: int = Field(default=100, ge=10, le=100)
+    image_radius: int = Field(default=4, ge=0, le=64)
     link: str | None = Field(default=None, max_length=2000)
     image: str | None = Field(default=None, max_length=2000)
     font: str | None = Field(default=None, max_length=64)
@@ -112,6 +154,7 @@ class BuilderBlock(CamelModel):
     column_gap: int = Field(default=16, ge=0, le=48)
     stack_on_mobile: bool = True
     columns: list[list["BuilderBlock"]] | None = None
+    column_styles: list[ColumnStyle] | None = None
 
     # Footer customization
     unsubscribe_text: str = Field(default="Unsubscribe", max_length=200)
@@ -119,7 +162,7 @@ class BuilderBlock(CamelModel):
 
     # Social Icons structured settings
     social_items: list[SocialItem] | None = None
-    social_theme: Literal["brand", "dark", "light", "outline"] = "brand"
+    social_theme: Literal["brand", "dark", "light", "white", "outline"] = "brand"
     social_shape: Literal["circle", "rounded", "square", "plain"] = "circle"
     social_size: int = Field(default=32, ge=16, le=56)
     social_gap: int = Field(default=10, ge=2, le=32)

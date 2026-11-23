@@ -3,7 +3,7 @@ import pytest
 from pydantic import ValidationError
 
 from app.core import security
-from app.core.config import _DEFAULT_SECRET, Settings, settings
+from app.core.config import _DEFAULT_DATABASE_URL, _DEFAULT_SECRET, Settings, settings
 from app.core.ratelimit import limiter
 from app.main import create_app
 
@@ -63,6 +63,7 @@ def test_production_config_guards():
         ENVIRONMENT="production",
         SECRET_KEY="x" * 40,
         WEBHOOK_SECRET="whsec_live_secret_value",
+        DATABASE_URL="postgresql+asyncpg://db.internal:5432/zozomarket",
         PUBLIC_BASE_URL="https://api.zozomarket.zozothemes.com",
         FRONTEND_URL="https://zozomarket.zozothemes.com",
         SEED_DEMO_DATA=False,
@@ -76,6 +77,7 @@ def test_production_config_guards():
         ENVIRONMENT="production",
         SECRET_KEY="x" * 40,
         WEBHOOK_SECRET="whsec_live_secret_value",
+        DATABASE_URL="postgresql+asyncpg://db.internal:5432/zozomarket",
         PUBLIC_BASE_URL="https://api.zozomarket.zozothemes.com",
         SEED_DEMO_DATA=False,
         AUTO_CREATE_TABLES=False,
@@ -95,6 +97,9 @@ def test_production_config_guards():
 
     with pytest.raises(ValidationError, match="PUBLIC_BASE_URL"):
         Settings(**{**base, "PUBLIC_BASE_URL": "http://localhost:8000"})
+
+    with pytest.raises(ValidationError, match="DATABASE_URL must be set"):
+        Settings(**{**base, "DATABASE_URL": _DEFAULT_DATABASE_URL})
 
 
 def test_webhook_fails_closed_in_production_without_secret(monkeypatch):

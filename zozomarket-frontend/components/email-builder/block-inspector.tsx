@@ -1,27 +1,30 @@
 'use client'
 
 import Link from 'next/link'
-import { ArrowLeft, ChevronDown, ChevronUp, Copy, Plus, Trash2 } from 'lucide-react'
+import { useState } from 'react'
+import { ArrowLeft, ChevronDown, ChevronUp, Copy, Link2, Trash2, Unlink2 } from 'lucide-react'
 import { Button } from '@/components/ui/button'
 import { Input } from '@/components/ui/input'
 import { Label } from '@/components/ui/label'
 import { Textarea } from '@/components/ui/textarea'
 import { Segmented } from '@/components/app/shared'
 import { RichTextToolbar } from '@/components/email-builder/rich-text-toolbar'
-import type { EmailBlock, MediaAsset, SocialPlatform } from '@/lib/api'
+import {
+  SOCIAL_PLATFORMS,
+  SOCIAL_PLATFORM_MAP,
+  SocialBrandIcon,
+} from '@/components/email-builder/social-icons'
+import type { ColumnStyle, EmailBlock, MediaAsset, SocialPlatform } from '@/lib/api'
+import { defaultColumnStyle } from '@/lib/email-design'
 import { cn } from '@/lib/utils'
 
-const SOCIAL_PLATFORMS: { value: SocialPlatform; label: string }[] = [
-  { value: 'instagram', label: 'Instagram' },
-  { value: 'facebook', label: 'Facebook' },
-  { value: 'x', label: 'X (Twitter)' },
-  { value: 'linkedin', label: 'LinkedIn' },
-  { value: 'youtube', label: 'YouTube' },
-  { value: 'tiktok', label: 'TikTok' },
-  { value: 'pinterest', label: 'Pinterest' },
-  { value: 'discord', label: 'Discord' },
-  { value: 'website', label: 'Website' },
-  { value: 'email', label: 'Email' },
+const INSPECTOR_FONTS = [
+  { value: '', label: 'Inherit Global Font' },
+  { value: 'Inter', label: 'Inter' },
+  { value: 'Arial,Helvetica,sans-serif', label: 'Arial / Helvetica' },
+  { value: 'Georgia,serif', label: 'Georgia (Serif)' },
+  { value: 'Verdana,sans-serif', label: 'Verdana' },
+  { value: 'Tahoma,sans-serif', label: 'Tahoma' },
 ]
 
 const COLUMN_LAYOUTS: { value: NonNullable<EmailBlock['columnLayout']>; label: string }[] = [
@@ -135,6 +138,9 @@ export function BlockInspector({
   onDelete,
   onChangeColumnLayout,
 }: BlockInspectorProps) {
+  const [inspectorTab, setInspectorTab] = useState<'content' | 'style'>('content')
+  const [activeColIdx, setActiveColIdx] = useState(0)
+
   if (!selected) {
     return (
       <p className="text-sm text-muted-foreground">
@@ -147,6 +153,26 @@ export function BlockInspector({
   const socialItems = selected.socialItems ?? []
   const productMeta = selected.productMeta
   const bannerMeta = selected.bannerMeta
+  const colCount = selected.columns?.length ?? 2
+  const safeColIdx = Math.min(activeColIdx, Math.max(colCount - 1, 0))
+  const currentColStyle: ColumnStyle = {
+    ...defaultColumnStyle(),
+    ...(selected.columnStyles?.[safeColIdx] ?? {}),
+  }
+  const updateColumnStyle = (patch: Partial<ColumnStyle>, paint = false) => {
+    const nextStyles: ColumnStyle[] = Array.from({ length: colCount }, (_, idx) => ({
+      ...defaultColumnStyle(),
+      ...(selected.columnStyles?.[idx] ?? {}),
+    }))
+    nextStyles[safeColIdx] = { ...nextStyles[safeColIdx], ...patch }
+    if (paint) onPaint({ columnStyles: nextStyles })
+    else onUpdate({ columnStyles: nextStyles })
+  }
+  const hasPerSidePadding =
+    selected.paddingTop !== undefined ||
+    selected.paddingRight !== undefined ||
+    selected.paddingBottom !== undefined ||
+    selected.paddingLeft !== undefined
 
   return (
     <div className="flex flex-col gap-4">
@@ -191,6 +217,32 @@ export function BlockInspector({
           </Button>
         </div>
       </div>
+
+      <div className="grid grid-cols-2 gap-1 rounded-lg border border-border bg-muted/40 p-1">
+        {(
+          [
+            { id: 'content', label: 'Content' },
+            { id: 'style', label: 'Style' },
+          ] as const
+        ).map((tab) => (
+          <button
+            key={tab.id}
+            type="button"
+            onClick={() => setInspectorTab(tab.id)}
+            className={cn(
+              'rounded-md py-1.5 text-xs font-medium transition-colors',
+              inspectorTab === tab.id
+                ? 'bg-background text-foreground shadow-xs'
+                : 'text-muted-foreground hover:text-foreground',
+            )}
+          >
+            {tab.label}
+          </button>
+        ))}
+      </div>
+
+      {inspectorTab === 'content' && (
+      <>
 
       {/* Text & Rich HTML blocks */}
       {showRichText && (
@@ -339,76 +391,6 @@ export function BlockInspector({
               />
             </div>
           )}
-
-          <label className="flex items-center gap-2 text-xs">
-            <input
-              type="checkbox"
-              checked={Boolean(selected.fullWidth)}
-              disabled={readOnly}
-              onChange={(e) => onUpdate({ fullWidth: e.target.checked })}
-            />
-            Full-width button
-          </label>
-
-          <RangeField
-            label="Corner radius"
-            min={0}
-            max={40}
-            value={selected.borderRadius ?? 6}
-            suffix="px"
-            disabled={readOnly}
-            onChange={(borderRadius) => onPaint({ borderRadius })}
-          />
-          <RangeField
-            label="Horizontal padding"
-            min={8}
-            max={64}
-            value={selected.paddingX ?? 24}
-            suffix="px"
-            disabled={readOnly}
-            onChange={(paddingX) => onPaint({ paddingX })}
-          />
-          <RangeField
-            label="Vertical padding"
-            min={4}
-            max={32}
-            value={selected.paddingY ?? 12}
-            suffix="px"
-            disabled={readOnly}
-            onChange={(paddingY) => onPaint({ paddingY })}
-          />
-          <RangeField
-            label="Border width"
-            min={0}
-            max={6}
-            value={selected.borderWidth ?? 0}
-            suffix="px"
-            disabled={readOnly}
-            onChange={(borderWidth) => onPaint({ borderWidth })}
-          />
-          {(selected.borderWidth ?? 0) > 0 && (
-            <ColorField
-              label="Border color"
-              value={selected.borderColor ?? selected.bg}
-              fallback="#4f46e5"
-              disabled={readOnly}
-              onChange={(borderColor) => onPaint({ borderColor })}
-            />
-          )}
-          <ColorField
-            label="Hover background"
-            value={selected.hoverBg ?? selected.bg}
-            fallback="#4338ca"
-            disabled={readOnly}
-            onChange={(hoverBg) => onPaint({ hoverBg })}
-          />
-          <ColorField
-            label="Hover text color"
-            value={selected.hoverColor ?? selected.color}
-            fallback="#ffffff"
-            disabled={readOnly}
-            onChange={(hoverColor) => onPaint({ hoverColor })}
-          />
         </div>
       )}
 
@@ -467,73 +449,135 @@ export function BlockInspector({
             <span className="text-xs font-semibold uppercase tracking-wider text-muted-foreground">
               Social Links
             </span>
-            <Button
-              type="button"
-              size="xs"
-              variant="outline"
-              disabled={readOnly}
-              onClick={() =>
-                onUpdate({
-                  socialItems: [
-                    ...socialItems,
-                    { platform: 'website', url: 'https://example.com', label: 'Website' },
-                  ],
-                })
-              }
-            >
-              <Plus className="size-3" /> Add link
-            </Button>
+            <span className="text-[11px] text-muted-foreground">
+              {socialItems.length} active
+            </span>
           </div>
+
           <div className="flex flex-col gap-2">
-            {socialItems.map((item, idx) => (
-              <div
-                key={`${item.platform}-${idx}`}
-                className="flex flex-col gap-1.5 rounded-md border border-border bg-background p-2"
-              >
-                <div className="flex items-center gap-1.5">
-                  <select
-                    aria-label="Social platform"
+            {socialItems.map((item, idx) => {
+              const meta = SOCIAL_PLATFORM_MAP[item.platform] ?? SOCIAL_PLATFORM_MAP.website
+              return (
+                <div
+                  key={`${item.platform}-${idx}`}
+                  className="flex flex-col gap-1.5 rounded-md border border-border bg-background p-2"
+                >
+                  <div className="flex items-center gap-1.5">
+                    <span
+                      className="inline-flex size-6 shrink-0 items-center justify-center rounded"
+                      style={{ backgroundColor: meta.brandColor, color: meta.brandFg }}
+                      title={meta.label}
+                    >
+                      <SocialBrandIcon platform={item.platform} size={13} />
+                    </span>
+                    <select
+                      aria-label="Social platform"
+                      disabled={readOnly}
+                      value={item.platform}
+                      onChange={(e) => {
+                        const platform = e.target.value as SocialPlatform
+                        const picked = SOCIAL_PLATFORM_MAP[platform]
+                        const next = [...socialItems]
+                        next[idx] = { ...item, platform, label: picked?.label ?? platform }
+                        onUpdate({ socialItems: next })
+                      }}
+                      className="h-7 min-w-0 flex-1 rounded border border-input bg-background px-1.5 text-xs"
+                    >
+                      {SOCIAL_PLATFORMS.map((p) => (
+                        <option key={p.platform} value={p.platform}>
+                          {p.label}
+                        </option>
+                      ))}
+                    </select>
+                    <Button
+                      type="button"
+                      size="icon-xs"
+                      variant="ghost"
+                      disabled={readOnly || idx === 0}
+                      onClick={() => {
+                        const next = [...socialItems]
+                        ;[next[idx - 1], next[idx]] = [next[idx], next[idx - 1]]
+                        onUpdate({ socialItems: next })
+                      }}
+                      aria-label="Move social link up"
+                    >
+                      <ChevronUp className="size-3.5" />
+                    </Button>
+                    <Button
+                      type="button"
+                      size="icon-xs"
+                      variant="ghost"
+                      disabled={readOnly || idx === socialItems.length - 1}
+                      onClick={() => {
+                        const next = [...socialItems]
+                        ;[next[idx], next[idx + 1]] = [next[idx + 1], next[idx]]
+                        onUpdate({ socialItems: next })
+                      }}
+                      aria-label="Move social link down"
+                    >
+                      <ChevronDown className="size-3.5" />
+                    </Button>
+                    <Button
+                      type="button"
+                      size="icon-xs"
+                      variant="ghost"
+                      disabled={readOnly || socialItems.length <= 1}
+                      onClick={() =>
+                        onUpdate({ socialItems: socialItems.filter((_, i) => i !== idx) })
+                      }
+                      aria-label="Remove social link"
+                    >
+                      <Trash2 className="size-3.5 text-destructive" />
+                    </Button>
+                  </div>
+                  <Input
+                    placeholder={meta.placeholder}
+                    value={item.url}
                     disabled={readOnly}
-                    value={item.platform}
                     onChange={(e) => {
                       const next = [...socialItems]
-                      next[idx] = { ...item, platform: e.target.value as SocialPlatform }
+                      next[idx] = { ...item, url: e.target.value }
                       onUpdate({ socialItems: next })
                     }}
-                    className="h-8 flex-1 rounded border border-input bg-background px-2 text-xs"
-                  >
-                    {SOCIAL_PLATFORMS.map((p) => (
-                      <option key={p.value} value={p.value}>
-                        {p.label}
-                      </option>
-                    ))}
-                  </select>
-                  <Button
-                    type="button"
-                    size="icon-xs"
-                    variant="ghost"
-                    disabled={readOnly || socialItems.length <= 1}
-                    onClick={() =>
-                      onUpdate({ socialItems: socialItems.filter((_, i) => i !== idx) })
-                    }
-                    aria-label="Remove social link"
-                  >
-                    <Trash2 className="size-3.5 text-destructive" />
-                  </Button>
+                    className="h-8 text-xs"
+                  />
                 </div>
-                <Input
-                  placeholder="https://..."
-                  value={item.url}
-                  disabled={readOnly}
-                  onChange={(e) => {
-                    const next = [...socialItems]
-                    next[idx] = { ...item, url: e.target.value }
-                    onUpdate({ socialItems: next })
-                  }}
-                  className="h-8 text-xs"
-                />
-              </div>
-            ))}
+              )
+            })}
+          </div>
+
+          <div className="flex flex-col gap-1.5 border-t border-border/60 pt-2.5">
+            <span className="text-[11px] font-medium text-muted-foreground">
+              More Options
+            </span>
+            <div className="grid grid-cols-6 gap-1.5">
+              {SOCIAL_PLATFORMS.map((p) => {
+                const isAdded = socialItems.some((item) => item.platform === p.platform)
+                return (
+                  <button
+                    key={p.platform}
+                    type="button"
+                    disabled={readOnly}
+                    title={`Add ${p.label}`}
+                    aria-label={`Add ${p.label}`}
+                    onClick={() =>
+                      onUpdate({
+                        socialItems: [
+                          ...socialItems,
+                          { platform: p.platform, url: '', label: p.label },
+                        ],
+                      })
+                    }
+                    className={cn(
+                      'inline-flex aspect-square items-center justify-center rounded-md bg-zinc-900 text-white transition-transform hover:scale-105 hover:bg-zinc-800 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-primary disabled:opacity-50',
+                      isAdded && 'ring-2 ring-primary ring-offset-1 ring-offset-background',
+                    )}
+                  >
+                    <SocialBrandIcon platform={p.platform} size={15} />
+                  </button>
+                )
+              })}
+            </div>
           </div>
 
           <div className="grid grid-cols-2 gap-2">
@@ -550,6 +594,7 @@ export function BlockInspector({
                 <option value="brand">Brand colors</option>
                 <option value="dark">Dark</option>
                 <option value="light">Light</option>
+                <option value="white">White (dark bg)</option>
                 <option value="outline">Outline</option>
               </select>
             </div>
@@ -807,13 +852,51 @@ export function BlockInspector({
               ))}
             </div>
           )}
+          {selected.type === 'image' && (
+            <div className="mt-2 flex flex-col gap-2">
+              <div className="flex flex-col gap-1">
+                <Label htmlFor="b-img-alt" className="text-xs">Alt text</Label>
+                <Input
+                  id="b-img-alt"
+                  value={selected.text}
+                  disabled={readOnly}
+                  placeholder="Describe this image"
+                  onChange={(e) => onUpdate({ text: e.target.value })}
+                  className="h-8 text-xs"
+                />
+              </div>
+              <div className="flex flex-col gap-1">
+                <Label htmlFor="b-img-link" className="text-xs">Click URL (optional)</Label>
+                <Input
+                  id="b-img-link"
+                  value={selected.link ?? ''}
+                  disabled={readOnly}
+                  placeholder="https://example.com"
+                  onChange={(e) => onUpdate({ link: e.target.value })}
+                  className="h-8 text-xs"
+                />
+              </div>
+            </div>
+          )}
         </div>
       )}
 
-      {/* Alignment & Core Style */}
+      {(selected.type === 'divider' || selected.type === 'spacer') && (
+        <p className="text-xs text-muted-foreground">
+          Switch to the <strong>Style</strong> tab to adjust {selected.type} appearance and spacing.
+        </p>
+      )}
+      </>
+      )}
+
+      {inspectorTab === 'style' && (
+      <div className="flex flex-col gap-4">
+      {/* Alignment */}
       {selected.type !== 'spacer' && (
         <div className="flex flex-col gap-1.5">
-          <span className="text-sm font-medium">Alignment</span>
+          <span className="text-xs font-semibold uppercase tracking-wider text-muted-foreground">
+            Alignment
+          </span>
           <Segmented
             label="Alignment"
             value={selected.align}
@@ -823,51 +906,252 @@ export function BlockInspector({
         </div>
       )}
 
-      <div className="flex flex-col gap-3">
-        <span className="text-sm font-medium">Style</span>
-        {selected.type !== 'image' && selected.type !== 'spacer' && selected.type !== 'social' && (
+      {/* Typography */}
+      {['heading', 'paragraph', 'footer', 'button', 'logo'].includes(selected.type) && (
+        <div className="flex flex-col gap-3 rounded-lg border border-border bg-muted/20 p-3">
+          <span className="text-xs font-semibold uppercase tracking-wider text-muted-foreground">
+            Typography
+          </span>
+          {selected.type === 'heading' && (
+            <div className="flex flex-col gap-1">
+              <Label htmlFor="b-heading-level" className="text-xs">Heading level</Label>
+              <select
+                id="b-heading-level"
+                disabled={readOnly}
+                value={selected.headingLevel ?? 'h2'}
+                onChange={(e) =>
+                  onUpdate({ headingLevel: e.target.value as EmailBlock['headingLevel'] })
+                }
+                className="h-8 rounded-md border border-input bg-background px-2 text-xs"
+              >
+                <option value="h1">H1 — Main Title</option>
+                <option value="h2">H2 — Section Heading</option>
+                <option value="h3">H3 — Subheading</option>
+                <option value="h4">H4 — Small Heading</option>
+              </select>
+            </div>
+          )}
+          <div className="flex flex-col gap-1">
+            <Label htmlFor="b-font" className="text-xs">Font family</Label>
+            <select
+              id="b-font"
+              disabled={readOnly}
+              value={selected.font ?? ''}
+              onChange={(e) => onUpdate({ font: e.target.value || undefined })}
+              className="h-8 rounded-md border border-input bg-background px-2 text-xs"
+            >
+              {INSPECTOR_FONTS.map((f) => (
+                <option key={f.value || 'inherit'} value={f.value}>
+                  {f.label}
+                </option>
+              ))}
+            </select>
+          </div>
+          {(selected.type !== 'logo' || !selected.image) && (
+            <RangeField
+              label="Text size"
+              min={10}
+              max={64}
+              value={selected.size}
+              suffix="px"
+              disabled={readOnly}
+              onChange={(size) => onPaint({ size })}
+            />
+          )}
+          <div className="grid grid-cols-2 gap-2">
+            <div className="flex flex-col gap-1">
+              <Label htmlFor="b-weight" className="text-xs">Weight</Label>
+              <select
+                id="b-weight"
+                disabled={readOnly}
+                value={selected.fontWeight ?? (selected.type === 'heading' || selected.type === 'button' ? '700' : '400')}
+                onChange={(e) =>
+                  onUpdate({ fontWeight: e.target.value as EmailBlock['fontWeight'] })
+                }
+                className="h-8 rounded-md border border-input bg-background px-2 text-xs"
+              >
+                <option value="400">Regular (400)</option>
+                <option value="500">Medium (500)</option>
+                <option value="600">Semibold (600)</option>
+                <option value="700">Bold (700)</option>
+              </select>
+            </div>
+            <div className="flex flex-col gap-1">
+              <Label htmlFor="b-lh" className="text-xs">Line height</Label>
+              <Input
+                id="b-lh"
+                type="number"
+                step={0.1}
+                min={1}
+                max={2.5}
+                disabled={readOnly}
+                value={selected.lineHeight ?? (selected.type === 'heading' ? 1.25 : 1.5)}
+                onChange={(e) => onUpdate({ lineHeight: Number(e.target.value) || 1.5 })}
+                className="h-8 text-xs"
+              />
+            </div>
+          </div>
+          <RangeField
+            label="Letter spacing"
+            min={-1}
+            max={6}
+            value={selected.letterSpacing ?? 0}
+            suffix="px"
+            disabled={readOnly}
+            onChange={(letterSpacing) => onPaint({ letterSpacing })}
+          />
           <ColorField
-            label={selected.type === 'divider' ? 'Line color' : 'Text color'}
+            label="Text color"
             value={selected.color}
             fallback="#1f2937"
             disabled={readOnly}
             onChange={(color) => onPaint({ color })}
           />
-        )}
-        {selected.type !== 'spacer' && selected.type !== 'divider' && selected.type !== 'banner' && (
+        </div>
+      )}
+
+      {/* Divider Style */}
+      {selected.type === 'divider' && (
+        <div className="flex flex-col gap-3 rounded-lg border border-border bg-muted/20 p-3">
+          <span className="text-xs font-semibold uppercase tracking-wider text-muted-foreground">
+            Divider Line
+          </span>
           <ColorField
-            label={selected.type === 'button' ? 'Button color' : 'Background'}
+            label="Line color"
+            value={selected.color}
+            fallback="#e5e7eb"
+            disabled={readOnly}
+            onChange={(color) => onPaint({ color })}
+          />
+          <div className="flex flex-col gap-1">
+            <Label htmlFor="b-div-style" className="text-xs">Line style</Label>
+            <select
+              id="b-div-style"
+              disabled={readOnly}
+              value={selected.dividerStyle ?? 'solid'}
+              onChange={(e) =>
+                onUpdate({ dividerStyle: e.target.value as EmailBlock['dividerStyle'] })
+              }
+              className="h-8 rounded-md border border-input bg-background px-2 text-xs"
+            >
+              <option value="solid">Solid</option>
+              <option value="dashed">Dashed</option>
+              <option value="dotted">Dotted</option>
+            </select>
+          </div>
+          <RangeField
+            label="Thickness"
+            min={1}
+            max={10}
+            value={selected.dividerThickness ?? 1}
+            suffix="px"
+            disabled={readOnly}
+            onChange={(dividerThickness) => onPaint({ dividerThickness })}
+          />
+          <RangeField
+            label="Line width"
+            min={10}
+            max={100}
+            value={selected.dividerWidth ?? 100}
+            suffix="%"
+            disabled={readOnly}
+            onChange={(dividerWidth) => onPaint({ dividerWidth })}
+          />
+        </div>
+      )}
+
+      {/* Button Styling */}
+      {selected.type === 'button' && (
+        <div className="flex flex-col gap-3 rounded-lg border border-border bg-muted/20 p-3">
+          <span className="text-xs font-semibold uppercase tracking-wider text-muted-foreground">
+            Button Style
+          </span>
+          <ColorField
+            label="Button color"
             value={selected.bg}
-            fallback="#ffffff"
+            fallback="#4f46e5"
             disabled={readOnly}
             onChange={(bg) => onPaint({ bg })}
           />
-        )}
-        {!['image', 'divider', 'spacer', 'logo', 'social', 'columns'].includes(selected.type) && (
+          <label className="flex items-center gap-2 text-xs">
+            <input
+              type="checkbox"
+              checked={Boolean(selected.fullWidth)}
+              disabled={readOnly}
+              onChange={(e) => onUpdate({ fullWidth: e.target.checked })}
+            />
+            Full-width button
+          </label>
           <RangeField
-            label="Text size"
-            min={10}
+            label="Corner radius"
+            min={0}
+            max={40}
+            value={selected.borderRadius ?? 6}
+            suffix="px"
+            disabled={readOnly}
+            onChange={(borderRadius) => onPaint({ borderRadius })}
+          />
+          <RangeField
+            label="Horizontal padding"
+            min={8}
             max={64}
-            value={selected.size}
+            value={selected.paddingX ?? 24}
             suffix="px"
             disabled={readOnly}
-            onChange={(size) => onPaint({ size })}
+            onChange={(paddingX) => onPaint({ paddingX })}
           />
-        )}
-        {selected.type === 'logo' && !selected.image && (
           <RangeField
-            label="Text size"
-            min={12}
-            max={48}
-            value={selected.size}
+            label="Vertical padding"
+            min={4}
+            max={32}
+            value={selected.paddingY ?? 12}
             suffix="px"
             disabled={readOnly}
-            onChange={(size) => onPaint({ size })}
+            onChange={(paddingY) => onPaint({ paddingY })}
           />
-        )}
-        {['image', 'logo', 'product'].includes(selected.type) && (
           <RangeField
-            label="Image size"
+            label="Border width"
+            min={0}
+            max={6}
+            value={selected.borderWidth ?? 0}
+            suffix="px"
+            disabled={readOnly}
+            onChange={(borderWidth) => onPaint({ borderWidth })}
+          />
+          {(selected.borderWidth ?? 0) > 0 && (
+            <ColorField
+              label="Border color"
+              value={selected.borderColor ?? selected.bg}
+              fallback="#4f46e5"
+              disabled={readOnly}
+              onChange={(borderColor) => onPaint({ borderColor })}
+            />
+          )}
+          <ColorField
+            label="Hover background"
+            value={selected.hoverBg ?? selected.bg}
+            fallback="#4338ca"
+            disabled={readOnly}
+            onChange={(hoverBg) => onPaint({ hoverBg })}
+          />
+          <ColorField
+            label="Hover text color"
+            value={selected.hoverColor ?? selected.color}
+            fallback="#ffffff"
+            disabled={readOnly}
+            onChange={(hoverColor) => onPaint({ hoverColor })}
+          />
+        </div>
+      )}
+
+      {/* Image Sizing & Radius */}
+      {['image', 'logo', 'product'].includes(selected.type) && (
+        <div className="flex flex-col gap-3 rounded-lg border border-border bg-muted/20 p-3">
+          <span className="text-xs font-semibold uppercase tracking-wider text-muted-foreground">
+            Image Style
+          </span>
+          <RangeField
+            label="Image width"
             min={selected.type === 'image' ? 80 : 40}
             max={selected.type === 'image' ? 600 : selected.type === 'logo' ? 320 : 260}
             value={
@@ -878,17 +1162,297 @@ export function BlockInspector({
             disabled={readOnly}
             onChange={(width) => onPaint({ width })}
           />
+          {selected.type === 'image' && (
+            <RangeField
+              label="Image corner radius"
+              min={0}
+              max={64}
+              value={selected.imageRadius ?? 4}
+              suffix="px"
+              disabled={readOnly}
+              onChange={(imageRadius) => onPaint({ imageRadius })}
+            />
+          )}
+        </div>
+      )}
+
+      {/* Per-Column Styling (Columns container) */}
+      {selected.type === 'columns' && (
+        <div className="flex flex-col gap-3 rounded-lg border border-border bg-muted/20 p-3">
+          <span className="text-xs font-semibold uppercase tracking-wider text-muted-foreground">
+            Individual Column Styles
+          </span>
+          <div className="flex gap-1">
+            {Array.from({ length: colCount }, (_, idx) => (
+              <button
+                key={idx}
+                type="button"
+                onClick={() => setActiveColIdx(idx)}
+                className={cn(
+                  'flex-1 rounded-md border py-1 text-xs font-medium transition-colors',
+                  safeColIdx === idx
+                    ? 'border-primary bg-primary/10 text-primary'
+                    : 'border-border bg-background text-muted-foreground hover:text-foreground',
+                )}
+              >
+                Col {idx + 1}
+              </button>
+            ))}
+          </div>
+          <label className="flex items-center gap-2 text-xs">
+            <input
+              type="checkbox"
+              checked={Boolean(currentColStyle.bgTransparent)}
+              disabled={readOnly}
+              onChange={(e) => updateColumnStyle({ bgTransparent: e.target.checked })}
+            />
+            Transparent column background
+          </label>
+          {!currentColStyle.bgTransparent && (
+            <ColorField
+              label={`Col ${safeColIdx + 1} background`}
+              value={currentColStyle.bg || '#ffffff'}
+              fallback="#ffffff"
+              disabled={readOnly}
+              onChange={(bg) => updateColumnStyle({ bg }, true)}
+            />
+          )}
+          <RangeField
+            label={`Col ${safeColIdx + 1} padding`}
+            min={0}
+            max={48}
+            value={currentColStyle.padding ?? 8}
+            suffix="px"
+            disabled={readOnly}
+            onChange={(padding) => updateColumnStyle({ padding }, true)}
+          />
+          <div className="flex flex-col gap-1">
+            <span className="text-xs font-medium">Vertical align</span>
+            <Segmented
+              label="Column vertical align"
+              value={currentColStyle.verticalAlign ?? 'top'}
+              onChange={(verticalAlign) => updateColumnStyle({ verticalAlign })}
+              options={['top', 'middle', 'bottom'] as const}
+            />
+          </div>
+          <RangeField
+            label="Column border width"
+            min={0}
+            max={8}
+            value={currentColStyle.borderWidth ?? 0}
+            suffix="px"
+            disabled={readOnly}
+            onChange={(borderWidth) => updateColumnStyle({ borderWidth }, true)}
+          />
+          {(currentColStyle.borderWidth ?? 0) > 0 && (
+            <>
+              <div className="flex flex-col gap-1">
+                <Label htmlFor="col-b-style" className="text-xs">Border style</Label>
+                <select
+                  id="col-b-style"
+                  disabled={readOnly}
+                  value={currentColStyle.borderStyle ?? 'solid'}
+                  onChange={(e) =>
+                    updateColumnStyle({
+                      borderStyle: e.target.value as ColumnStyle['borderStyle'],
+                    })
+                  }
+                  className="h-8 rounded-md border border-input bg-background px-2 text-xs"
+                >
+                  <option value="solid">Solid</option>
+                  <option value="dashed">Dashed</option>
+                  <option value="dotted">Dotted</option>
+                </select>
+              </div>
+              <ColorField
+                label="Column border color"
+                value={currentColStyle.borderColor ?? '#e5e7eb'}
+                fallback="#e5e7eb"
+                disabled={readOnly}
+                onChange={(borderColor) => updateColumnStyle({ borderColor }, true)}
+              />
+            </>
+          )}
+          <RangeField
+            label="Column corner radius"
+            min={0}
+            max={32}
+            value={currentColStyle.borderRadius ?? 0}
+            suffix="px"
+            disabled={readOnly}
+            onChange={(borderRadius) => updateColumnStyle({ borderRadius }, true)}
+          />
+        </div>
+      )}
+
+      {/* Container Background, Border & Spacing */}
+      <div className="flex flex-col gap-3 rounded-lg border border-border bg-muted/20 p-3">
+        <span className="text-xs font-semibold uppercase tracking-wider text-muted-foreground">
+          {selected.type === 'spacer' ? 'Height' : 'Container & Spacing'}
+        </span>
+        {selected.type !== 'spacer' && (
+          <label className="flex items-center gap-2 text-xs">
+            <input
+              type="checkbox"
+              checked={Boolean(selected.bgTransparent)}
+              disabled={readOnly}
+              onChange={(e) => onUpdate({ bgTransparent: e.target.checked })}
+            />
+            Transparent background
+          </label>
         )}
-        <RangeField
-          label={selected.type === 'spacer' ? 'Height' : 'Spacing'}
-          min={0}
-          max={selected.type === 'spacer' ? 160 : 64}
-          value={selected.padding}
-          suffix="px"
-          disabled={readOnly}
-          onChange={(padding) => onPaint({ padding })}
-        />
+        {selected.type !== 'spacer' &&
+          selected.type !== 'button' &&
+          selected.type !== 'banner' &&
+          !selected.bgTransparent && (
+            <ColorField
+              label="Background"
+              value={selected.bg}
+              fallback="#ffffff"
+              disabled={readOnly}
+              onChange={(bg) => onPaint({ bg })}
+            />
+          )}
+
+        {selected.type === 'spacer' ? (
+          <RangeField
+            label="Height"
+            min={0}
+            max={160}
+            value={selected.padding}
+            suffix="px"
+            disabled={readOnly}
+            onChange={(padding) => onPaint({ padding })}
+          />
+        ) : (
+          <div className="flex flex-col gap-2">
+            <div className="flex items-center justify-between">
+              <span className="text-xs font-medium">Padding</span>
+              <button
+                type="button"
+                disabled={readOnly}
+                onClick={() => {
+                  if (hasPerSidePadding) {
+                    onUpdate({
+                      paddingTop: undefined,
+                      paddingRight: undefined,
+                      paddingBottom: undefined,
+                      paddingLeft: undefined,
+                    })
+                  } else {
+                    onUpdate({
+                      paddingTop: selected.padding,
+                      paddingRight: selected.padding,
+                      paddingBottom: selected.padding,
+                      paddingLeft: selected.padding,
+                    })
+                  }
+                }}
+                className="inline-flex items-center gap-1 text-[11px] text-primary hover:underline"
+              >
+                {hasPerSidePadding ? (
+                  <>
+                    <Link2 className="size-3" /> Link all sides
+                  </>
+                ) : (
+                  <>
+                    <Unlink2 className="size-3" /> 4-side padding
+                  </>
+                )}
+              </button>
+            </div>
+            {!hasPerSidePadding ? (
+              <RangeField
+                label="All sides"
+                min={0}
+                max={64}
+                value={selected.padding}
+                suffix="px"
+                disabled={readOnly}
+                onChange={(padding) => onPaint({ padding })}
+              />
+            ) : (
+              <div className="grid grid-cols-2 gap-2">
+                {(
+                  [
+                    { key: 'paddingTop', label: 'Top' },
+                    { key: 'paddingRight', label: 'Right' },
+                    { key: 'paddingBottom', label: 'Bottom' },
+                    { key: 'paddingLeft', label: 'Left' },
+                  ] as const
+                ).map((side) => (
+                  <label key={side.key} className="flex flex-col gap-0.5 text-[11px] text-muted-foreground">
+                    <span>{side.label} (px)</span>
+                    <Input
+                      type="number"
+                      min={0}
+                      max={120}
+                      disabled={readOnly}
+                      value={selected[side.key] ?? selected.padding}
+                      onChange={(e) =>
+                        onUpdate({ [side.key]: Math.max(0, Math.min(200, Number(e.target.value) || 0)) })
+                      }
+                      className="h-8 text-xs text-foreground"
+                    />
+                  </label>
+                ))}
+              </div>
+            )}
+          </div>
+        )}
+
+        {selected.type !== 'spacer' && selected.type !== 'button' && (
+          <>
+            <RangeField
+              label="Border width"
+              min={0}
+              max={12}
+              value={selected.borderWidth ?? 0}
+              suffix="px"
+              disabled={readOnly}
+              onChange={(borderWidth) => onPaint({ borderWidth })}
+            />
+            {(selected.borderWidth ?? 0) > 0 && (
+              <>
+                <div className="flex flex-col gap-1">
+                  <Label htmlFor="b-border-style" className="text-xs">Border style</Label>
+                  <select
+                    id="b-border-style"
+                    disabled={readOnly}
+                    value={selected.borderStyle ?? 'solid'}
+                    onChange={(e) =>
+                      onUpdate({ borderStyle: e.target.value as EmailBlock['borderStyle'] })
+                    }
+                    className="h-8 rounded-md border border-input bg-background px-2 text-xs"
+                  >
+                    <option value="solid">Solid</option>
+                    <option value="dashed">Dashed</option>
+                    <option value="dotted">Dotted</option>
+                  </select>
+                </div>
+                <ColorField
+                  label="Border color"
+                  value={selected.borderColor ?? '#e5e7eb'}
+                  fallback="#e5e7eb"
+                  disabled={readOnly}
+                  onChange={(borderColor) => onPaint({ borderColor })}
+                />
+              </>
+            )}
+            <RangeField
+              label="Corner radius"
+              min={0}
+              max={32}
+              value={selected.borderRadius ?? 0}
+              suffix="px"
+              disabled={readOnly}
+              onChange={(borderRadius) => onPaint({ borderRadius })}
+            />
+          </>
+        )}
       </div>
+      </div>
+      )}
     </div>
   )
 }

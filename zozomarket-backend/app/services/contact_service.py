@@ -231,7 +231,7 @@ async def create_contact(
 ) -> Contact:
     email = normalize_email(data.email)
     if await get_by_email(session, email):
-        raise ConflictError(f"A contact with email {email} already exists")
+        raise ConflictError("A contact with this email already exists")
     contact = Contact(
         email=email,
         name=data.name,
@@ -246,7 +246,7 @@ async def create_contact(
         await session.flush()
     except IntegrityError as exc:
         await session.rollback()
-        raise ConflictError(f"A contact with email {email} already exists") from exc
+        raise ConflictError("A contact with this email already exists") from exc
     if fire_events:
         await _fire_contact_events(session, contact, data.tags, newly_subscribed=True)
     await session.commit()
@@ -281,7 +281,7 @@ async def update_contact(session: AsyncSession, contact_id: str, data: ContactUp
         email = normalize_email(changes.pop("email"))
         if email != contact.email:
             if await get_by_email(session, email):
-                raise ConflictError(f"A contact with email {email} already exists")
+                raise ConflictError("A contact with this email already exists")
             contact.email = email
     if "tags" in changes:
         contact.tags = await get_or_create_tags(session, changes.pop("tags") or [])

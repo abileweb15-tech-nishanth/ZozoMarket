@@ -69,6 +69,7 @@ import {
   preserveSavedDesign,
   removeBlockFromTree,
   resizeColumnLayout,
+  SECTION_LAYOUTS,
   shiftChildInColumn,
   starterLayouts,
   updateBlockInTree,
@@ -77,7 +78,7 @@ import {
 import { cn } from '@/lib/utils'
 
 type BlockType = EmailBlock['type']
-type LeftTab = 'blocks' | 'style' | 'layouts'
+type LeftTab = 'blocks' | 'layouts' | 'style' | 'media'
 
 const FONT_OPTIONS = [
   'Inter',
@@ -960,12 +961,13 @@ function EmailBuilder() {
             aria-label="Builder toolkit"
             className="flex flex-col gap-4 border-b border-border bg-background p-4 lg:border-r lg:border-b-0"
           >
-            <div className="grid grid-cols-3 gap-1 rounded-lg border border-border bg-muted/40 p-1">
+            <div className="grid grid-cols-4 gap-1 rounded-lg border border-border bg-muted/40 p-1">
               {(
                 [
                   { id: 'blocks', label: 'Blocks' },
-                  { id: 'style', label: 'Style' },
                   { id: 'layouts', label: 'Layouts' },
+                  { id: 'style', label: 'Style' },
+                  { id: 'media', label: 'Media' },
                 ] as const
               ).map((tab) => (
                 <button
@@ -973,7 +975,7 @@ function EmailBuilder() {
                   type="button"
                   onClick={() => setLeftTab(tab.id)}
                   className={cn(
-                    'rounded-md py-1.5 text-xs font-medium transition-colors',
+                    'rounded-md py-1.5 text-[11px] font-medium transition-colors',
                     leftTab === tab.id
                       ? 'bg-background text-foreground shadow-xs'
                       : 'text-muted-foreground hover:text-foreground',
@@ -1004,7 +1006,7 @@ function EmailBuilder() {
             )}
 
             {leftTab === 'style' && (
-              <div className="flex flex-col gap-4">
+              <div className="flex flex-col gap-3.5 overflow-y-auto pr-0.5">
                 <div className="flex items-center gap-1.5 text-xs font-semibold uppercase tracking-wider text-muted-foreground">
                   <Palette className="size-3.5" /> Global Email Style
                 </div>
@@ -1018,120 +1020,380 @@ function EmailBuilder() {
                 >
                   <Sparkles className="size-3.5 text-primary" /> Apply Brand Defaults
                 </Button>
-                <label className="flex items-center justify-between text-xs font-medium">
-                  <span>Outer canvas bg</span>
-                  <input
-                    type="color"
-                    disabled={readOnly}
-                    value={globalStyle.outerBg}
-                    onChange={(e) => setGlobalStyle((g) => ({ ...g, outerBg: e.target.value }))}
-                    className="h-7 w-10 rounded border border-input p-0.5"
-                  />
-                </label>
-                <label className="flex items-center justify-between text-xs font-medium">
-                  <span>Email card bg</span>
-                  <input
-                    type="color"
-                    disabled={readOnly}
-                    value={globalStyle.contentBg}
-                    onChange={(e) => setGlobalStyle((g) => ({ ...g, contentBg: e.target.value }))}
-                    className="h-7 w-10 rounded border border-input p-0.5"
-                  />
-                </label>
-                <label className="flex items-center justify-between text-xs font-medium">
-                  <span>Default link &amp; accent</span>
-                  <input
-                    type="color"
-                    disabled={readOnly}
-                    value={globalStyle.linkColor}
-                    onChange={(e) => setGlobalStyle((g) => ({ ...g, linkColor: e.target.value }))}
-                    className="h-7 w-10 rounded border border-input p-0.5"
-                  />
-                </label>
-                <div className="flex flex-col gap-1">
-                  <span className="text-xs font-medium">Default font</span>
-                  <NativeSelect
-                    label="Global font"
-                    value={globalStyle.fontFamily}
-                    onChange={(fontFamily) => setGlobalStyle((g) => ({ ...g, fontFamily }))}
-                    options={FONT_OPTIONS}
-                    className="h-9 w-full"
-                  />
+                <div className="flex flex-col gap-2.5 rounded-lg border border-border bg-muted/20 p-2.5">
+                  <span className="text-[11px] font-semibold uppercase tracking-wider text-muted-foreground">
+                    Canvas &amp; Container
+                  </span>
+                  <label className="flex items-center justify-between text-xs font-medium">
+                    <span>Outer canvas bg</span>
+                    <input
+                      type="color"
+                      disabled={readOnly}
+                      value={globalStyle.outerBg}
+                      onChange={(e) => setGlobalStyle((g) => ({ ...g, outerBg: e.target.value }))}
+                      className="h-7 w-10 rounded border border-input p-0.5"
+                    />
+                  </label>
+                  <label className="flex items-center justify-between text-xs font-medium">
+                    <span>Email card bg</span>
+                    <input
+                      type="color"
+                      disabled={readOnly}
+                      value={globalStyle.contentBg}
+                      onChange={(e) => setGlobalStyle((g) => ({ ...g, contentBg: e.target.value }))}
+                      className="h-7 w-10 rounded border border-input p-0.5"
+                    />
+                  </label>
+                  <label className="flex flex-col gap-1 text-xs font-medium">
+                    <span className="flex justify-between">
+                      <span>Email width</span>
+                      <span className="text-muted-foreground">{globalStyle.contentWidth}px</span>
+                    </span>
+                    <input
+                      type="range"
+                      min={480}
+                      max={720}
+                      step={20}
+                      disabled={readOnly}
+                      value={globalStyle.contentWidth}
+                      onChange={(e) =>
+                        setGlobalStyle((g) => ({ ...g, contentWidth: Number(e.target.value) }))
+                      }
+                      className="accent-primary"
+                    />
+                  </label>
+                  <label className="flex flex-col gap-1 text-xs font-medium">
+                    <span className="flex justify-between">
+                      <span>Content padding</span>
+                      <span className="text-muted-foreground">{globalStyle.contentPadding}px</span>
+                    </span>
+                    <input
+                      type="range"
+                      min={0}
+                      max={48}
+                      disabled={readOnly}
+                      value={globalStyle.contentPadding}
+                      onChange={(e) =>
+                        setGlobalStyle((g) => ({ ...g, contentPadding: Number(e.target.value) }))
+                      }
+                      className="accent-primary"
+                    />
+                  </label>
+                  <label className="flex flex-col gap-1 text-xs font-medium">
+                    <span className="flex justify-between">
+                      <span>Card corner radius</span>
+                      <span className="text-muted-foreground">{globalStyle.cardRadius}px</span>
+                    </span>
+                    <input
+                      type="range"
+                      min={0}
+                      max={24}
+                      disabled={readOnly}
+                      value={globalStyle.cardRadius}
+                      onChange={(e) =>
+                        setGlobalStyle((g) => ({ ...g, cardRadius: Number(e.target.value) }))
+                      }
+                      className="accent-primary"
+                    />
+                  </label>
                 </div>
-                <label className="flex flex-col gap-1 text-xs font-medium">
-                  <span className="flex justify-between">
-                    <span>Email width</span>
-                    <span className="text-muted-foreground">{globalStyle.contentWidth}px</span>
+
+                <div className="flex flex-col gap-2.5 rounded-lg border border-border bg-muted/20 p-2.5">
+                  <span className="text-[11px] font-semibold uppercase tracking-wider text-muted-foreground">
+                    Typography &amp; Links
                   </span>
-                  <input
-                    type="range"
-                    min={480}
-                    max={720}
-                    step={20}
-                    disabled={readOnly}
-                    value={globalStyle.contentWidth}
-                    onChange={(e) =>
-                      setGlobalStyle((g) => ({ ...g, contentWidth: Number(e.target.value) }))
-                    }
-                    className="accent-primary"
-                  />
-                </label>
-                <label className="flex flex-col gap-1 text-xs font-medium">
-                  <span className="flex justify-between">
-                    <span>Card corner radius</span>
-                    <span className="text-muted-foreground">{globalStyle.cardRadius}px</span>
+                  <div className="flex flex-col gap-1">
+                    <span className="text-xs font-medium">Body font</span>
+                    <NativeSelect
+                      label="Global font"
+                      value={globalStyle.fontFamily}
+                      onChange={(fontFamily) => setGlobalStyle((g) => ({ ...g, fontFamily }))}
+                      options={FONT_OPTIONS}
+                      className="h-8 w-full text-xs"
+                    />
+                  </div>
+                  <div className="flex flex-col gap-1">
+                    <span className="text-xs font-medium">Heading font</span>
+                    <NativeSelect
+                      label="Heading font"
+                      value={globalStyle.headingFont || globalStyle.fontFamily}
+                      onChange={(headingFont) => setGlobalStyle((g) => ({ ...g, headingFont }))}
+                      options={FONT_OPTIONS}
+                      className="h-8 w-full text-xs"
+                    />
+                  </div>
+                  <label className="flex items-center justify-between text-xs font-medium">
+                    <span>Body text color</span>
+                    <input
+                      type="color"
+                      disabled={readOnly}
+                      value={globalStyle.textColor}
+                      onChange={(e) => setGlobalStyle((g) => ({ ...g, textColor: e.target.value }))}
+                      className="h-7 w-10 rounded border border-input p-0.5"
+                    />
+                  </label>
+                  <label className="flex items-center justify-between text-xs font-medium">
+                    <span>Heading color</span>
+                    <input
+                      type="color"
+                      disabled={readOnly}
+                      value={globalStyle.headingColor || globalStyle.textColor}
+                      onChange={(e) =>
+                        setGlobalStyle((g) => ({ ...g, headingColor: e.target.value }))
+                      }
+                      className="h-7 w-10 rounded border border-input p-0.5"
+                    />
+                  </label>
+                  <label className="flex flex-col gap-1 text-xs font-medium">
+                    <span className="flex justify-between">
+                      <span>Base font size</span>
+                      <span className="text-muted-foreground">{globalStyle.fontSize ?? 15}px</span>
+                    </span>
+                    <input
+                      type="range"
+                      min={12}
+                      max={22}
+                      disabled={readOnly}
+                      value={globalStyle.fontSize ?? 15}
+                      onChange={(e) =>
+                        setGlobalStyle((g) => ({ ...g, fontSize: Number(e.target.value) }))
+                      }
+                      className="accent-primary"
+                    />
+                  </label>
+                  <label className="flex flex-col gap-1 text-xs font-medium">
+                    <span className="flex justify-between">
+                      <span>Line height</span>
+                      <span className="text-muted-foreground">
+                        {(globalStyle.lineHeight ?? 1.5).toFixed(1)}
+                      </span>
+                    </span>
+                    <input
+                      type="range"
+                      min={1.1}
+                      max={2.2}
+                      step={0.1}
+                      disabled={readOnly}
+                      value={globalStyle.lineHeight ?? 1.5}
+                      onChange={(e) =>
+                        setGlobalStyle((g) => ({ ...g, lineHeight: Number(e.target.value) }))
+                      }
+                      className="accent-primary"
+                    />
+                  </label>
+                  <label className="flex items-center justify-between text-xs font-medium">
+                    <span>Link &amp; accent color</span>
+                    <input
+                      type="color"
+                      disabled={readOnly}
+                      value={globalStyle.linkColor}
+                      onChange={(e) => setGlobalStyle((g) => ({ ...g, linkColor: e.target.value }))}
+                      className="h-7 w-10 rounded border border-input p-0.5"
+                    />
+                  </label>
+                  <label className="flex items-center gap-2 text-xs">
+                    <input
+                      type="checkbox"
+                      checked={globalStyle.linkUnderline !== false}
+                      disabled={readOnly}
+                      onChange={(e) =>
+                        setGlobalStyle((g) => ({ ...g, linkUnderline: e.target.checked }))
+                      }
+                    />
+                    Underline links
+                  </label>
+                </div>
+
+                <div className="flex flex-col gap-2.5 rounded-lg border border-border bg-muted/20 p-2.5">
+                  <span className="text-[11px] font-semibold uppercase tracking-wider text-muted-foreground">
+                    Default Buttons
                   </span>
-                  <input
-                    type="range"
-                    min={0}
-                    max={24}
-                    disabled={readOnly}
-                    value={globalStyle.cardRadius}
-                    onChange={(e) =>
-                      setGlobalStyle((g) => ({ ...g, cardRadius: Number(e.target.value) }))
-                    }
-                    className="accent-primary"
-                  />
-                </label>
+                  <label className="flex items-center justify-between text-xs font-medium">
+                    <span>Button background</span>
+                    <input
+                      type="color"
+                      disabled={readOnly}
+                      value={globalStyle.buttonBg || globalStyle.linkColor}
+                      onChange={(e) => setGlobalStyle((g) => ({ ...g, buttonBg: e.target.value }))}
+                      className="h-7 w-10 rounded border border-input p-0.5"
+                    />
+                  </label>
+                  <label className="flex items-center justify-between text-xs font-medium">
+                    <span>Button text</span>
+                    <input
+                      type="color"
+                      disabled={readOnly}
+                      value={globalStyle.buttonColor || '#ffffff'}
+                      onChange={(e) =>
+                        setGlobalStyle((g) => ({ ...g, buttonColor: e.target.value }))
+                      }
+                      className="h-7 w-10 rounded border border-input p-0.5"
+                    />
+                  </label>
+                  <label className="flex flex-col gap-1 text-xs font-medium">
+                    <span className="flex justify-between">
+                      <span>Button radius</span>
+                      <span className="text-muted-foreground">{globalStyle.buttonRadius ?? 6}px</span>
+                    </span>
+                    <input
+                      type="range"
+                      min={0}
+                      max={32}
+                      disabled={readOnly}
+                      value={globalStyle.buttonRadius ?? 6}
+                      onChange={(e) =>
+                        setGlobalStyle((g) => ({ ...g, buttonRadius: Number(e.target.value) }))
+                      }
+                      className="accent-primary"
+                    />
+                  </label>
+                </div>
               </div>
             )}
 
             {leftTab === 'layouts' && (
-              <div className="flex flex-col gap-2.5">
-                {starterLayouts.map((layout) => (
-                  <button
-                    key={layout.key}
+              <div className="flex flex-col gap-4 overflow-y-auto pr-0.5">
+                <div className="flex flex-col gap-2">
+                  <span className="text-[11px] font-semibold uppercase tracking-wider text-muted-foreground">
+                    Insert Section Layout
+                  </span>
+                  {SECTION_LAYOUTS.map((section) => (
+                    <button
+                      key={section.key}
+                      type="button"
+                      disabled={readOnly}
+                      onClick={() => {
+                        const row = section.create(brand)
+                        const insertAt =
+                          selected && !selectedLoc?.parentId
+                            ? blocks.indexOf(selected) + 1
+                            : Math.max(blocks.length - 1, 0)
+                        commit([...blocks.slice(0, insertAt), row, ...blocks.slice(insertAt)])
+                        setSelectedId(row.id)
+                      }}
+                      className="flex flex-col gap-1 rounded-lg border border-border p-2.5 text-left transition-colors hover:border-primary hover:bg-primary/5 disabled:opacity-50"
+                    >
+                      <div className="flex items-center justify-between gap-2">
+                        <span className="text-xs font-semibold">{section.name}</span>
+                        <span className="rounded bg-muted px-1.5 py-0.5 text-[10px] font-medium text-muted-foreground">
+                          {section.cols}
+                        </span>
+                      </div>
+                      <p className="text-[11px] leading-snug text-muted-foreground">
+                        {section.description}
+                      </p>
+                    </button>
+                  ))}
+                </div>
+
+                <div className="flex flex-col gap-2 border-t border-border pt-3">
+                  <span className="text-[11px] font-semibold uppercase tracking-wider text-muted-foreground">
+                    Full Starter Templates (Replaces Canvas)
+                  </span>
+                  {starterLayouts.map((layout) => (
+                    <button
+                      key={layout.key}
+                      type="button"
+                      disabled={readOnly}
+                      onClick={() =>
+                        applyImportedDesign({
+                          blocks: layout.design(brand).map(cloneBlockWithFreshIds),
+                          mode: 'replace',
+                          subject: layout.subject,
+                          preheader: layout.preheader,
+                        })
+                      }
+                      className="flex flex-col gap-1 rounded-lg border border-border p-2.5 text-left transition-colors hover:border-primary hover:bg-primary/5 disabled:opacity-50"
+                    >
+                      <div className="flex items-center justify-between gap-2">
+                        <span className="text-xs font-semibold">{layout.name}</span>
+                        <LayoutTemplate className="size-3.5 text-muted-foreground" />
+                      </div>
+                      <p className="text-[11px] leading-snug text-muted-foreground">
+                        {layout.description}
+                      </p>
+                    </button>
+                  ))}
+                  <Button
                     type="button"
+                    variant="outline"
+                    size="sm"
                     disabled={readOnly}
-                    onClick={() =>
-                      applyImportedDesign({
-                        blocks: layout.design(brand).map(cloneBlockWithFreshIds),
-                        mode: 'replace',
-                        subject: layout.subject,
-                        preheader: layout.preheader,
-                      })
-                    }
-                    className="flex flex-col gap-1 rounded-lg border border-border p-3 text-left transition-colors hover:border-primary hover:bg-primary/5"
+                    onClick={() => setDialog('import')}
+                    className="mt-1 w-full text-xs"
                   >
-                    <div className="flex items-center justify-between gap-2">
-                      <span className="text-xs font-semibold">{layout.name}</span>
-                      <LayoutTemplate className="size-3.5 text-muted-foreground" />
-                    </div>
-                    <p className="text-[11px] leading-snug text-muted-foreground">
-                      {layout.description}
-                    </p>
-                  </button>
-                ))}
-                <Button
-                  type="button"
-                  variant="outline"
-                  size="sm"
-                  disabled={readOnly}
-                  onClick={() => setDialog('import')}
-                  className="mt-1 w-full text-xs"
-                >
-                  Browse all saved templates…
-                </Button>
+                    Browse all saved templates…
+                  </Button>
+                </div>
+              </div>
+            )}
+
+            {leftTab === 'media' && (
+              <div className="flex flex-col gap-3 overflow-y-auto pr-0.5">
+                <div className="flex items-center justify-between">
+                  <span className="text-[11px] font-semibold uppercase tracking-wider text-muted-foreground">
+                    Workspace Media
+                  </span>
+                  <Link href="/media" className="text-[11px] font-medium text-primary hover:underline">
+                    Manage
+                  </Link>
+                </div>
+                {library.length === 0 ? (
+                  <p className="text-xs text-muted-foreground">
+                    No media uploaded yet.{' '}
+                    <Link href="/media" className="font-medium text-primary underline">
+                      Upload in Media Library
+                    </Link>
+                    .
+                  </p>
+                ) : (
+                  <div className="grid grid-cols-2 gap-2">
+                    {library.map((asset) => (
+                      <button
+                        key={asset.id}
+                        type="button"
+                        disabled={readOnly}
+                        title={asset.name}
+                        onClick={() => {
+                          if (
+                            selected &&
+                            (selected.type === 'image' ||
+                              selected.type === 'logo' ||
+                              selected.type === 'product')
+                          ) {
+                            updateSelected({ image: asset.src })
+                            toast.success(`Applied ${asset.name}`)
+                            return
+                          }
+                          const imgBlock = makeBlock('image', brand, {
+                            image: asset.src,
+                            text: asset.name,
+                          })
+                          const insertAt =
+                            selected && !selectedLoc?.parentId
+                              ? blocks.indexOf(selected) + 1
+                              : Math.max(blocks.length - 1, 0)
+                          commit([
+                            ...blocks.slice(0, insertAt),
+                            imgBlock,
+                            ...blocks.slice(insertAt),
+                          ])
+                          setSelectedId(imgBlock.id)
+                        }}
+                        className="group flex flex-col overflow-hidden rounded-lg border border-border bg-muted/20 text-left transition-colors hover:border-primary"
+                      >
+                        <img
+                          src={asset.src}
+                          alt={asset.name}
+                          className="aspect-square w-full object-cover"
+                        />
+                        <span className="truncate px-1.5 py-1 text-[10px] text-muted-foreground group-hover:text-foreground">
+                          {asset.name}
+                        </span>
+                      </button>
+                    ))}
+                  </div>
+                )}
               </div>
             )}
           </aside>

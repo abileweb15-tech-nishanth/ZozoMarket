@@ -5,8 +5,22 @@
  */
 
 import { clearSession, getAccessToken, getRefreshToken, saveSession, type AuthSession, type SessionUser } from '@/lib/session'
+import { invalidateCache } from '@/lib/query-cache'
 
 export type CampaignStatus = 'Draft' | 'Scheduled' | 'Sending' | 'Sent' | 'Failed'
+export type MailSource = 'all' | 'campaigns' | 'automations'
+
+export type PendingAutomationApproval = {
+  id: string
+  automationId: string
+  automationName: string
+  triggerLabel: string
+  contactId: string
+  contactName: string
+  contactEmail: string
+  contactSource: string
+  requestedAt: string
+}
 export type EmailCampaign = {
   id: string
   name: string
@@ -62,10 +76,29 @@ export type TemplateGlobalStyle = {
   contentBg: string
   contentWidth: number
   fontFamily: string
+  fontSize?: number
+  lineHeight?: number
   textColor: string
+  headingColor?: string
+  headingFont?: string
   linkColor: string
+  linkUnderline?: boolean
+  buttonBg?: string
+  buttonColor?: string
+  buttonRadius?: number
   contentPadding: number
   cardRadius: number
+}
+
+export type ColumnStyle = {
+  bg?: string
+  bgTransparent?: boolean
+  padding?: number
+  borderWidth?: number
+  borderStyle?: 'solid' | 'dashed' | 'dotted'
+  borderColor?: string
+  borderRadius?: number
+  verticalAlign?: 'top' | 'middle' | 'bottom'
 }
 
 export type SocialPlatform =
@@ -76,7 +109,17 @@ export type SocialPlatform =
   | 'youtube'
   | 'tiktok'
   | 'pinterest'
+  | 'whatsapp'
+  | 'telegram'
+  | 'threads'
   | 'discord'
+  | 'reddit'
+  | 'github'
+  | 'snapchat'
+  | 'vimeo'
+  | 'spotify'
+  | 'medium'
+  | 'rss'
   | 'website'
   | 'email'
 
@@ -121,6 +164,19 @@ export type EmailBlock = {
   color: string
   bg: string
   padding: number
+  paddingTop?: number
+  paddingRight?: number
+  paddingBottom?: number
+  paddingLeft?: number
+  bgTransparent?: boolean
+  borderStyle?: 'solid' | 'dashed' | 'dotted'
+  lineHeight?: number
+  letterSpacing?: number
+  headingLevel?: 'h1' | 'h2' | 'h3' | 'h4'
+  dividerStyle?: 'solid' | 'dashed' | 'dotted'
+  dividerThickness?: number
+  dividerWidth?: number
+  imageRadius?: number
   link?: string
   image?: string
   font?: string
@@ -146,12 +202,13 @@ export type EmailBlock = {
   columnGap?: number
   stackOnMobile?: boolean
   columns?: EmailBlock[][]
+  columnStyles?: ColumnStyle[]
   // Footer customization
   unsubscribeText?: string
   showUnsubscribe?: boolean
   // Social icons
   socialItems?: SocialItem[]
-  socialTheme?: 'brand' | 'dark' | 'light' | 'outline'
+  socialTheme?: 'brand' | 'dark' | 'light' | 'white' | 'outline'
   socialShape?: 'circle' | 'rounded' | 'square' | 'plain'
   socialSize?: number
   socialGap?: number
@@ -276,6 +333,10 @@ export type AnalyticsOverview = {
   clickToOpenRate: number | null
   bounceRate: number | null
   unsubscribeRate: number | null
+  campaignSent?: number
+  campaignDelivered?: number
+  automationSent?: number
+  automationDelivered?: number
 }
 
 export type Kpi = { value: string; trend: number; raw?: number; detail?: string | null }
@@ -629,8 +690,14 @@ export const api = {
   },
 
   dashboard: {
-    getKPIs: (windowDays?: number) =>
-      request<DashboardKPIs>(`/dashboard/kpis${windowDays ? `?windowDays=${windowDays}` : ''}`),
+    getKPIs: (windowDays?: number, refresh = false, source: MailSource = 'all') => {
+      const qs = new URLSearchParams()
+      if (windowDays) qs.set('windowDays', String(windowDays))
+      if (source && source !== 'all') qs.set('source', source)
+      if (refresh) qs.set('refresh', 'true')
+      const q = qs.toString()
+      return request<DashboardKPIs>(`/dashboard/kpis${q ? `?${q}` : ''}`)
+    },
   },
 
   campaigns: {
@@ -670,14 +737,33 @@ export const api = {
       const query = tags.map((tag) => `tags=${encodeURIComponent(tag)}`).join('&')
       return request<{ recipients: number; audienceTags: string[] }>(`/campaigns/estimate${query ? `?${query}` : ''}`)
     },
-    delete: (id: string) => request<unknown>(`/campaigns/${id}`, { method: 'DELETE' }).then(() => ({ success: true })),
-    duplicate: (id: string) => request<EmailCampaign>(`/campaigns/${id}/duplicate`, { method: 'POST' }),
+    delete: (id: string) =>
+      request<unknown>(`/campaigns/${id}`, { method: 'DELETE' }).then(() => {
+        invalidateCache(['dashboard:', 'analytics:'])
+        return { success: true }
+      }),
+    duplicate: (id: string) =>
+      request<EmailCampaign>(`/campaigns/${id}/duplicate`, { method: 'POST' }).then((res) => {
+        invalidateCache(['dashboard:', 'analytics:'])
+        return res
+      }),
     test: (id: string, emails: string[]) =>
       request<{ affected: number }>(`/campaigns/${id}/test`, { method: 'POST', body: JSON.stringify({ emails }) }),
     schedule: (id: string, scheduledAt: string) =>
-      request<CampaignDraft>(`/campaigns/${id}/schedule`, { method: 'POST', body: JSON.stringify({ scheduledAt }) }),
-    unschedule: (id: string) => request<EmailCampaign>(`/campaigns/${id}/unschedule`, { method: 'POST' }),
-    send: (id: string) => request<EmailCampaign>(`/campaigns/${id}/send`, { method: 'POST' }),
+      request<CampaignDraft>(`/campaigns/${id}/schedule`, { method: 'POST', body: JSON.stringify({ scheduledAt }) }).then((res) => {
+        invalidateCache(['dashboard:', 'analytics:'])
+        return res
+      }),
+    unschedule: (id: string) =>
+      request<EmailCampaign>(`/campaigns/${id}/unschedule`, { method: 'POST' }).then((res) => {
+        invalidateCache(['dashboard:', 'analytics:'])
+        return res
+      }),
+    send: (id: string) =>
+      request<EmailCampaign>(`/campaigns/${id}/send`, { method: 'POST' }).then((res) => {
+        invalidateCache(['dashboard:', 'analytics:'])
+        return res
+      }),
   },
 
   contacts: {
@@ -687,18 +773,35 @@ export const api = {
     stats: () => request<{ total: number; subscribed: number; unsubscribed: number; pending: number }>('/contacts/stats'),
     get: (id: string) => request<Contact>(`/contacts/${id}`),
     create: (data: Pick<Contact, 'name' | 'email' | 'tags' | 'source' | 'status'>) =>
-      request<Contact>('/contacts', { method: 'POST', body: JSON.stringify(data) }),
+      request<Contact>('/contacts', { method: 'POST', body: JSON.stringify(data) }).then((res) => {
+        invalidateCache('dashboard:')
+        if (typeof window !== 'undefined') window.dispatchEvent(new Event('zozo-approvals'))
+        return res
+      }),
     update: (id: string, updates: Partial<Pick<Contact, 'name' | 'email' | 'tags' | 'source' | 'status'>>) =>
-      request<Contact>(`/contacts/${id}`, { method: 'PATCH', body: JSON.stringify(updates) }),
-    delete: (id: string) => request<unknown>(`/contacts/${id}`, { method: 'DELETE' }).then(() => ({ success: true })),
+      request<Contact>(`/contacts/${id}`, { method: 'PATCH', body: JSON.stringify(updates) }).then((res) => {
+        invalidateCache('dashboard:')
+        return res
+      }),
+    delete: (id: string) =>
+      request<unknown>(`/contacts/${id}`, { method: 'DELETE' }).then(() => {
+        invalidateCache('dashboard:')
+        return { success: true }
+      }),
     bulkDelete: (ids: string[]) =>
-      request<unknown>('/contacts/bulk-delete', { method: 'POST', body: JSON.stringify({ ids }) }).then(() => ({ success: true })),
+      request<unknown>('/contacts/bulk-delete', { method: 'POST', body: JSON.stringify({ ids }) }).then(() => {
+        invalidateCache('dashboard:')
+        return { success: true }
+      }),
     bulkAddTag: (ids: string[], tag: string) =>
       request<unknown>('/contacts/bulk-tag', { method: 'POST', body: JSON.stringify({ ids, tag }) }).then(() => ({ success: true })),
     importCsv: async (file: File) => {
       const body = new FormData()
       body.append('file', file)
-      return request<{ created: number; updated: number; skipped: number }>('/contacts/import', { method: 'POST', body })
+      const res = await request<{ created: number; updated: number; skipped: number }>('/contacts/import', { method: 'POST', body })
+      invalidateCache('dashboard:')
+      if (typeof window !== 'undefined') window.dispatchEvent(new Event('zozo-approvals'))
+      return res
     },
   },
 
@@ -790,10 +893,12 @@ export const api = {
   },
 
   analytics: {
-    getOverview: (start?: string, end?: string) => {
+    getOverview: (start?: string, end?: string, refresh = false, source: MailSource = 'all') => {
       const qs = new URLSearchParams()
       if (start) qs.set('start', start)
       if (end) qs.set('end', end)
+      if (source && source !== 'all') qs.set('source', source)
+      if (refresh) qs.set('refresh', 'true')
       const q = qs.toString()
       return request<AnalyticsOverview>(`/analytics/overview${q ? `?${q}` : ''}`)
     },
@@ -802,19 +907,26 @@ export const api = {
       start?: string,
       end?: string,
       campaignId?: string,
+      refresh = false,
+      source: MailSource = 'all',
     ) => {
       const qs = new URLSearchParams({ interval })
       if (start) qs.set('start', start)
       if (end) qs.set('end', end)
       if (campaignId && campaignId !== 'all') qs.set('campaignId', campaignId)
+      if (source && source !== 'all') qs.set('source', source)
+      if (refresh) qs.set('refresh', 'true')
       return request<EmailPerformancePoint[]>(`/analytics/performance?${qs.toString()}`)
     },
     getCampaigns: (limit = 50) =>
       request<EmailCampaign[]>(`/analytics/campaigns?limit=${limit}`),
-    getSesMetrics: (campaign: string = 'all', timeframe: string = '30d') =>
-      request<SesAnalyticsResponse>(`/analytics/ses?campaign=${encodeURIComponent(campaign)}&timeframe=${encodeURIComponent(timeframe)}`),
-    getSesCampaigns: () =>
-      request<string[]>('/analytics/ses/campaigns'),
+    getSesMetrics: (campaign: string = 'all', timeframe: string = '30d', refresh = false) => {
+      const qs = new URLSearchParams({ campaign, timeframe })
+      if (refresh) qs.set('refresh', 'true')
+      return request<SesAnalyticsResponse>(`/analytics/ses?${qs.toString()}`)
+    },
+    getSesCampaigns: (refresh = false) =>
+      request<string[]>(`/analytics/ses/campaigns${refresh ? '?refresh=true' : ''}`),
   },
 
   templates: {
@@ -890,6 +1002,24 @@ export const api = {
   },
 
   automations: {
+    approvals: {
+      listPending: () => request<PendingAutomationApproval[]>('/automations/approvals/pending'),
+      approve: (id: string) =>
+        request<{ ok: boolean }>(`/automations/approvals/${id}/approve`, { method: 'POST' }).then((res) => {
+          invalidateCache(['dashboard:', 'analytics:'])
+          return res
+        }),
+      reject: (id: string) =>
+        request<{ ok: boolean }>(`/automations/approvals/${id}/reject`, { method: 'POST' }),
+      bulkDecide: (ids: string[], decision: 'approve' | 'reject') =>
+        request<{ affected: number }>('/automations/approvals/bulk', {
+          method: 'POST',
+          body: JSON.stringify({ ids, decision }),
+        }).then((res) => {
+          if (decision === 'approve') invalidateCache(['dashboard:', 'analytics:'])
+          return res
+        }),
+    },
     /** Returns all automations (up to 200). Uses listRequest to unwrap the ListResponse envelope. */
     list: () => listRequest<Automation>(`/automations?${page}`),
     get: (id: string) => request<Automation>(`/automations/${id}`),

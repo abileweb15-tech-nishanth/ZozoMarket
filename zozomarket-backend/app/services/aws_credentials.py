@@ -87,11 +87,12 @@ def set_aws_credentials_cache(creds: AwsCredentials | None) -> None:
 
 
 def clear_aws_caches() -> None:
-    """Clear cached CloudWatch/SES analytics responses after credential or region updates."""
-    from app.services import ses_analytics_service, ses_stats
+    """Clear cached CloudWatch/SES and dashboard analytics responses after credential or region updates."""
+    from app.services import analytics_service, ses_analytics_service, ses_stats
 
+    analytics_service.invalidate_cache()
     ses_analytics_service._CACHE.clear()
-    ses_analytics_service._ACTIVE_CAMPAIGNS_CACHE = (0.0, [])
+    ses_analytics_service._ACTIVE_CAMPAIGNS_CACHE = (0.0, "", [])
     ses_stats._CACHE.clear()
 
 

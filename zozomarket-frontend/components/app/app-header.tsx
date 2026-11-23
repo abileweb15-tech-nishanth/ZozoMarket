@@ -12,6 +12,7 @@ import { Sheet, SheetContent, SheetTitle } from '@/components/ui/sheet'
 import { findNav } from '@/lib/nav'
 import { clearSession, loadUser, type SessionUser } from '@/lib/session'
 import { AppSidebar } from './app-sidebar'
+import { ApprovalBellButton } from './automation-approval-tray'
 import { ThemeToggle } from './theme-toggle'
 import { useSidebar } from './sidebar-provider'
 
@@ -71,6 +72,7 @@ export function AppHeader() {
       <div className="ml-auto flex items-center gap-2">
         <span className="hidden max-w-40 truncate text-sm font-medium sm:inline">{user?.workspaceName ?? 'Workspace'}</span>
 
+        <ApprovalBellButton />
         <ThemeToggle />
         <Link href="/documentation" target="_blank" rel="noopener noreferrer">
           <Button variant="outline" size="sm" className="hidden h-8 gap-1.5 px-2.5 text-xs sm:inline-flex">

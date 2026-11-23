@@ -5,20 +5,21 @@ conditional UPDATEs, so concurrent tracking hits never double count.
 """
 
 import datetime as dt
-from typing import Literal
+import time
+from typing import Any, Literal
 
 from sqlalchemy import and_, func, or_, select, update
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.ext.asyncio import AsyncSession
 
-from app.core.config import settings
+from app.core.tenancy import current_workspace_id
 from app.models.base import utcnow
 from app.models.campaign import Campaign, CampaignStatus
 from app.models.contact import Contact, SubscriptionStatus
 from app.models.message import EmailMessage, EmailStatDaily, MessageStatus
-from app.services import ses_stats
 
 _STAT_COLUMNS = ("sent", "delivered", "opens", "clicks", "bounces", "unsubscribes")
+MailSource = Literal["all", "campaigns", "automations"]
 _CAMPAIGN_COUNTER = {
     "sent": "sent_count",
     "delivered": "delivered_count",
@@ -27,6 +28,35 @@ _CAMPAIGN_COUNTER = {
     "bounces": "bounced_count",
     "unsubscribes": "unsubscribed_count",
 }
+
+# Short-TTL in-memory cache for single-server dashboard/performance analytics.
+# Invalidated automatically on stats updates, campaign deletions, and AWS credential changes.
+_CACHE: dict[tuple[Any, ...], tuple[float, Any]] = {}
+_CACHE_TTL_SECONDS = 60.0
+
+
+def invalidate_cache(workspace_id: str | None = None) -> None:
+    """Drop cached analytics entries for one workspace or across all workspaces."""
+    if workspace_id is None:
+        _CACHE.clear()
+        return
+    stale_keys = [k for k in _CACHE if k and k[0] == workspace_id]
+    for k in stale_keys:
+        _CACHE.pop(k, None)
+
+
+def _cache_get(key: tuple[Any, ...]) -> Any:
+    entry = _CACHE.get(key)
+    if entry is None:
+        return None
+    if time.monotonic() - entry[0] >= _CACHE_TTL_SECONDS:
+        _CACHE.pop(key, None)
+        return None
+    return entry[1]
+
+
+def _cache_set(key: tuple[Any, ...], value: Any) -> None:
+    _CACHE[key] = (time.monotonic(), value)
 
 
 def _active_aws_region() -> str | None:
@@ -109,6 +139,7 @@ async def bump_stats(
         await session.execute(
             update(Campaign).where(Campaign.id == campaign_id).values(c_values)
         )
+    invalidate_cache(wid)
 
 
 # --- Event recording ----------------------------------------------------------------
@@ -249,8 +280,22 @@ async def record_unsubscribe(
 
 
 async def _daily_totals(
-    session: AsyncSession, start: dt.date, end: dt.date, campaign_id: str | None = None
+    session: AsyncSession,
+    start: dt.date,
+    end: dt.date,
+    campaign_id: str | None = None,
+    *,
+    source: MailSource = "all",
+    refresh: bool = False,
 ) -> dict[dt.date, dict[str, int]]:
+    wid = current_workspace_id.get() or ""
+    region = _active_aws_region() or ""
+    cache_key = (wid, "daily", region, start.isoformat(), end.isoformat(), campaign_id or "", source)
+    if not refresh:
+        cached = _cache_get(cache_key)
+        if cached is not None:
+            return cached
+
     stmt = (
         select(EmailStatDaily.day, *[func.sum(getattr(EmailStatDaily, c)) for c in _STAT_COLUMNS])
         .where(EmailStatDaily.day >= start, EmailStatDaily.day <= end)
@@ -258,31 +303,29 @@ async def _daily_totals(
     )
     if campaign_id is not None:
         stmt = stmt.where(EmailStatDaily.campaign_id == campaign_id)
-    region = _active_aws_region()
+    elif source == "campaigns":
+        existing_campaigns = select(Campaign.id)
+        stmt = stmt.where(
+            EmailStatDaily.campaign_id != "",
+            EmailStatDaily.campaign_id.in_(existing_campaigns),
+        )
+    elif source == "automations":
+        stmt = stmt.where(EmailStatDaily.campaign_id == "")
+    else:
+        # Exclude orphaned stats left behind by deleted campaigns while keeping non-campaign ("") mail.
+        existing_campaigns = select(Campaign.id)
+        stmt = stmt.where(
+            or_(
+                EmailStatDaily.campaign_id == "",
+                EmailStatDaily.campaign_id.in_(existing_campaigns),
+            )
+        )
     if region:
         stmt = stmt.where(EmailStatDaily.aws_region == region)
     result: dict[dt.date, dict[str, int]] = {}
     for row in (await session.execute(stmt)).all():
         result[row[0]] = {c: int(v or 0) for c, v in zip(_STAT_COLUMNS, row[1:], strict=True)}
-    if result:
-        return result
-
-    # Fall back to CloudWatch daily counts only when local workspace stats are empty
-    # and CloudWatch actually returns non-empty datapoints.
-    from app.services.aws_credentials import get_aws_credentials
-
-    if get_aws_credentials() is not None or settings.EMAIL_PROVIDER == "ses":
-        remote = (
-            await ses_stats.daily_counts(start, end, campaign_name=campaign_id)
-            if campaign_id
-            else await ses_stats.daily_counts(start, end)
-        )
-        if remote:
-            for counters in remote.values():
-                delivered = counters.get("delivered", 0)
-                counters["opens"] = min(counters.get("opens", 0), delivered)
-                counters["clicks"] = min(counters.get("clicks", 0), delivered)
-            return remote
+    _cache_set(cache_key, result)
     return result
 
 
@@ -294,8 +337,17 @@ def _sum(days: dict[dt.date, dict[str, int]]) -> dict[str, int]:
     return totals
 
 
-async def overview(session: AsyncSession, start: dt.date, end: dt.date) -> dict:
-    t = _sum(await _daily_totals(session, start, end))
+async def overview(
+    session: AsyncSession,
+    start: dt.date,
+    end: dt.date,
+    *,
+    source: MailSource = "all",
+    refresh: bool = False,
+) -> dict:
+    t = _sum(await _daily_totals(session, start, end, source=source, refresh=refresh))
+    camp = _sum(await _daily_totals(session, start, end, source="campaigns", refresh=refresh))
+    auto = _sum(await _daily_totals(session, start, end, source="automations", refresh=refresh))
     return {
         "start": start,
         "end": end,
@@ -306,6 +358,10 @@ async def overview(session: AsyncSession, start: dt.date, end: dt.date) -> dict:
         "click_to_open_rate": _pct(t["clicks"], t["opens"]),
         "bounce_rate": _pct(t["bounces"], t["sent"]),
         "unsubscribe_rate": _pct(t["unsubscribes"], t["delivered"]),
+        "campaign_sent": camp["sent"],
+        "campaign_delivered": camp["delivered"],
+        "automation_sent": auto["sent"],
+        "automation_delivered": auto["delivered"],
     }
 
 
@@ -315,10 +371,13 @@ async def performance_series(
     end: dt.date,
     interval: Literal["day", "week", "month"] = "week",
     campaign_id: str | None = None,
+    *,
+    source: MailSource = "all",
+    refresh: bool = False,
 ) -> list[dict]:
     """Time series bucketed in Python from the (small) per-day aggregate rows; works the same
     on SQLite and PostgreSQL. Weeks start on Monday."""
-    days = await _daily_totals(session, start, end, campaign_id)
+    days = await _daily_totals(session, start, end, campaign_id, source=source, refresh=refresh)
 
     def bucket(d: dt.date) -> dt.date:
         if interval == "day":
@@ -411,13 +470,34 @@ def _kpi(raw: float, display: str, trend: float, detail: str | None = None) -> d
     return row
 
 
-async def dashboard_kpis(session: AsyncSession, window_days: int = 30) -> dict:
+async def dashboard_kpis(
+    session: AsyncSession,
+    window_days: int = 30,
+    *,
+    source: MailSource = "all",
+    refresh: bool = False,
+) -> dict:
     today = utcnow().date()
     cur_start = today - dt.timedelta(days=window_days - 1)
     prev_end = cur_start - dt.timedelta(days=1)
     prev_start = prev_end - dt.timedelta(days=window_days - 1)
-    cur = _sum(await _daily_totals(session, cur_start, today))
-    prev = _sum(await _daily_totals(session, prev_start, prev_end))
+    cur = _sum(await _daily_totals(session, cur_start, today, source=source, refresh=refresh))
+    prev = _sum(await _daily_totals(session, prev_start, prev_end, source=source, refresh=refresh))
+
+    if source == "all":
+        camp_cur = _sum(
+            await _daily_totals(session, cur_start, today, source="campaigns", refresh=refresh)
+        )
+        auto_cur = _sum(
+            await _daily_totals(session, cur_start, today, source="automations", refresh=refresh)
+        )
+        delivered_detail = (
+            f"{camp_cur['delivered']:,} campaign · {auto_cur['delivered']:,} automation"
+        )
+    elif source == "campaigns":
+        delivered_detail = "Campaign mail only"
+    else:
+        delivered_detail = "Automation mail only"
 
     def rate(t: dict[str, int], num: str, den: str) -> float:
         return _pct(t[num], t[den]) or 0.0
@@ -458,7 +538,10 @@ async def dashboard_kpis(session: AsyncSession, window_days: int = 30) -> dict:
     }
     kpis = {
         "emails_delivered": _kpi(
-            cur["delivered"], f"{cur['delivered']:,}", _trend(cur["delivered"], prev["delivered"])
+            cur["delivered"],
+            f"{cur['delivered']:,}",
+            _trend(cur["delivered"], prev["delivered"]),
+            delivered_detail,
         ),
         "total_subscribers": _kpi(
             subscribed, f"{subscribed:,}", _trend(subscribed, subscribed_before)

@@ -91,7 +91,7 @@ async def test_draft_saves_graph_and_activation_rejects_a_broken_one(client):
 
 
 async def test_funnel_sends_waits_and_takes_the_click_branch(client, session, outbox):
-    saved = await _automation(client)
+    saved = await _automation(client, triggerConfig={"requireApproval": False})
     assert (await client.post(f"{BASE}/{saved['id']}/activate")).status_code == 200
 
     contact = await make_contact(client, "ada@example.com", name="Ada Lovelace")
@@ -128,7 +128,7 @@ async def test_funnel_sends_waits_and_takes_the_click_branch(client, session, ou
 
 
 async def test_pause_leaves_a_due_step_unclaimed(client, session, outbox):
-    saved = await _automation(client)
+    saved = await _automation(client, triggerConfig={"requireApproval": False})
     await client.post(f"{BASE}/{saved['id']}/activate")
     await make_contact(client, "bea@example.com", name="Bea")
     await automation_service.process_due_enrollments(session)
@@ -252,3 +252,51 @@ async def test_automation_test_send_resolves_real_contact(client, outbox):
     assert sent.subject == "[Test] Welcome Ravi!"
     assert "Hi Ravi, full: Ravi Kumar, company: ZozoCorp" in sent.html
     assert "Test" not in sent.html.replace("List-Unsubscribe", "")
+
+
+async def test_new_contact_requires_approval_accept_and_reject(client, session, outbox):
+    auto1 = await _automation(client, name="Welcome Flow")
+    auto2 = await _automation(client, name="Product Intro")
+    assert (await client.post(f"{BASE}/{auto1['id']}/activate")).status_code == 200
+    assert (await client.post(f"{BASE}/{auto2['id']}/activate")).status_code == 200
+
+    # Adding a new contact queues pending approvals and does NOT send emails automatically
+    await make_contact(client, "neha@example.com", name="Neha Sharma")
+    assert await automation_service.process_due_enrollments(session) == 0
+    assert len(outbox.outbox) == 0
+
+    pending = (await client.get(f"{BASE}/approvals/pending")).json()["data"]
+    assert len(pending) == 2
+    by_name = {item["automationName"]: item for item in pending}
+    assert set(by_name) == {"Welcome Flow", "Product Intro"}
+    assert by_name["Welcome Flow"]["contactEmail"] == "neha@example.com"
+
+    # Reject Product Intro -> never sends mail
+    rej = await client.post(f"{BASE}/approvals/{by_name['Product Intro']['id']}/reject")
+    assert rej.status_code == 200
+    assert await automation_service.process_due_enrollments(session) == 0
+    assert len(outbox.outbox) == 0
+
+    # Accept Welcome Flow -> activates enrollment and triggers scheduler immediately
+    acc = await client.post(f"{BASE}/approvals/{by_name['Welcome Flow']['id']}/approve")
+    assert acc.status_code == 200
+    assert len(outbox.outbox) == 1
+    assert "Neha" in outbox.outbox[0].html
+
+    # Pending queue is now empty
+    remaining = (await client.get(f"{BASE}/approvals/pending")).json()["data"]
+    assert remaining == []
+
+    # Bulk reject on another new contact
+    await make_contact(client, "arjun@example.com", name="Arjun Rao")
+    pending2 = (await client.get(f"{BASE}/approvals/pending")).json()["data"]
+    assert len(pending2) == 2
+    bulk = await client.post(
+        f"{BASE}/approvals/bulk",
+        json={"ids": [p["id"] for p in pending2], "decision": "reject"},
+    )
+    assert bulk.status_code == 200
+    assert bulk.json()["data"]["affected"] == 2
+    assert (await client.get(f"{BASE}/approvals/pending")).json()["data"] == []
+    assert await automation_service.process_due_enrollments(session) == 0
+    assert len(outbox.outbox) == 1

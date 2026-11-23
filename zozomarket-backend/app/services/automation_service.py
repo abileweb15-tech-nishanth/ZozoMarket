@@ -12,7 +12,7 @@ import logging
 import re
 import uuid
 from collections.abc import Sequence
-from typing import Any
+from typing import Any, Literal
 
 from sqlalchemy import func, select, update
 from sqlalchemy.exc import IntegrityError
@@ -363,12 +363,28 @@ def _matches(automation: Automation, data: dict[str, Any]) -> bool:
     return True
 
 
+def _is_pending_approval(enrollment: AutomationEnrollment) -> bool:
+    return (
+        enrollment.status is EnrollmentStatus.ACTIVE
+        and enrollment.next_run_at is None
+        and bool((enrollment.context or {}).get("pendingApproval"))
+    )
+
+
+def _requires_approval(automation: Automation, trigger: TriggerType) -> bool:
+    config = automation.trigger_config or {}
+    if "requireApproval" in config:
+        return bool(config["requireApproval"])
+    return trigger is TriggerType.CONTACT_SUBSCRIBED
+
+
 async def enroll(
     session: AsyncSession,
     automation: Automation,
     contact_ids: Sequence[str],
     context: dict[str, Any] | None = None,
     restart: bool = False,
+    require_approval: bool = False,
 ) -> int:
     """Enroll contacts (once per automation, or reset if restart=True). Caller commits."""
     if automation.status is not AutomationStatus.ACTIVE:
@@ -406,41 +422,58 @@ async def enroll(
     if start is None and graph["nodes"]:
         start = graph["nodes"][0].get("id")
     count = 0
+    enrolled_now = 0
     for contact_id in eligible_contacts:
         existing = existing_by_contact.get(contact_id)
+        base_ctx = {**(context or {}), "graph": graph}
+        if require_approval:
+            base_ctx["pendingApproval"] = True
+            base_ctx["requestedAt"] = now.isoformat()
         if existing:
             if not restart:
                 continue
             existing.status = EnrollmentStatus.ACTIVE
             existing.current_node_id = start
             existing.current_step = 0
-            existing.next_run_at = now
+            existing.next_run_at = None if require_approval else now
             existing.last_message_id = None
             existing.completed_at = None
-            existing.context = {**(context or {}), "graph": graph}
+            existing.context = base_ctx
             count += 1
+            if not require_approval:
+                enrolled_now += 1
             continue
 
         try:
             async with session.begin_nested():
-                session.add(
-                    AutomationEnrollment(
-                        workspace_id=automation.workspace_id,
-                        automation_id=automation.id,
-                        contact_id=contact_id,
-                        current_node_id=start,
-                        next_run_at=now,
-                        context={**(context or {}), "graph": graph},
-                    )
+                enrollment = AutomationEnrollment(
+                    workspace_id=automation.workspace_id,
+                    automation_id=automation.id,
+                    contact_id=contact_id,
+                    current_node_id=start,
+                    next_run_at=None if require_approval else now,
+                    context=base_ctx,
                 )
+                session.add(enrollment)
+                await session.flush()
+                if require_approval:
+                    await _log(
+                        session,
+                        enrollment,
+                        start or "",
+                        "pending_approval",
+                        "Waiting for admin approval before triggering",
+                    )
             count += 1
+            if not require_approval:
+                enrolled_now += 1
         except IntegrityError:
             continue
-    if count:
+    if enrolled_now:
         await session.execute(
             update(Automation)
             .where(Automation.id == automation.id)
-            .values(enrolled_count=Automation.enrolled_count + count)
+            .values(enrolled_count=Automation.enrolled_count + enrolled_now)
         )
     return count
 
@@ -462,9 +495,148 @@ async def handle_event(
     for automation in automations:
         if _matches(automation, data):
             total += await enroll(
-                session, automation, [contact.id], {"event": trigger.value, **data}
+                session,
+                automation,
+                [contact.id],
+                {"event": trigger.value, **data},
+                require_approval=_requires_approval(automation, trigger),
             )
     return total
+
+
+async def list_pending_approvals(session: AsyncSession) -> list[dict[str, Any]]:
+    """List enrollments waiting for admin permission before triggering."""
+    rows = (
+        await session.execute(
+            select(AutomationEnrollment, Automation, Contact)
+            .join(Automation, Automation.id == AutomationEnrollment.automation_id)
+            .join(Contact, Contact.id == AutomationEnrollment.contact_id)
+            .where(
+                AutomationEnrollment.status == EnrollmentStatus.ACTIVE,
+                AutomationEnrollment.next_run_at.is_(None),
+                Automation.status == AutomationStatus.ACTIVE,
+            )
+            .order_by(AutomationEnrollment.created_at.desc())
+        )
+    ).all()
+    items: list[dict[str, Any]] = []
+    for enrollment, automation, contact in rows:
+        if not _is_pending_approval(enrollment):
+            continue
+        items.append(
+            {
+                "id": enrollment.id,
+                "automation_id": automation.id,
+                "automation_name": automation.name,
+                "trigger_label": automation.trigger or automation.trigger_type.value.replace("_", " ").title(),
+                "contact_id": contact.id,
+                "contact_name": contact.name or contact.email,
+                "contact_email": contact.email,
+                "contact_source": contact.source or "Manual",
+                "requested_at": enrollment.created_at,
+            }
+        )
+    return items
+
+
+async def approve_enrollment(session: AsyncSession, enrollment_id: str) -> AutomationEnrollment:
+    enrollment = await session.get(AutomationEnrollment, enrollment_id)
+    if enrollment is None:
+        raise NotFoundError("Approval request not found")
+    if not _is_pending_approval(enrollment):
+        raise InvalidStateError("This trigger request has already been handled")
+    now = utcnow()
+    _remember(enrollment, pendingApproval=False, approvedAt=now.isoformat())
+    enrollment.next_run_at = now
+    await session.execute(
+        update(Automation)
+        .where(Automation.id == enrollment.automation_id)
+        .values(enrolled_count=Automation.enrolled_count + 1)
+    )
+    await _log(
+        session,
+        enrollment,
+        enrollment.current_node_id or "",
+        "approved",
+        "Trigger approved by admin",
+    )
+    await session.commit()
+    return enrollment
+
+
+async def reject_enrollment(session: AsyncSession, enrollment_id: str) -> AutomationEnrollment:
+    enrollment = await session.get(AutomationEnrollment, enrollment_id)
+    if enrollment is None:
+        raise NotFoundError("Approval request not found")
+    if not _is_pending_approval(enrollment):
+        raise InvalidStateError("This trigger request has already been handled")
+    now = utcnow()
+    _remember(enrollment, pendingApproval=False, rejectedAt=now.isoformat())
+    enrollment.status = EnrollmentStatus.EXITED
+    enrollment.next_run_at = None
+    enrollment.completed_at = now
+    await _log(
+        session,
+        enrollment,
+        enrollment.current_node_id or "",
+        "rejected",
+        "Trigger rejected by admin",
+    )
+    await session.commit()
+    return enrollment
+
+
+async def bulk_decide_approvals(
+    session: AsyncSession,
+    enrollment_ids: Sequence[str],
+    decision: Literal["approve", "reject"],
+) -> int:
+    rows = list(
+        await session.scalars(
+            select(AutomationEnrollment).where(AutomationEnrollment.id.in_(list(enrollment_ids)))
+        )
+    )
+    now = utcnow()
+    affected = 0
+    approved_per_auto: dict[str, int] = {}
+    for enrollment in rows:
+        if not _is_pending_approval(enrollment):
+            continue
+        if decision == "approve":
+            _remember(enrollment, pendingApproval=False, approvedAt=now.isoformat())
+            enrollment.next_run_at = now
+            approved_per_auto[enrollment.automation_id] = (
+                approved_per_auto.get(enrollment.automation_id, 0) + 1
+            )
+            await _log(
+                session,
+                enrollment,
+                enrollment.current_node_id or "",
+                "approved",
+                "Trigger approved by admin",
+            )
+        else:
+            _remember(enrollment, pendingApproval=False, rejectedAt=now.isoformat())
+            enrollment.status = EnrollmentStatus.EXITED
+            enrollment.next_run_at = None
+            enrollment.completed_at = now
+            await _log(
+                session,
+                enrollment,
+                enrollment.current_node_id or "",
+                "rejected",
+                "Trigger rejected by admin",
+            )
+        affected += 1
+    for auto_id, inc in approved_per_auto.items():
+        await session.execute(
+            update(Automation)
+            .where(Automation.id == auto_id)
+            .values(enrolled_count=Automation.enrolled_count + inc)
+        )
+    if affected:
+        await session.commit()
+    return affected
 
 
 # --- Execution ------------------------------------------------------------------------------
@@ -1043,12 +1215,16 @@ async def send_test(
 
 
 async def enrollment_stats(session: AsyncSession, automation_id: str) -> dict[str, int]:
-    rows = await session.execute(
-        select(AutomationEnrollment.status, func.count())
-        .where(AutomationEnrollment.automation_id == automation_id)
-        .group_by(AutomationEnrollment.status)
+    enrollments = list(
+        await session.scalars(
+            select(AutomationEnrollment).where(AutomationEnrollment.automation_id == automation_id)
+        )
     )
-    return {status.value: count for status, count in rows.all()}
+    counts: dict[str, int] = {}
+    for row in enrollments:
+        key = "pending_approval" if _is_pending_approval(row) else row.status.value
+        counts[key] = counts.get(key, 0) + 1
+    return counts
 
 
 async def get_execution_flow(session: AsyncSession, automation_id: str) -> dict[str, Any]:

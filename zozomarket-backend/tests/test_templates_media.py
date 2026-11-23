@@ -163,3 +163,90 @@ async def test_media_rejects_bad_files(client):
     assert (await client.get("/api/v1/media")).json()["total"] == 0
     leftovers = [p for p in Path(settings.MEDIA_ROOT).rglob("*") if p.is_file()]
     assert leftovers == []
+
+
+async def test_global_block_and_column_styles_render_in_html(client):
+    created = await client.post(
+        "/api/v1/templates",
+        json={
+            "name": "Styled Columns Template",
+            "category": "Newsletter",
+            "subject": "Styled update",
+            "globalStyle": {
+                "outerBg": "#eef2ff",
+                "contentBg": "#ffffff",
+                "contentWidth": 640,
+                "fontFamily": "Georgia,serif",
+                "fontSize": 16,
+                "lineHeight": 1.6,
+                "textColor": "#111827",
+                "headingColor": "#1e1b4b",
+                "linkColor": "#4f46e5",
+                "buttonBg": "#0f766e",
+                "buttonRadius": 12,
+                "contentPadding": 16,
+                "cardRadius": 12,
+            },
+            "design": [
+                {
+                    "type": "heading",
+                    "text": "Hero Title",
+                    "headingLevel": "h1",
+                    "paddingTop": 24,
+                    "paddingRight": 20,
+                    "paddingBottom": 8,
+                    "paddingLeft": 20,
+                    "letterSpacing": 0.5,
+                    "bgTransparent": True,
+                },
+                {
+                    "type": "divider",
+                    "color": "#cbd5e1",
+                    "dividerStyle": "dashed",
+                    "dividerThickness": 2,
+                    "dividerWidth": 80,
+                },
+                {
+                    "type": "image",
+                    "image": "https://example.com/banner.png",
+                    "text": "Banner",
+                    "link": "https://example.com/offer",
+                    "imageRadius": 16,
+                },
+                {
+                    "type": "columns",
+                    "columnLayout": "40-60",
+                    "columnGap": 20,
+                    "columnStyles": [
+                        {
+                            "bg": "#f8fafc",
+                            "padding": 14,
+                            "borderWidth": 1,
+                            "borderStyle": "solid",
+                            "borderColor": "#e2e8f0",
+                            "borderRadius": 10,
+                            "verticalAlign": "middle",
+                        },
+                        {
+                            "bgTransparent": True,
+                            "padding": 10,
+                            "verticalAlign": "bottom",
+                        },
+                    ],
+                    "columns": [
+                        [{"type": "paragraph", "text": "Left col", "bgTransparent": True}],
+                        [{"type": "button", "text": "Go", "link": "https://example.com"}],
+                    ],
+                },
+            ],
+        },
+    )
+    assert created.status_code == 201, created.text
+    html = created.json()["data"]["html"]
+    assert "<h1" in html and "Hero Title" in html
+    assert "padding:24px 20px 8px 20px;" in html
+    assert "background-color:transparent;" in html
+    assert "border-top:2px dashed #cbd5e1;width:80%;" in html
+    assert "border-radius:16px;" in html and 'href="https://example.com/offer"' in html
+    assert 'valign="middle"' in html and "background-color:#f8fafc;padding:14px;border:1px solid #e2e8f0;border-radius:10px;" in html
+    assert 'valign="bottom"' in html

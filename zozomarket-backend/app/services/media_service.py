@@ -49,6 +49,10 @@ _MAGIC: dict[str, tuple[bytes, ...]] = {
     "application/pdf": (b"%PDF",),
 }
 _MEDIA_KEY_RE = re.compile(r"/media/([a-f0-9]{2}/[a-f0-9]+\.[a-z0-9]+)(?:[?#].*)?$", re.IGNORECASE)
+_SOCIAL_ICONS_DIR = Path(__file__).resolve().parent.parent / "static" / "social-icons"
+_SOCIAL_ICON_KEY_RE = re.compile(
+    r"/static/social-icons/([a-z0-9-]+/[a-z0-9-]+\.png)(?:[?#].*)?$", re.IGNORECASE
+)
 
 
 def resolve_writable_media_root(preferred: Path | None = None) -> Path:
@@ -227,14 +231,26 @@ def get_storage() -> StorageBackend:
 
 
 def read_local_media_bytes(url: str) -> tuple[bytes, str, str] | None:
-    """Resolve a `/media/<key>` URL to `(bytes, mime_type, filename)` if stored locally.
+    """Resolve a `/media/<key>` or `/static/social-icons/<variant>/<icon>.png` URL to bytes.
 
     Used by `ses_email.py` to automatically embed local/localhost images as inline
     CID MIME attachments so they render in Gmail, Outlook, and Apple Mail.
     """
     if not url:
         return None
-    match = _MEDIA_KEY_RE.search(url.strip())
+    cleaned = url.strip()
+    icon_match = _SOCIAL_ICON_KEY_RE.search(cleaned)
+    if icon_match:
+        try:
+            icons_root = _SOCIAL_ICONS_DIR.resolve()
+            candidate = (icons_root / icon_match.group(1)).resolve()
+            if candidate.is_relative_to(icons_root) and candidate.is_file():
+                return candidate.read_bytes(), "image/png", candidate.name
+        except OSError:
+            return None
+        return None
+
+    match = _MEDIA_KEY_RE.search(cleaned)
     if not match:
         return None
     rel_key = match.group(1)

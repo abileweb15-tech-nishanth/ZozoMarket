@@ -10,10 +10,12 @@ from app.schemas.automation import (
     AutomationCreate,
     AutomationRead,
     AutomationUpdate,
+    BulkApprovalRequest,
     EnrollmentRead,
     EnrollmentResult,
     EnrollRequest,
     ExecutionFlowRead,
+    PendingApprovalRead,
     SesSyncResult,
     StepRead,
     TestSendRequest,
@@ -21,7 +23,7 @@ from app.schemas.automation import (
     WorkflowProblem,
     WorkflowValidation,
 )
-from app.schemas.common import ApiResponse, ListResponse, SuccessResponse
+from app.schemas.common import AffectedCount, ApiResponse, ListResponse, SuccessResponse
 from app.services import automation_service, contact_service
 from app.workers import jobs
 
@@ -62,6 +64,45 @@ async def trigger_event(db: DbSession, body: TriggerEventRequest):
     enrolled = await automation_service.handle_event(db, body.event, contact, body.data)
     await db.commit()
     return ApiResponse(data=EnrollmentResult(enrolled=enrolled))
+
+
+@router.get("/approvals/pending", response_model=ApiResponse[list[PendingApprovalRead]])
+async def list_pending_approvals(db: DbSession):
+    """List pending automation triggers waiting for admin confirmation."""
+    items = await automation_service.list_pending_approvals(db)
+    return ApiResponse(data=[PendingApprovalRead(**item) for item in items])
+
+
+@router.post("/approvals/bulk", response_model=ApiResponse[AffectedCount])
+async def bulk_decide_approvals(
+    db: DbSession,
+    body: BulkApprovalRequest,
+    background_tasks: BackgroundTasks,
+):
+    """Accept or reject multiple pending automation triggers at once."""
+    affected = await automation_service.bulk_decide_approvals(db, body.ids, body.decision)
+    if affected and body.decision == "approve":
+        background_tasks.add_task(jobs.scheduler_tick)
+    return ApiResponse(data=AffectedCount(affected=affected))
+
+
+@router.post("/approvals/{enrollment_id}/approve", response_model=ApiResponse[SuccessResponse])
+async def approve_trigger(
+    db: DbSession,
+    enrollment_id: str,
+    background_tasks: BackgroundTasks,
+):
+    """Allow a pending automation trigger to execute immediately."""
+    await automation_service.approve_enrollment(db, enrollment_id)
+    background_tasks.add_task(jobs.scheduler_tick)
+    return ApiResponse(data=SuccessResponse())
+
+
+@router.post("/approvals/{enrollment_id}/reject", response_model=ApiResponse[SuccessResponse])
+async def reject_trigger(db: DbSession, enrollment_id: str):
+    """Reject a pending automation trigger so no email is sent."""
+    await automation_service.reject_enrollment(db, enrollment_id)
+    return ApiResponse(data=SuccessResponse())
 
 
 @router.get("/{automation_id}", response_model=ApiResponse[AutomationRead])

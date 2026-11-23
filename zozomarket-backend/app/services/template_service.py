@@ -16,6 +16,7 @@ from typing import Any
 from sqlalchemy import func, select
 from sqlalchemy.ext.asyncio import AsyncSession
 
+from app.core.config import settings
 from app.core.exceptions import NotFoundError
 from app.models.template import EmailTemplate
 from app.schemas.template import TemplateCreate, TemplateUpdate
@@ -77,17 +78,29 @@ _COLUMN_WIDTHS: dict[str, list[int]] = {
 }
 
 _SOCIAL_BRANDS: dict[str, tuple[str, str]] = {
-    "instagram": ("#E1306C", "IG"),
-    "facebook": ("#1877F2", "FB"),
+    "instagram": ("#E1306C", "Instagram"),
+    "facebook": ("#1877F2", "Facebook"),
     "x": ("#111827", "X"),
-    "linkedin": ("#0A66C2", "IN"),
-    "youtube": ("#FF0000", "YT"),
-    "tiktok": ("#111827", "TT"),
-    "pinterest": ("#E60023", "PI"),
-    "discord": ("#5865F2", "DC"),
-    "website": ("#4F46E5", "WEB"),
-    "email": ("#0D9488", "@"),
+    "linkedin": ("#0A66C2", "LinkedIn"),
+    "youtube": ("#FF0000", "YouTube"),
+    "tiktok": ("#111827", "TikTok"),
+    "pinterest": ("#E60023", "Pinterest"),
+    "whatsapp": ("#25D366", "WhatsApp"),
+    "telegram": ("#26A5E4", "Telegram"),
+    "threads": ("#111827", "Threads"),
+    "discord": ("#5865F2", "Discord"),
+    "reddit": ("#FF4500", "Reddit"),
+    "github": ("#181717", "GitHub"),
+    "snapchat": ("#FFFC00", "Snapchat"),
+    "vimeo": ("#1AB7EA", "Vimeo"),
+    "spotify": ("#1DB954", "Spotify"),
+    "medium": ("#111827", "Medium"),
+    "rss": ("#FFA500", "RSS Feed"),
+    "website": ("#4F46E5", "Website"),
+    "email": ("#0D9488", "Email"),
 }
+_SOCIAL_THEMES = frozenset({"brand", "dark", "light", "white", "outline"})
+_SOCIAL_SHAPES = frozenset({"circle", "rounded", "square", "plain"})
 
 
 # --- Merge tags ----------------------------------------------------------------
@@ -328,16 +341,64 @@ def _resolve_global_style(
     raw = dict(global_style or {})
     ws_font = getattr(workspace, "font", None) if workspace else None
     ws_color = getattr(workspace, "brand_color", None) if workspace else None
+    link_color = _color(_get(raw, "link_color", "linkColor") or ws_color, "#4f46e5")
+    text_color = _color(_get(raw, "text_color", "textColor"), "#1f2937")
+    font_family = _font(_get(raw, "font_family", "fontFamily") or ws_font)
+    raw_lh = _get(raw, "line_height", "lineHeight")
+    try:
+        line_height = max(1.0, min(float(raw_lh), 2.5)) if raw_lh is not None else 1.5
+    except (TypeError, ValueError):
+        line_height = 1.5
+    raw_heading_color = _get(raw, "heading_color", "headingColor")
+    raw_heading_font = _get(raw, "heading_font", "headingFont")
+    raw_btn_bg = _get(raw, "button_bg", "buttonBg")
     return {
         "outer_bg": _color(_get(raw, "outer_bg", "outerBg"), "#f3f4f6"),
         "content_bg": _color(_get(raw, "content_bg", "contentBg"), "#ffffff"),
         "content_width": _px(_get(raw, "content_width", "contentWidth"), 600, 420, 760),
-        "font_family": _font(_get(raw, "font_family", "fontFamily") or ws_font),
-        "text_color": _color(_get(raw, "text_color", "textColor"), "#1f2937"),
-        "link_color": _color(_get(raw, "link_color", "linkColor") or ws_color, "#4f46e5"),
+        "font_family": font_family,
+        "font_size": _px(_get(raw, "font_size", "fontSize"), 15, 10, 28),
+        "line_height": line_height,
+        "text_color": text_color,
+        "heading_color": _color(raw_heading_color, text_color) if raw_heading_color else text_color,
+        "heading_font": _font(raw_heading_font) if raw_heading_font else font_family,
+        "link_color": link_color,
+        "link_underline": bool(_get(raw, "link_underline", "linkUnderline", True)),
+        "button_bg": _color(raw_btn_bg, link_color) if raw_btn_bg else link_color,
+        "button_color": _color(_get(raw, "button_color", "buttonColor"), "#ffffff"),
+        "button_radius": _px(_get(raw, "button_radius", "buttonRadius"), 6, 0, 40),
         "content_padding": _px(_get(raw, "content_padding", "contentPadding"), 0, 0, 64),
         "card_radius": _px(_get(raw, "card_radius", "cardRadius"), 8, 0, 32),
     }
+
+
+def _padding_css(block: Mapping[str, Any], fallback: int) -> str:
+    pt = _get(block, "padding_top", "paddingTop")
+    pr = _get(block, "padding_right", "paddingRight")
+    pb = _get(block, "padding_bottom", "paddingBottom")
+    pl = _get(block, "padding_left", "paddingLeft")
+    if pt is None and pr is None and pb is None and pl is None:
+        return f"{fallback}px"
+    t = _px(pt, fallback, 0, 200)
+    r = _px(pr, fallback, 0, 200)
+    b = _px(pb, fallback, 0, 200)
+    l = _px(pl, fallback, 0, 200)
+    return f"{t}px {r}px {b}px {l}px"
+
+
+def _container_border_css(block: Mapping[str, Any]) -> str:
+    bw = _px(_get(block, "border_width", "borderWidth"), 0, 0, 12)
+    bstyle = str(_get(block, "border_style", "borderStyle", "solid") or "solid")
+    if bstyle not in ("solid", "dashed", "dotted"):
+        bstyle = "solid"
+    bc = _color(_get(block, "border_color", "borderColor"), "#e5e7eb")
+    br = _px(_get(block, "border_radius", "borderRadius"), 0, 0, 64)
+    parts: list[str] = []
+    if bw > 0:
+        parts.append(f"border:{bw}px {bstyle} {bc};")
+    if br > 0:
+        parts.append(f"border-radius:{br}px;")
+    return "".join(parts)
 
 
 def _button_href(block: Mapping[str, Any]) -> str:
@@ -369,48 +430,43 @@ def _social_html(block: Mapping[str, Any], align: str, padding: int, bg: str, fa
             f'font-family:{family};font-size:14px;color:{_color(block.get("color"), "#4b5563")};">'
             f'{_text(block.get("text"))}</td></tr>'
         )
-    theme = _get(block, "social_theme", "socialTheme", "brand")
-    shape = _get(block, "social_shape", "socialShape", "circle")
+    raw_theme = str(_get(block, "social_theme", "socialTheme", "brand") or "brand").lower()
+    raw_shape = str(_get(block, "social_shape", "socialShape", "circle") or "circle").lower()
+    theme = raw_theme if raw_theme in _SOCIAL_THEMES else "brand"
+    shape = raw_shape if raw_shape in _SOCIAL_SHAPES else "circle"
     size = _px(_get(block, "social_size", "socialSize"), 32, 16, 56)
     gap = _px(_get(block, "social_gap", "socialGap"), 10, 2, 32)
-    radius = (
-        f"{size}px"
-        if shape == "circle"
-        else "6px"
-        if shape == "rounded"
-        else "0px"
-    )
+    base_url = settings.PUBLIC_BASE_URL.rstrip("/")
 
     cells: list[str] = []
     for item in items:
         if not isinstance(item, Mapping):
             continue
-        platform = str(item.get("platform") or "website").lower()
-        brand_hex, short_code = _SOCIAL_BRANDS.get(platform, ("#4f46e5", platform[:2].upper()))
-        href = _url(item.get("url") or "#")
-        label = html_lib.escape(str(item.get("label") or platform.capitalize()), quote=True)
-        if theme == "dark":
-            badge_bg, badge_fg, border = "#111827", "#ffffff", "none"
-        elif theme == "light":
-            badge_bg, badge_fg, border = "#f3f4f6", "#1f2937", "1px solid #d1d5db"
-        elif theme == "outline":
-            badge_bg, badge_fg, border = "transparent", brand_hex, f"1px solid {brand_hex}"
-        else:
-            badge_bg, badge_fg, border = brand_hex, "#ffffff", "none"
-
-        if shape == "plain":
-            badge_bg = "transparent"
-            badge_fg = brand_hex if theme in ("brand", "outline") else "#1f2937"
-            border = "none"
-
-        font_px = max(10, int(size * 0.36))
+        raw_platform = str(item.get("platform") or "website").lower()
+        platform = raw_platform if raw_platform in _SOCIAL_BRANDS else "website"
+        _, default_label = _SOCIAL_BRANDS[platform]
+        raw_url = str(item.get("url") or "").strip()
+        if (
+            platform == "email"
+            and raw_url
+            and "@" in raw_url
+            and not raw_url.lower().startswith(("mailto:", "http://", "https://"))
+        ):
+            raw_url = f"mailto:{raw_url}"
+        href = _url(raw_url or "#")
+        label = html_lib.escape(str(item.get("label") or default_label), quote=True)
+        icon_url = html_lib.escape(
+            f"{base_url}/static/social-icons/{theme}-{shape}/{platform}.png",
+            quote=True,
+        )
         cells.append(
-            f'<td style="padding:0 {gap // 2}px;">'
+            f'<td valign="middle" style="padding:0 {gap // 2}px;">'
             f'<a href="{href}" title="{label}" target="_blank" rel="noopener noreferrer" '
-            f'style="display:inline-block;width:{size}px;height:{size}px;line-height:{size}px;'
-            f"text-align:center;background-color:{badge_bg};color:{badge_fg};border:{border};"
-            f'border-radius:{radius};font-family:{family};font-size:{font_px}px;font-weight:700;'
-            f'text-decoration:none;box-sizing:border-box;">{short_code}</a></td>'
+            f'style="display:inline-block;text-decoration:none;border:0;">'
+            f'<img src="{icon_url}" alt="{label}" width="{size}" height="{size}" border="0" '
+            f'style="display:block;width:{size}px;height:{size}px;border:0;outline:none;'
+            f'text-decoration:none;">'
+            f"</a></td>"
         )
     table_align = "center" if align == "center" else align
     return (
@@ -601,19 +657,44 @@ def _block_html(
     style = gstyle or _resolve_global_style(None)
     kind = block.get("type")
     align = block.get("align") if block.get("align") in ("left", "center", "right") else "center"
-    size = max(8, min(int(block.get("size") or 15), 96))
+    size = max(8, min(int(block.get("size") or style.get("font_size") or 15), 96))
     padding = max(
         0, min(int(block.get("padding") if block.get("padding") is not None else 16), 200)
     )
-    color = _color(block.get("color"), str(style["text_color"]))
-    bg = _color(block.get("bg"), str(style["content_bg"]))
+    pad_css = _padding_css(block, padding)
+    bg_transparent = bool(_get(block, "bg_transparent", "bgTransparent", False))
+    color = _color(
+        block.get("color"),
+        str(style["heading_color"] if kind == "heading" else style["text_color"]),
+    )
+    bg = "transparent" if bg_transparent else _color(block.get("bg"), str(style["content_bg"]))
     raw_text = str(block.get("text") or "")
     text = _text(raw_text)
     link_color = str(style["link_color"])
-    family = _font(block.get("font") or style["font_family"])
+    family = _font(
+        block.get("font")
+        or (style["heading_font"] if kind == "heading" else style["font_family"])
+    )
+    raw_lh = _get(block, "line_height", "lineHeight")
+    try:
+        lh = max(1.0, min(float(raw_lh), 2.5)) if raw_lh is not None else float(style.get("line_height", 1.5))
+    except (TypeError, ValueError):
+        lh = float(style.get("line_height", 1.5))
+    raw_ls = _get(block, "letter_spacing", "letterSpacing")
+    ls_css = ""
+    if raw_ls is not None:
+        try:
+            ls_val = max(-2.0, min(float(raw_ls), 10.0))
+            if ls_val != 0:
+                ls_css = f"letter-spacing:{ls_val}px;"
+        except (TypeError, ValueError):
+            pass
+    fw_raw = _get(block, "font_weight", "fontWeight")
+    fw_css = f"font-weight:{fw_raw};" if str(fw_raw or "") in ("400", "500", "600", "700") and kind not in ("button",) else ""
+    border_css_block = _container_border_css(block) if kind not in ("button", "spacer") else ""
     cell = (
-        f"padding:{padding}px;text-align:{align};color:{color};background-color:{bg};"
-        f"font-size:{size}px;font-family:{family};line-height:1.5;"
+        f"padding:{pad_css};text-align:{align};color:{color};background-color:{bg};"
+        f"font-size:{size}px;font-family:{family};line-height:{lh};{ls_css}{fw_css}{border_css_block}"
     )
 
     if kind == "spacer":
@@ -621,11 +702,17 @@ def _block_html(
     if kind == "image":
         src = _url(block.get("image"))
         width = _px(block.get("width"), 600, 40, 760)
-        return (
-            f'<tr><td style="padding:{padding}px;text-align:{align};background-color:{bg};">'
+        img_radius = _px(_get(block, "image_radius", "imageRadius"), 4, 0, 64)
+        img_tag = (
             f'<img src="{src}" alt="{text}" width="{width}" '
-            f'style="display:inline-block;width:{width}px;max-width:100%;height:auto;border:0;border-radius:4px;">'
-            "</td></tr>"
+            f'style="display:inline-block;width:{width}px;max-width:100%;height:auto;border:0;border-radius:{img_radius}px;">'
+        )
+        img_link = str(block.get("link") or "").strip()
+        if img_link:
+            img_tag = f'<a href="{_url(img_link)}" target="_blank" rel="noopener noreferrer">{img_tag}</a>'
+        return (
+            f'<tr><td style="padding:{pad_css};text-align:{align};background-color:{bg};{border_css_block}">'
+            f"{img_tag}</td></tr>"
         )
     if kind == "logo" and block.get("image"):
         src = _url(block.get("image"))
@@ -636,7 +723,7 @@ def _block_html(
             "</td></tr>"
         )
     if kind == "button":
-        btn_bg = bg if bg.lower() not in {"#fff", "#ffffff"} else link_color
+        btn_bg = bg if bg.lower() not in {"#fff", "#ffffff", "transparent"} else str(style.get("button_bg") or link_color)
         href = _button_href(block)
         target = _get(block, "target", "target", "_blank")
         target_attr = (
@@ -644,7 +731,7 @@ def _block_html(
             if target == "_blank" and _get(block, "action_type", "actionType", "url") == "url"
             else ""
         )
-        radius = _px(_get(block, "border_radius", "borderRadius"), 6, 0, 64)
+        radius = _px(_get(block, "border_radius", "borderRadius"), int(style.get("button_radius", 6)), 0, 64)
         px = _px(_get(block, "padding_x", "paddingX"), 22, 4, 80)
         py = _px(_get(block, "padding_y", "paddingY"), 12, 2, 48)
         bw = _px(_get(block, "border_width", "borderWidth"), 0, 0, 12)
@@ -668,9 +755,9 @@ def _block_html(
                 decls.append(f"color:{_color(hover_color, color)} !important")
             css_rules.append(f".{btn_cls}:hover {{ {';'.join(decls)}; }}")
 
-        outer_bg = style["content_bg"]
+        outer_bg = "transparent" if bg_transparent else style["content_bg"]
         return (
-            f'<tr><td style="padding:{padding}px;text-align:{align};background-color:{outer_bg};'
+            f'<tr><td style="padding:{pad_css};text-align:{align};background-color:{outer_bg};'
             f'font-family:{family};">'
             f'<a class="{btn_cls}" href="{href}"{target_attr} '
             f'style="{display_css}padding:{py}px {px}px;border-radius:{radius}px;{border_css}'
@@ -678,12 +765,19 @@ def _block_html(
             f'font-family:{family};font-size:{size}px;">{text}</a></td></tr>'
         )
     if kind == "divider":
+        d_style = str(_get(block, "divider_style", "dividerStyle", "solid") or "solid")
+        if d_style not in ("solid", "dashed", "dotted"):
+            d_style = "solid"
+        d_thick = _px(_get(block, "divider_thickness", "dividerThickness"), 1, 1, 10)
+        d_width = _px(_get(block, "divider_width", "dividerWidth"), 100, 10, 100)
+        hr_margin = "0 auto" if align == "center" else ("0 0 0 auto" if align == "right" else "0")
         return (
-            f'<tr><td style="{cell}"><hr style="border:0;border-top:1px solid {color};margin:0;">'
-            "</td></tr>"
+            f'<tr><td style="{cell}"><hr style="border:0;border-top:{d_thick}px {d_style} {color};'
+            f'width:{d_width}%;margin:{hr_margin};"></td></tr>'
         )
     if kind == "columns":
         nested_cols = block.get("columns")
+        col_styles = _get(block, "column_styles", "columnStyles") or []
         gap = _px(_get(block, "column_gap", "columnGap"), 16, 0, 48)
         stack = bool(_get(block, "stack_on_mobile", "stackOnMobile", True))
         col_cls = ' class="zm-col-stack"' if stack else ""
@@ -698,20 +792,37 @@ def _block_html(
                 col_w = widths[idx]
                 pad_left = 0 if idx == 0 else gap // 2
                 pad_right = 0 if idx == len(nested_cols) - 1 else gap // 2
+                cstyle = col_styles[idx] if isinstance(col_styles, list) and idx < len(col_styles) and isinstance(col_styles[idx], Mapping) else {}
+                valign = str(_get(cstyle, "vertical_align", "verticalAlign", "top") or "top")
+                if valign not in ("top", "middle", "bottom"):
+                    valign = "top"
+                c_trans = bool(_get(cstyle, "bg_transparent", "bgTransparent", False))
+                c_bg_raw = _get(cstyle, "bg", "bg")
+                c_bg_css = "background-color:transparent;" if c_trans else (f"background-color:{_color(c_bg_raw, 'transparent')};" if c_bg_raw else "")
+                c_pad = _px(_get(cstyle, "padding", "padding"), 0, 0, 64)
+                c_pad_css = f"padding:{c_pad}px;" if c_pad > 0 else ""
+                c_border_css = _container_border_css(cstyle)
+                inner_td_style = f"{c_bg_css}{c_pad_css}{c_border_css}"
                 child_rows = "".join(
                     _block_html(child, gstyle=style, css_rules=css_rules)
                     for child in (col_blocks if isinstance(col_blocks, list) else [])
                 )
                 if not child_rows:
                     child_rows = '<tr><td style="padding:12px;">&nbsp;</td></tr>'
+                inner_table = f'<table role="presentation" width="100%" cellpadding="0" cellspacing="0">{child_rows}</table>'
+                if inner_td_style:
+                    inner_table = (
+                        f'<table role="presentation" width="100%" cellpadding="0" cellspacing="0">'
+                        f'<tr><td style="{inner_td_style}">{inner_table}</td></tr></table>'
+                    )
                 tds.append(
-                    f'<td{col_cls} width="{col_w}%" valign="top" '
-                    f'style="width:{col_w}%;vertical-align:top;padding:0 {pad_right}px 0 {pad_left}px;">'
-                    f'<table role="presentation" width="100%" cellpadding="0" cellspacing="0">{child_rows}</table>'
+                    f'<td{col_cls} width="{col_w}%" valign="{valign}" '
+                    f'style="width:{col_w}%;vertical-align:{valign};padding:0 {pad_right}px 0 {pad_left}px;">'
+                    f"{inner_table}"
                     "</td>"
                 )
             return (
-                f'<tr><td style="padding:{padding}px;background-color:{bg};">'
+                f'<tr><td style="padding:{pad_css};background-color:{bg};{border_css_block}">'
                 f'<table role="presentation" width="100%" cellpadding="0" cellspacing="0">'
                 f"<tr>{''.join(tds)}</tr></table></td></tr>"
             )
@@ -749,9 +860,13 @@ def _block_html(
         )
     if kind == "heading":
         safe_heading = sanitize_rich_html(raw_text, link_color=link_color)
+        tag = str(_get(block, "heading_level", "headingLevel", "h2") or "h2")
+        if tag not in ("h1", "h2", "h3", "h4"):
+            tag = "h2"
+        heading_lh = lh if raw_lh is not None else 1.25
         return (
-            f'<tr><td style="{cell}"><h2 style="margin:0;font-size:{size}px;line-height:1.25;">'
-            f"{safe_heading}</h2></td></tr>"
+            f'<tr><td style="{cell}"><{tag} style="margin:0;font-size:{size}px;line-height:{heading_lh};{ls_css}{fw_css}">'
+            f"{safe_heading}</{tag}></td></tr>"
         )
     if kind == "paragraph":
         safe_body = sanitize_rich_html(raw_text, link_color=link_color)

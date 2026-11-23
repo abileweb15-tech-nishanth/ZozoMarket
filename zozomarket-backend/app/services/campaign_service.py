@@ -14,7 +14,7 @@ import logging
 import re
 from collections.abc import Sequence
 
-from sqlalchemy import func, select, update
+from sqlalchemy import delete, func, select, update
 from sqlalchemy.exc import IntegrityError, OperationalError
 from sqlalchemy.ext.asyncio import AsyncSession
 
@@ -24,7 +24,7 @@ from app.models.account import User, Workspace
 from app.models.base import utcnow
 from app.models.campaign import EDITABLE_STATUSES, Campaign, CampaignStatus, CampaignType
 from app.models.contact import Contact
-from app.models.message import EmailMessage, MessageStatus
+from app.models.message import EmailMessage, EmailStatDaily, MessageStatus
 from app.models.template import EmailTemplate
 from app.schemas.campaign import CampaignCreate, CampaignUpdate
 from app.services import analytics_service, contact_service, email_service, template_service
@@ -194,8 +194,13 @@ async def delete_campaign(session: AsyncSession, campaign_id: str) -> None:
     campaign = await get_campaign(session, campaign_id)
     if campaign.status is CampaignStatus.SENDING:
         raise InvalidStateError("Cannot delete a campaign while it is sending")
+    workspace_id = campaign.workspace_id
+    await session.execute(
+        delete(EmailStatDaily).where(EmailStatDaily.campaign_id == campaign.id)
+    )
     await session.delete(campaign)
     await session.commit()
+    analytics_service.invalidate_cache(workspace_id)
 
 
 async def duplicate_campaign(session: AsyncSession, campaign_id: str) -> Campaign:

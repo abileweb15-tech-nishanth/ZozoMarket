@@ -3,6 +3,7 @@ import time
 import uuid
 from collections.abc import AsyncIterator
 from contextlib import asynccontextmanager
+from pathlib import Path
 
 from fastapi import FastAPI, Request
 from fastapi.middleware.cors import CORSMiddleware
@@ -129,6 +130,8 @@ def create_app() -> FastAPI:
         response.headers.setdefault(
             "Permissions-Policy", "geolocation=(), microphone=(), camera=()"
         )
+        if request.url.path.startswith("/static/social-icons/"):
+            response.headers.setdefault("Cache-Control", "public, max-age=31536000, immutable")
         if not request.url.path.startswith(f"{settings.API_V1_PREFIX}/t/"):
             logger.info(
                 "%s %s -> %s (%.1fms) [%s]",
@@ -154,6 +157,14 @@ def create_app() -> FastAPI:
 
     media_dir = resolve_writable_media_root()
     app.mount(settings.MEDIA_URL_PATH, StaticFiles(directory=media_dir), name="media")
+
+    social_icons_dir = Path(__file__).resolve().parent / "static" / "social-icons"
+    if social_icons_dir.is_dir():
+        app.mount(
+            "/static/social-icons",
+            StaticFiles(directory=social_icons_dir),
+            name="social-icons",
+        )
 
     @app.get("/health", tags=["Health"])
     async def health() -> dict:

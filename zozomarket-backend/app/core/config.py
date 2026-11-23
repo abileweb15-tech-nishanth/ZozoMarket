@@ -8,6 +8,7 @@ from pydantic_settings import BaseSettings, NoDecode, SettingsConfigDict
 
 BASE_DIR = Path(__file__).resolve().parents[2]
 _DEFAULT_SECRET = "change-me-in-production-please-32+chars"  # noqa: S105
+_DEFAULT_DATABASE_URL = "postgresql+asyncpg://postgres:root@127.0.0.1:5432/zozomarket"
 
 
 class Settings(BaseSettings):
@@ -61,7 +62,7 @@ class Settings(BaseSettings):
     )
 
     # --- Database ---
-    DATABASE_URL: str = "postgresql+asyncpg://postgres:root@127.0.0.1:5432/zozomarket"
+    DATABASE_URL: str = _DEFAULT_DATABASE_URL
     DATABASE_ECHO: bool = False
     DATABASE_POOL_SIZE: int = 10
     DATABASE_MAX_OVERFLOW: int = 20
@@ -151,6 +152,8 @@ class Settings(BaseSettings):
                 raise ValueError("AUTO_CREATE_TABLES must be false in production")
             if "localhost" in self.PUBLIC_BASE_URL or "127.0.0.1" in self.PUBLIC_BASE_URL:
                 raise ValueError("PUBLIC_BASE_URL must be the public API address in production")
+            if self.DATABASE_URL == _DEFAULT_DATABASE_URL:
+                raise ValueError("DATABASE_URL must be set in production")
             if self.RECAPTCHA_ENABLED and (
                 not self.RECAPTCHA_SITE_KEY.strip()
                 or self.RECAPTCHA_SECRET_KEY is None

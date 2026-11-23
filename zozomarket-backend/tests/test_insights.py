@@ -18,65 +18,68 @@ async def test_dashboard_uses_local_delivery_counts(client):
     assert data["avgClickRate"]["value"] == "0.0%"
 
 
-async def test_dashboard_uses_ses_delivery_counts(client, monkeypatch):
-    day = dt.date.today()
+async def test_dashboard_uses_workspace_db_and_excludes_deleted_campaigns(client, session, monkeypatch):
+    from sqlalchemy import select
+    from app.models.account import Workspace
+    from app.models.message import EmailStatDaily
+    from app.services import analytics_service
 
-    async def fake_daily(start, end):
-        if start <= day <= end:
-            return {
-                day: {
-                    "sent": 4,
-                    "delivered": 3,
-                    "opens": 2,
-                    "clicks": 1,
-                    "bounces": 1,
-                    "unsubscribes": 0,
-                }
-            }
-        return {}
+    # Even when SES is configured and CloudWatch has shared account-wide counts,
+    # the workspace Dashboard must not silently pull shared CloudWatch totals.
+    cloudwatch_called = False
+
+    async def fail_if_called(start, end, campaign_name=None):
+        nonlocal cloudwatch_called
+        cloudwatch_called = True
+        return {dt.date.today(): {"sent": 15, "delivered": 15, "opens": 15, "clicks": 4, "bounces": 0, "unsubscribes": 0}}
 
     monkeypatch.setattr(settings, "EMAIL_PROVIDER", "ses")
-    monkeypatch.setattr("app.services.ses_stats.daily_counts", fake_daily)
-    data = (await client.get("/api/v1/dashboard/kpis")).json()["data"]
-    assert data["emailsDelivered"]["raw"] == 3
-    assert data["deliveryRate"]["value"] == "75.0%"
-    assert data["deliveryRate"]["detail"] == "3 of 4 sent"
-    assert data["emailOpenRate"]["value"] == "66.7%"
-    assert data["emailOpenRate"]["detail"] == "2 opened"
-    assert data["avgClickRate"]["value"] == "33.3%"
-    assert data["avgClickRate"]["detail"] == "1 clicked"
-    assert data["totalSubscribers"]["raw"] == 0
+    monkeypatch.setattr("app.services.ses_stats.daily_counts", fail_if_called)
 
-    async def repeat_opens(start, end):
-        if start <= day <= end:
-            return {
-                day: {
-                    "sent": 4,
-                    "delivered": 4,
-                    "opens": 7,
-                    "clicks": 6,
-                    "bounces": 0,
-                    "unsubscribes": 0,
-                }
-            }
-        return {}
+    empty = (await client.get("/api/v1/dashboard/kpis", params={"refresh": "true"})).json()["data"]
+    assert empty["emailsDelivered"]["raw"] == 0
+    assert cloudwatch_called is False
 
-    monkeypatch.setattr("app.services.ses_stats.daily_counts", repeat_opens)
-    again = (await client.get("/api/v1/dashboard/kpis")).json()["data"]
-    assert again["emailsDelivered"]["raw"] == 4
-    assert again["deliveryRate"]["detail"] == "4 of 4 sent"
-    assert again["emailOpenRate"]["value"] == "100.0%"
-    assert again["emailOpenRate"]["detail"] == "4 opened"
-    assert again["avgClickRate"]["value"] == "100.0%"
-    assert again["avgClickRate"]["detail"] == "4 clicked"
-    series = (
-        await client.get(
-            "/api/v1/analytics/performance",
-            params={"start": day.isoformat(), "end": day.isoformat(), "interval": "day"},
+    # Create a real campaign and record stats for it
+    camp = (
+        await client.post(
+            "/api/v1/campaigns",
+            json={"name": "Spring Promo", "subject": "Hi", "html": "<p>Hi</p>"},
         )
     ).json()["data"]
-    assert sum(point["opens"] for point in series) == 4
-    assert sum(point["delivered"] for point in series) == 4
+    ws = (await session.execute(select(Workspace))).scalar_one()
+    await analytics_service.bump_stats(
+        session, camp["id"], workspace_id=ws.id, sent=2, delivered=2, opens=1, clicks=1
+    )
+    # Also insert an already-orphaned stat row from a previously deleted campaign
+    session.add(
+        EmailStatDaily(
+            workspace_id=ws.id,
+            day=dt.date.today(),
+            campaign_id="deleted-legacy-campaign-id",
+            aws_region="",
+            sent=5,
+            delivered=5,
+            opens=2,
+            clicks=1,
+        )
+    )
+    await session.commit()
+
+    # Dashboard shows only the live campaign (2), ignoring the orphaned deleted-campaign row (5)
+    live = (await client.get("/api/v1/dashboard/kpis", params={"refresh": "true"})).json()["data"]
+    assert live["emailsDelivered"]["raw"] == 2
+    assert live["deliveryRate"]["detail"] == "2 of 2 sent"
+    assert live["emailOpenRate"]["value"] == "50.0%"
+    assert live["avgClickRate"]["value"] == "50.0%"
+
+    # Deleting the campaign removes its daily stats and immediately invalidates the cache
+    deleted = await client.delete(f"/api/v1/campaigns/{camp['id']}")
+    assert deleted.status_code == 200
+    after_delete = (await client.get("/api/v1/dashboard/kpis")).json()["data"]
+    assert after_delete["emailsDelivered"]["raw"] == 0
+    assert after_delete["deliveryRate"]["detail"] == "0 of 0 sent"
+    assert cloudwatch_called is False
 
 
 async def test_dashboard_shape_matches_frontend(client):
@@ -262,3 +265,82 @@ def test_ses_stats_fetch_sums_campaign_dimensions_without_account_wide(monkeypat
     days = ses_stats._fetch(today, today)
     assert days == {today: {"sent": 5, "delivered": 0, "opens": 0, "clicks": 0, "bounces": 0, "unsubscribes": 0}}
     assert [] not in seen_dimensions
+
+
+async def test_dashboard_source_filter_and_campaign_vs_automation_breakdown(client, session):
+    from sqlalchemy import select
+    from app.models.account import Workspace
+    from app.services import analytics_service
+
+    camp = (
+        await client.post(
+            "/api/v1/campaigns",
+            json={"name": "Launch Campaign", "subject": "Hi", "html": "<p>Hi</p>"},
+        )
+    ).json()["data"]
+    ws = (await session.execute(select(Workspace))).scalar_one()
+    await analytics_service.bump_stats(
+        session, camp["id"], workspace_id=ws.id, sent=3, delivered=3, opens=1, clicks=1
+    )
+    await analytics_service.bump_stats(
+        session, None, workspace_id=ws.id, sent=5, delivered=5, opens=2, clicks=1
+    )
+    await session.commit()
+
+    all_kpis = (await client.get("/api/v1/dashboard/kpis", params={"source": "all"})).json()["data"]
+    assert all_kpis["emailsDelivered"]["raw"] == 8
+    assert all_kpis["emailsDelivered"]["detail"] == "3 campaign · 5 automation"
+
+    camp_kpis = (await client.get("/api/v1/dashboard/kpis", params={"source": "campaigns"})).json()["data"]
+    assert camp_kpis["emailsDelivered"]["raw"] == 3
+    assert camp_kpis["emailsDelivered"]["detail"] == "Campaign mail only"
+
+    auto_kpis = (await client.get("/api/v1/dashboard/kpis", params={"source": "automations"})).json()["data"]
+    assert auto_kpis["emailsDelivered"]["raw"] == 5
+    assert auto_kpis["emailsDelivered"]["detail"] == "Automation mail only"
+
+    today = dt.date.today().isoformat()
+    camp_series = (
+        await client.get(
+            "/api/v1/analytics/performance",
+            params={"start": today, "end": today, "interval": "day", "source": "campaigns"},
+        )
+    ).json()["data"]
+    assert sum(p["delivered"] for p in camp_series) == 3
+
+    auto_series = (
+        await client.get(
+            "/api/v1/analytics/performance",
+            params={"start": today, "end": today, "interval": "day", "source": "automations"},
+        )
+    ).json()["data"]
+    assert sum(p["delivered"] for p in auto_series) == 5
+
+    ov_all = (
+        await client.get("/api/v1/analytics/overview", params={"start": today, "end": today})
+    ).json()["data"]
+    assert ov_all["delivered"] == 8
+    assert ov_all["campaignDelivered"] == 3
+    assert ov_all["automationDelivered"] == 5
+
+    ov_camp = (
+        await client.get(
+            "/api/v1/analytics/overview",
+            params={"start": today, "end": today, "source": "campaigns"},
+        )
+    ).json()["data"]
+    assert ov_camp["delivered"] == 3
+    assert ov_camp["campaignDelivered"] == 3
+    assert ov_camp["automationDelivered"] == 5
+
+    ov_auto = (
+        await client.get(
+            "/api/v1/analytics/overview",
+            params={"start": today, "end": today, "source": "automations"},
+        )
+    ).json()["data"]
+    assert ov_auto["delivered"] == 5
+
+    perf_camps = (await client.get("/api/v1/analytics/campaigns")).json()["data"]
+    assert len(perf_camps) == 1
+    assert perf_camps[0]["audience"] == "All Subscribers"

@@ -54,10 +54,18 @@ import {
   type AnalyticsOverview,
   type EmailCampaign,
   type EmailPerformancePoint,
+  type MailSource,
   type SesAnalyticsResponse,
 } from '@/lib/api'
+import { cachedFetch, invalidateCache, peekCache } from '@/lib/query-cache'
 
 const TABS = ['Email Analytics', 'AWS SES CloudWatch'] as const
+const SOURCE_LABELS = ['All mail', 'Campaigns only', 'Automations only'] as const
+const LABEL_TO_SOURCE: Record<(typeof SOURCE_LABELS)[number], MailSource> = {
+  'All mail': 'all',
+  'Campaigns only': 'campaigns',
+  'Automations only': 'automations',
+}
 
 const TIMEFRAME_OPTIONS = [
   { label: 'Last 24 Hours', value: '24h' },
@@ -95,6 +103,8 @@ function computeDateRange(label: string): { start: string; end: string; interval
 export default function EmailAnalyticsPage() {
   const [activeTab, setActiveTab] = useState<(typeof TABS)[number]>('Email Analytics')
   const [range, setRange] = useState('Last 30 days')
+  const [sourceLabel, setSourceLabel] = useState<(typeof SOURCE_LABELS)[number]>('All mail')
+  const mailSource: MailSource = LABEL_TO_SOURCE[sourceLabel]
   const [overview, setOverview] = useState<AnalyticsOverview | null>(null)
   const [emailPerformance, setEmailPerformance] = useState<EmailPerformancePoint[]>([])
   const [campaigns, setCampaigns] = useState<EmailCampaign[]>([])
@@ -116,12 +126,26 @@ export default function EmailAnalyticsPage() {
   const [loadingSes, setLoadingSes] = useState<boolean>(true)
   const [sesError, setSesError] = useState<string | null>(null)
 
-  // Fetch CloudWatch SES Metrics
-  const loadSesMetrics = useCallback(async (camp: string, tf: string) => {
-    setLoadingSes(true)
+  // Fetch CloudWatch SES Metrics (only when AWS SES CloudWatch tab is active, with SWR caching)
+  const loadSesMetrics = useCallback(async (camp: string, tf: string, force = false) => {
+    const key = `analytics:ses:${camp}:${tf}`
+    const warm = peekCache<SesAnalyticsResponse>(key)
+    if (warm && !force) {
+      setSesData(warm)
+      if (warm.availableCampaigns && warm.availableCampaigns.length > 0) {
+        setAvailableCampaigns(warm.availableCampaigns)
+      }
+      setLoadingSes(false)
+    } else {
+      setLoadingSes(true)
+    }
     setSesError(null)
     try {
-      const data = await api.analytics.getSesMetrics(camp, tf)
+      const data = await cachedFetch(
+        key,
+        () => api.analytics.getSesMetrics(camp, tf, force),
+        { freshMs: 180_000, force },
+      )
       setSesData(data)
       if (data.availableCampaigns && data.availableCampaigns.length > 0) {
         setAvailableCampaigns(data.availableCampaigns)
@@ -133,21 +157,50 @@ export default function EmailAnalyticsPage() {
     }
   }, [])
 
-  // Initial and reactive CloudWatch loading
+  // Lazy CloudWatch loading only when viewing AWS SES CloudWatch tab
   useEffect(() => {
+    if (activeTab !== 'AWS SES CloudWatch') return
     loadSesMetrics(campaign, timeframe)
-  }, [campaign, timeframe, loadSesMetrics])
+  }, [activeTab, campaign, timeframe, loadSesMetrics])
 
-  // Reactive Email Analytics loading when date range, interval, or campaign filter changes
+  // Reactive Email Analytics loading when date range, source, interval, or campaign filter changes
   useEffect(() => {
     let active = true
-    setLoadingAnalytics(true)
-    setAnalyticsError(null)
+    const force = reloadNonce > 0
     const { start, end } = computeDateRange(range)
+    const ovKey = `analytics:overview:${start}:${end}:${mailSource}`
+    const perfKey = `analytics:perf:${trendInterval}:${start}:${end}:${selectedCampaignId}:${mailSource}`
+    const campKey = 'dashboard:analytics-campaigns'
+    const warmOv = peekCache<AnalyticsOverview>(ovKey)
+    const warmPerf = peekCache<EmailPerformancePoint[]>(perfKey)
+    const warmCamps = peekCache<EmailCampaign[]>(campKey)
+
+    if (warmOv && warmPerf && warmCamps && !force) {
+      setOverview(warmOv)
+      setEmailPerformance(warmPerf)
+      setCampaigns(warmCamps)
+      setLoadingAnalytics(false)
+    } else {
+      setLoadingAnalytics(true)
+    }
+    setAnalyticsError(null)
+
     Promise.all([
-      api.analytics.getOverview(start, end),
-      api.analytics.getEmailPerformance(trendInterval, start, end, selectedCampaignId),
-      api.analytics.getCampaigns(),
+      cachedFetch(ovKey, () => api.analytics.getOverview(start, end, force, mailSource), { force }),
+      cachedFetch(
+        perfKey,
+        () =>
+          api.analytics.getEmailPerformance(
+            trendInterval,
+            start,
+            end,
+            selectedCampaignId,
+            force,
+            mailSource,
+          ),
+        { force },
+      ),
+      cachedFetch(campKey, () => api.analytics.getCampaigns(), { force }),
     ])
       .then(([ov, perf, camps]) => {
         if (!active) return
@@ -165,60 +218,12 @@ export default function EmailAnalyticsPage() {
     return () => {
       active = false
     }
-  }, [range, trendInterval, selectedCampaignId, reloadNonce])
+  }, [range, mailSource, trendInterval, selectedCampaignId, reloadNonce])
 
-  useEffect(() => {
-    api.analytics
-      .getSesCampaigns()
-      .then((camps) => {
-        if (camps && camps.length > 0) {
-          setAvailableCampaigns(camps)
-        }
-      })
-      .catch(() => {})
-  }, [])
-
-  const allComparisonCampaigns = useMemo(() => {
-    const local = campaigns.filter((c) => c.status === 'Sent' || c.open !== null)
-    if (local.length > 0) return local
-    const breakdown = sesData?.breakdown ?? []
-    if (breakdown.length > 0) {
-      return breakdown
-        .filter((b) => b.sent > 0 || b.delivered > 0)
-        .map((b) => ({
-          id: b.campaign,
-          name: b.campaign.replace(/_/g, ' '),
-          type: 'Newsletter' as const,
-          status: 'Sent' as const,
-          audience: `${b.sent.toLocaleString()} sent`,
-          subject: '',
-          date: '',
-          recipients: b.sent,
-          delivery: b.sent > 0 ? Math.round((b.delivered / b.sent) * 1000) / 10 : 0,
-          open: b.openRate,
-          click: b.delivered > 0 ? Math.round((b.clicked / b.delivered) * 1000) / 10 : 0,
-        }))
-    }
-    if (sesData?.mode === 'single' && sesData.campaign && (sesData.metrics.send > 0 || sesData.metrics.delivery > 0)) {
-      const m = sesData.metrics
-      return [
-        {
-          id: sesData.campaign,
-          name: sesData.campaign.replace(/_/g, ' '),
-          type: 'Newsletter' as const,
-          status: 'Sent' as const,
-          audience: `${m.send.toLocaleString()} sent`,
-          subject: '',
-          date: '',
-          recipients: m.send,
-          delivery: sesData.rates.deliveryRate,
-          open: sesData.rates.openRate,
-          click: m.delivery > 0 ? Math.round((m.click / m.delivery) * 1000) / 10 : 0,
-        },
-      ]
-    }
-    return []
-  }, [campaigns, sesData])
+  const allComparisonCampaigns = useMemo(
+    () => campaigns.filter((c) => c.status === 'Sent' || c.open !== null),
+    [campaigns],
+  )
 
   const displayCampaigns = useMemo(
     () =>
@@ -309,7 +314,17 @@ export default function EmailAnalyticsPage() {
           {
             label: 'Delivered emails',
             value: (overview?.delivered ?? 0).toLocaleString(),
-            detail: `${overview?.deliveryRate ?? 0}% delivery rate`,
+            detail: `${overview?.campaignDelivered ?? 0} campaign · ${overview?.automationDelivered ?? 0} automation`,
+          },
+          {
+            label: 'Campaign emails',
+            value: (overview?.campaignDelivered ?? 0).toLocaleString(),
+            detail: `${(overview?.campaignSent ?? 0).toLocaleString()} sent`,
+          },
+          {
+            label: 'Automation emails',
+            value: (overview?.automationDelivered ?? 0).toLocaleString(),
+            detail: `${(overview?.automationSent ?? 0).toLocaleString()} sent`,
           },
           {
             label: 'Avg. open rate',
@@ -447,9 +462,15 @@ export default function EmailAnalyticsPage() {
         <div className="space-y-8">
           <PageHeader
             title="Email Analytics"
-            description="Delivery, open rates, and click engagement across your campaigns."
+            description="Delivery, open rates, and click engagement across your campaigns and automations."
             actions={
               <>
+                <NativeSelect
+                  label="Mail source"
+                  value={sourceLabel}
+                  onChange={(v) => setSourceLabel(v as (typeof SOURCE_LABELS)[number])}
+                  options={SOURCE_LABELS}
+                />
                 <NativeSelect
                   label="Date range"
                   value={range}
@@ -475,18 +496,36 @@ export default function EmailAnalyticsPage() {
               Key Delivery & Engagement Metrics
             </h2>
             {loadingAnalytics ? (
-              <div className="grid grid-cols-1 gap-4 sm:grid-cols-3">
+              <div className="grid grid-cols-1 gap-4 sm:grid-cols-2 lg:grid-cols-5">
+                <KpiCardSkeleton withDetail />
+                <KpiCardSkeleton withDetail />
                 <KpiCardSkeleton withDetail />
                 <KpiCardSkeleton withDetail />
                 <KpiCardSkeleton withDetail />
               </div>
             ) : (
-              <div className="grid grid-cols-1 gap-4 sm:grid-cols-3">
+              <div className="grid grid-cols-1 gap-4 sm:grid-cols-2 lg:grid-cols-5">
                 <KpiCard
                   label="Delivered emails"
                   value={(overview?.delivered ?? 0).toLocaleString()}
-                  detail={`${overview?.sent ?? 0} sent · ${overview?.deliveryRate ?? 0}% delivery`}
+                  detail={
+                    mailSource === 'all'
+                      ? `${(overview?.campaignDelivered ?? 0).toLocaleString()} campaign · ${(overview?.automationDelivered ?? 0).toLocaleString()} automation`
+                      : `${overview?.sent ?? 0} sent · ${overview?.deliveryRate ?? 0}% delivery`
+                  }
                   icon={MailCheck}
+                />
+                <KpiCard
+                  label="Campaign emails"
+                  value={(overview?.campaignDelivered ?? 0).toLocaleString()}
+                  detail={`${(overview?.campaignSent ?? 0).toLocaleString()} sent`}
+                  icon={Send}
+                />
+                <KpiCard
+                  label="Automation emails"
+                  value={(overview?.automationDelivered ?? 0).toLocaleString()}
+                  detail={`${(overview?.automationSent ?? 0).toLocaleString()} sent`}
+                  icon={Layers}
                 />
                 <KpiCard
                   label="Avg. open rate"
@@ -628,7 +667,7 @@ export default function EmailAnalyticsPage() {
                     {displayCampaigns.map((c) => (
                       <tr key={c.id}>
                         <td className={`${td} font-medium`}>{c.name}</td>
-                        <td className={td}>{c.audience}</td>
+                        <td className={td}>{c.audience || 'All Subscribers'}</td>
                         <td className={td}>{c.delivery !== null ? `${c.delivery}%` : '—'}</td>
                         <td className={td}>
                           <span className="font-semibold text-primary">
@@ -660,7 +699,8 @@ export default function EmailAnalyticsPage() {
                   variant="outline"
                   size="sm"
                   onClick={() => {
-                    loadSesMetrics(campaign, timeframe)
+                    invalidateCache('analytics:ses:')
+                    loadSesMetrics(campaign, timeframe, true)
                     toast.success('Refreshing CloudWatch metrics…')
                   }}
                   disabled={loadingSes}
@@ -714,13 +754,17 @@ export default function EmailAnalyticsPage() {
               </div>
             </div>
 
-            <div className="flex items-center gap-2 text-xs text-muted-foreground">
+            <div className="flex flex-wrap items-center gap-2 text-xs text-muted-foreground">
               <span className="inline-block size-2 rounded-full bg-emerald-500 animate-pulse" />
               <span>
                 Mode: <strong>{isOverall ? 'Aggregate (All)' : 'Single Campaign'}</strong>
               </span>
               <span className="text-muted-foreground/40">•</span>
               <span>Window: <strong>Last {selectedTfLabel}</strong></span>
+              <span className="text-muted-foreground/40">•</span>
+              <span className="rounded-md bg-muted px-2 py-0.5 text-[11px]">
+                Account-wide AWS SES telemetry (shared across environments using this AWS account &amp; region)
+              </span>
             </div>
           </div>
 

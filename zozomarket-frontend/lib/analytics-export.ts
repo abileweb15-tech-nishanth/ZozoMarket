@@ -166,6 +166,13 @@ export function exportAnalyticsToCsv(payload: AnalyticsExportPayload): void {
  */
 export function openPrintablePdfReport(payload: AnalyticsExportPayload, autoPrint = true): void {
   const isSesView = payload.activeTab === 'AWS SES CloudWatch'
+  const escapeHtml = (value: string | number | null | undefined): string =>
+    String(value ?? '')
+      .replace(/&/g, '&amp;')
+      .replace(/</g, '&lt;')
+      .replace(/>/g, '&gt;')
+      .replace(/"/g, '&quot;')
+      .replace(/'/g, '&#39;')
 
   const html = `<!DOCTYPE html>
 <html lang="en">
@@ -493,12 +500,12 @@ export function openPrintablePdfReport(payload: AnalyticsExportPayload, autoPrin
           ZozoMarket Email Analytics
         </div>
         <div class="doc-subtitle">
-          ${payload.subtitle} • View: <strong>${payload.activeTab}</strong>
+          ${escapeHtml(payload.subtitle)} • View: <strong>${escapeHtml(payload.activeTab)}</strong>
         </div>
       </div>
       <div class="meta-box">
-        <div class="meta-line"><strong>Timeframe:</strong> ${payload.range}</div>
-        <div class="meta-line"><strong>Generated:</strong> ${payload.generatedAt}</div>
+        <div class="meta-line"><strong>Timeframe:</strong> ${escapeHtml(payload.range)}</div>
+        <div class="meta-line"><strong>Generated:</strong> ${escapeHtml(payload.generatedAt)}</div>
         <div class="meta-line"><strong>Confidentiality:</strong> Internal / Marketing</div>
       </div>
     </header>
@@ -510,11 +517,11 @@ export function openPrintablePdfReport(payload: AnalyticsExportPayload, autoPrin
         const colorClass = idx === 0 ? 'amber' : idx === 1 ? 'emerald' : idx === 2 ? 'indigo' : idx === 3 ? 'blue' : 'amber'
         return `
         <div class="kpi-card ${colorClass}">
-          <div class="kpi-label">${kpi.label}</div>
-          <div class="kpi-value">${kpi.value}</div>
+          <div class="kpi-label">${escapeHtml(kpi.label)}</div>
+          <div class="kpi-value">${escapeHtml(kpi.value)}</div>
           <div class="kpi-detail">
-            ${kpi.trend !== undefined ? `<span class="kpi-badge">${kpi.trend > 0 ? '+' : ''}${kpi.trend}%</span>` : ''}
-            ${kpi.detail || kpi.subtext || ''}
+            ${kpi.trend !== undefined ? `<span class="kpi-badge">${kpi.trend > 0 ? '+' : ''}${escapeHtml(kpi.trend)}%</span>` : ''}
+            ${escapeHtml(kpi.detail || kpi.subtext || '')}
           </div>
         </div>
         `
@@ -538,11 +545,11 @@ export function openPrintablePdfReport(payload: AnalyticsExportPayload, autoPrin
         <tbody>
           ${payload.campaigns.map((c) => `
           <tr>
-            <td class="font-semibold">${c.name}</td>
-            <td>${c.audience}</td>
-            <td class="text-right text-emerald">${c.delivery !== null ? `${c.delivery}%` : '—'}</td>
-            <td class="text-right text-primary">${c.open !== null ? `${c.open}%` : '—'}</td>
-            <td class="text-right">${c.click !== null ? `${c.click}%` : '—'}</td>
+            <td class="font-semibold">${escapeHtml(c.name)}</td>
+            <td>${escapeHtml(c.audience)}</td>
+            <td class="text-right text-emerald">${c.delivery !== null ? `${escapeHtml(c.delivery)}%` : '—'}</td>
+            <td class="text-right text-primary">${c.open !== null ? `${escapeHtml(c.open)}%` : '—'}</td>
+            <td class="text-right">${c.click !== null ? `${escapeHtml(c.click)}%` : '—'}</td>
           </tr>
           `).join('')}
         </tbody>
@@ -571,12 +578,12 @@ export function openPrintablePdfReport(payload: AnalyticsExportPayload, autoPrin
             const clickRate = p.delivered > 0 ? ((p.clicks / p.delivered) * 100).toFixed(1) : '0.0'
             return `
             <tr>
-              <td class="font-semibold">${p.week}</td>
-              <td class="text-right">${p.delivered.toLocaleString()}</td>
-              <td class="text-right">${p.opens.toLocaleString()}</td>
-              <td class="text-right">${p.clicks.toLocaleString()}</td>
-              <td class="text-right text-primary">${openRate}%</td>
-              <td class="text-right">${clickRate}%</td>
+              <td class="font-semibold">${escapeHtml(p.week)}</td>
+              <td class="text-right">${escapeHtml(p.delivered.toLocaleString())}</td>
+              <td class="text-right">${escapeHtml(p.opens.toLocaleString())}</td>
+              <td class="text-right">${escapeHtml(p.clicks.toLocaleString())}</td>
+              <td class="text-right text-primary">${escapeHtml(openRate)}%</td>
+              <td class="text-right">${escapeHtml(clickRate)}%</td>
             </tr>
             `
           }).join('')}
@@ -604,13 +611,13 @@ export function openPrintablePdfReport(payload: AnalyticsExportPayload, autoPrin
         <tbody>
           ${payload.sesBreakdown.map((row) => `
           <tr>
-            <td class="font-semibold">${row.campaign}</td>
-            <td class="text-right">${row.sent.toLocaleString()}</td>
-            <td class="text-right">${row.delivered.toLocaleString()}</td>
-            <td class="text-right">${row.opened.toLocaleString()}</td>
-            <td class="text-right">${row.clicked.toLocaleString()}</td>
-            <td class="text-right">${row.bounced.toLocaleString()}</td>
-            <td class="text-right text-primary">${row.openRate}%</td>
+            <td class="font-semibold">${escapeHtml(row.campaign)}</td>
+            <td class="text-right">${escapeHtml(row.sent.toLocaleString())}</td>
+            <td class="text-right">${escapeHtml(row.delivered.toLocaleString())}</td>
+            <td class="text-right">${escapeHtml(row.opened.toLocaleString())}</td>
+            <td class="text-right">${escapeHtml(row.clicked.toLocaleString())}</td>
+            <td class="text-right">${escapeHtml(row.bounced.toLocaleString())}</td>
+            <td class="text-right text-primary">${escapeHtml(row.openRate)}%</td>
           </tr>
           `).join('')}
         </tbody>
@@ -621,7 +628,7 @@ export function openPrintablePdfReport(payload: AnalyticsExportPayload, autoPrin
     <!-- Footer -->
     <footer class="doc-footer">
       <div>ZozoMarket AI Marketing Platform • Confidential & Proprietary</div>
-      <div>Generated on ${payload.generatedAt} • Page 1 of 1</div>
+      <div>Generated on ${escapeHtml(payload.generatedAt)} • Page 1 of 1</div>
     </footer>
   </div>
 

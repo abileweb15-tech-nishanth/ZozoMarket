@@ -1,4 +1,5 @@
 import type {
+  ColumnStyle,
   Contact,
   EmailBlock,
   SocialItem,
@@ -108,16 +109,52 @@ export function applySampleTags(text: string): string {
 }
 
 export function defaultGlobalStyle(brand?: Partial<Brand>): TemplateGlobalStyle {
+  const accent = brand?.brandColor || '#4f46e5'
   return {
     outerBg: '#f3f4f6',
     contentBg: '#ffffff',
     contentWidth: 600,
     fontFamily: brand?.font || 'Inter',
+    fontSize: 15,
+    lineHeight: 1.5,
     textColor: '#1f2937',
-    linkColor: brand?.brandColor || '#4f46e5',
+    headingColor: '#111827',
+    headingFont: brand?.font || 'Inter',
+    linkColor: accent,
+    linkUnderline: true,
+    buttonBg: accent,
+    buttonColor: '#ffffff',
+    buttonRadius: 6,
     contentPadding: 0,
     cardRadius: 8,
   }
+}
+
+export function defaultColumnStyle(): ColumnStyle {
+  return {
+    bg: '',
+    bgTransparent: false,
+    padding: 8,
+    borderWidth: 0,
+    borderStyle: 'solid',
+    borderColor: '#e5e7eb',
+    borderRadius: 0,
+    verticalAlign: 'top',
+  }
+}
+
+export function blockPaddingCss(block: EmailBlock): string {
+  const hasSide =
+    block.paddingTop !== undefined ||
+    block.paddingRight !== undefined ||
+    block.paddingBottom !== undefined ||
+    block.paddingLeft !== undefined
+  if (!hasSide) return `${block.padding}px`
+  const t = block.paddingTop ?? block.padding
+  const r = block.paddingRight ?? block.padding
+  const b = block.paddingBottom ?? block.padding
+  const l = block.paddingLeft ?? block.padding
+  return `${t}px ${r}px ${b}px ${l}px`
 }
 
 let blockSeq = 0
@@ -129,6 +166,8 @@ export function nextBlockId(type: string) {
 const DEFAULT_SOCIAL_ITEMS: SocialItem[] = [
   { platform: 'instagram', url: 'https://instagram.com', label: 'Instagram' },
   { platform: 'facebook', url: 'https://facebook.com', label: 'Facebook' },
+  { platform: 'youtube', url: 'https://youtube.com', label: 'YouTube' },
+  { platform: 'x', url: 'https://x.com', label: 'X (Twitter)' },
   { platform: 'linkedin', url: 'https://linkedin.com', label: 'LinkedIn' },
 ]
 
@@ -544,8 +583,202 @@ export function resizeColumnLayout(
     current.length = targetCount
     current[targetCount - 1] = [...current[targetCount - 1], ...overflow]
   }
-  return { ...block, columnLayout: layout, columns: current }
+  const styles = block.columnStyles ? [...block.columnStyles] : []
+  while (styles.length < targetCount) {
+    styles.push(defaultColumnStyle())
+  }
+  if (styles.length > targetCount) {
+    styles.length = targetCount
+  }
+  return { ...block, columnLayout: layout, columns: current, columnStyles: styles }
 }
+
+export type SectionLayout = {
+  key: string
+  name: string
+  description: string
+  cols: string
+  create: (brand?: Partial<Brand>) => EmailBlock
+}
+
+export const SECTION_LAYOUTS: SectionLayout[] = [
+  {
+    key: '2-col-equal',
+    name: '2 Columns (50 / 50)',
+    description: 'Balanced two-column content row.',
+    cols: '50 / 50',
+    create: (brand) =>
+      makeBlock('columns', brand, {
+        columnLayout: '50-50',
+        columnGap: 16,
+        padding: 16,
+        columnStyles: [
+          { ...defaultColumnStyle(), bg: '#f9fafb', padding: 12, borderRadius: 6 },
+          { ...defaultColumnStyle(), bg: '#f9fafb', padding: 12, borderRadius: 6 },
+        ],
+      }),
+  },
+  {
+    key: '2-col-image-text',
+    name: 'Image + Text Card',
+    description: 'Image on the left, headline, copy, and CTA on the right.',
+    cols: '40 / 60',
+    create: (brand) =>
+      makeBlock('columns', brand, {
+        columnLayout: '40-60',
+        columnGap: 20,
+        padding: 16,
+        bg: '#f8fafc',
+        columnStyles: [
+          { ...defaultColumnStyle(), padding: 8, verticalAlign: 'middle' },
+          { ...defaultColumnStyle(), padding: 8, verticalAlign: 'middle' },
+        ],
+        columns: [
+          [makeBlock('image', brand, { bgTransparent: true, padding: 4, width: 220, imageRadius: 8 })],
+          [
+            makeBlock('heading', brand, {
+              text: 'Highlight a key offer',
+              align: 'left',
+              size: 20,
+              bgTransparent: true,
+              padding: 4,
+            }),
+            makeBlock('paragraph', brand, {
+              text: 'Pair a visual on the left with concise copy and a focused call to action.',
+              align: 'left',
+              size: 14,
+              bgTransparent: true,
+              padding: 4,
+            }),
+            makeBlock('button', brand, {
+              text: 'Learn more',
+              align: 'left',
+              bgTransparent: true,
+              padding: 8,
+            }),
+          ],
+        ],
+      }),
+  },
+  {
+    key: '2-col-text-image',
+    name: 'Text + Image Card',
+    description: 'Story and CTA on the left, visual on the right.',
+    cols: '60 / 40',
+    create: (brand) =>
+      makeBlock('columns', brand, {
+        columnLayout: '60-40',
+        columnGap: 20,
+        padding: 16,
+        columnStyles: [
+          { ...defaultColumnStyle(), padding: 8, verticalAlign: 'middle' },
+          { ...defaultColumnStyle(), padding: 8, verticalAlign: 'middle' },
+        ],
+        columns: [
+          [
+            makeBlock('heading', brand, {
+              text: 'Feature spotlight',
+              align: 'left',
+              size: 20,
+              bgTransparent: true,
+              padding: 4,
+            }),
+            makeBlock('paragraph', brand, {
+              text: 'Describe why this matters to your subscribers in two crisp sentences.',
+              align: 'left',
+              size: 14,
+              bgTransparent: true,
+              padding: 4,
+            }),
+            makeBlock('button', brand, {
+              text: 'Explore',
+              align: 'left',
+              bgTransparent: true,
+              padding: 8,
+            }),
+          ],
+          [makeBlock('image', brand, { bgTransparent: true, padding: 4, width: 220, imageRadius: 8 })],
+        ],
+      }),
+  },
+  {
+    key: '3-col-grid',
+    name: '3 Columns (33 / 33 / 33)',
+    description: 'Three-column feature or product grid.',
+    cols: '3 Cols',
+    create: (brand) =>
+      makeBlock('columns', brand, {
+        columnLayout: '33-33-33',
+        columnGap: 12,
+        padding: 16,
+        columnStyles: [
+          { ...defaultColumnStyle(), bg: '#f9fafb', padding: 10, borderRadius: 6 },
+          { ...defaultColumnStyle(), bg: '#f9fafb', padding: 10, borderRadius: 6 },
+          { ...defaultColumnStyle(), bg: '#f9fafb', padding: 10, borderRadius: 6 },
+        ],
+        columns: [
+          [
+            makeBlock('heading', brand, { text: 'Column 1', align: 'left', size: 16, bgTransparent: true, padding: 4 }),
+            makeBlock('paragraph', brand, { text: 'Short highlight copy.', align: 'left', size: 13, bgTransparent: true, padding: 4 }),
+          ],
+          [
+            makeBlock('heading', brand, { text: 'Column 2', align: 'left', size: 16, bgTransparent: true, padding: 4 }),
+            makeBlock('paragraph', brand, { text: 'Short highlight copy.', align: 'left', size: 13, bgTransparent: true, padding: 4 }),
+          ],
+          [
+            makeBlock('heading', brand, { text: 'Column 3', align: 'left', size: 16, bgTransparent: true, padding: 4 }),
+            makeBlock('paragraph', brand, { text: 'Short highlight copy.', align: 'left', size: 13, bgTransparent: true, padding: 4 }),
+          ],
+        ],
+      }),
+  },
+  {
+    key: 'sidebar-left',
+    name: 'Left Sidebar (25 / 75)',
+    description: 'Narrow icon/avatar column beside main content.',
+    cols: '25 / 75',
+    create: (brand) =>
+      makeBlock('columns', brand, {
+        columnLayout: '25-75',
+        columnGap: 16,
+        padding: 16,
+        columnStyles: [
+          { ...defaultColumnStyle(), padding: 8, verticalAlign: 'top' },
+          { ...defaultColumnStyle(), padding: 8, verticalAlign: 'top' },
+        ],
+        columns: [
+          [makeBlock('image', brand, { bgTransparent: true, padding: 4, width: 120, imageRadius: 8 })],
+          [
+            makeBlock('heading', brand, { text: 'Sidebar heading', align: 'left', size: 18, bgTransparent: true, padding: 4 }),
+            makeBlock('paragraph', brand, { text: 'Main content column with plenty of room for details.', align: 'left', size: 14, bgTransparent: true, padding: 4 }),
+          ],
+        ],
+      }),
+  },
+  {
+    key: 'sidebar-right',
+    name: 'Right Sidebar (75 / 25)',
+    description: 'Wide main content beside a compact callout.',
+    cols: '75 / 25',
+    create: (brand) =>
+      makeBlock('columns', brand, {
+        columnLayout: '75-25',
+        columnGap: 16,
+        padding: 16,
+        columnStyles: [
+          { ...defaultColumnStyle(), padding: 8, verticalAlign: 'top' },
+          { ...defaultColumnStyle(), bg: '#f8fafc', padding: 10, borderRadius: 6, verticalAlign: 'middle' },
+        ],
+        columns: [
+          [
+            makeBlock('heading', brand, { text: 'Main story', align: 'left', size: 18, bgTransparent: true, padding: 4 }),
+            makeBlock('paragraph', brand, { text: 'Share your primary message here while highlighting an action on the right.', align: 'left', size: 14, bgTransparent: true, padding: 4 }),
+          ],
+          [makeBlock('button', brand, { text: 'Act now', align: 'center', fullWidth: true, bgTransparent: true, padding: 4 })],
+        ],
+      }),
+  },
+]
 
 export type StarterLayout = {
   key: string

@@ -27,9 +27,16 @@ logger = logging.getLogger(__name__)
 
 _METRICS = ("Send", "Delivery", "Open", "Click", "Bounce", "Complaint", "Reject")
 
-_CACHE: dict[tuple[str, int], tuple[float, SesAnalyticsResponse]] = {}
-_ACTIVE_CAMPAIGNS_CACHE: tuple[float, list[str]] = (0.0, [])
-_CACHE_TTL_SECONDS = 120.0
+_CACHE: dict[tuple[str, str, int], tuple[float, SesAnalyticsResponse]] = {}
+_ACTIVE_CAMPAIGNS_CACHE: tuple[float, str, list[str]] = (0.0, "", [])
+_INFLIGHT_LOCKS: dict[tuple[str, str, int], asyncio.Lock] = {}
+_CAMPAIGNS_LOCK: asyncio.Lock | None = None
+_CACHE_TTL_SECONDS = 300.0
+
+
+def _active_region() -> str:
+    creds = get_aws_credentials()
+    return (creds.region if creds else settings.AWS_REGION or "").strip()
 
 
 def _get_cloudwatch_client():
@@ -96,16 +103,41 @@ def _discover_active_campaigns_sync() -> list[str]:
         return []
 
 
-async def get_active_campaigns() -> list[str]:
-    """Returns active campaign tag names discovered in CloudWatch."""
+def _get_active_campaigns_sync_cached(force_refresh: bool = False) -> list[str]:
     global _ACTIVE_CAMPAIGNS_CACHE
+    region = _active_region()
     now = time.monotonic()
-    if _ACTIVE_CAMPAIGNS_CACHE[1] and (now - _ACTIVE_CAMPAIGNS_CACHE[0] < _CACHE_TTL_SECONDS * 2):
-        return _ACTIVE_CAMPAIGNS_CACHE[1]
-
-    campaigns = await asyncio.to_thread(_discover_active_campaigns_sync)
-    _ACTIVE_CAMPAIGNS_CACHE = (now, campaigns)
+    cached_ts, cached_region, cached_list = _ACTIVE_CAMPAIGNS_CACHE
+    if (
+        not force_refresh
+        and cached_list
+        and cached_region == region
+        and (now - cached_ts < _CACHE_TTL_SECONDS * 2)
+    ):
+        return cached_list
+    campaigns = _discover_active_campaigns_sync()
+    _ACTIVE_CAMPAIGNS_CACHE = (now, region, campaigns)
     return campaigns
+
+
+async def get_active_campaigns(*, force_refresh: bool = False) -> list[str]:
+    """Returns active campaign tag names discovered in CloudWatch."""
+    global _CAMPAIGNS_LOCK
+    region = _active_region()
+    now = time.monotonic()
+    cached_ts, cached_region, cached_list = _ACTIVE_CAMPAIGNS_CACHE
+    if (
+        not force_refresh
+        and cached_list
+        and cached_region == region
+        and (now - cached_ts < _CACHE_TTL_SECONDS * 2)
+    ):
+        return cached_list
+
+    if _CAMPAIGNS_LOCK is None:
+        _CAMPAIGNS_LOCK = asyncio.Lock()
+    async with _CAMPAIGNS_LOCK:
+        return await asyncio.to_thread(_get_active_campaigns_sync_cached, force_refresh)
 
 
 def _query_metric_sum(
@@ -139,11 +171,13 @@ def _query_metric_sum(
 def _calculate_rates(
     send: int, delivery: int, open_: int, click: int, bounce: int, complaint: int
 ) -> SesRates:
-    delivery_rate = round((delivery / send) * 100, 1) if send > 0 else 0.0
-    open_rate = round((open_ / delivery) * 100, 1) if delivery > 0 else 0.0
-    click_rate = round((click / open_) * 100, 1) if open_ > 0 else 0.0
-    bounce_rate = round((bounce / send) * 100, 1) if send > 0 else 0.0
-    complaint_rate = round((complaint / delivery) * 100, 1) if delivery > 0 else 0.0
+    delivery_rate = round((min(delivery, send) / send) * 100, 1) if send > 0 else 0.0
+    # CloudWatch counts total open/click events (repeats included); cap percentage at 100%
+    # and measure click rate against delivered emails for consistency with the Dashboard.
+    open_rate = round((min(open_, delivery) / delivery) * 100, 1) if delivery > 0 else 0.0
+    click_rate = round((min(click, delivery) / delivery) * 100, 1) if delivery > 0 else 0.0
+    bounce_rate = round((min(bounce, send) / send) * 100, 1) if send > 0 else 0.0
+    complaint_rate = round((min(complaint, delivery) / delivery) * 100, 1) if delivery > 0 else 0.0
     return SesRates(
         deliveryRate=delivery_rate,
         openRate=open_rate,
@@ -153,13 +187,15 @@ def _calculate_rates(
     )
 
 
-def _fetch_metrics_sync(campaign: str | None, timeframe_hours: int) -> SesAnalyticsResponse:
+def _fetch_metrics_sync(
+    campaign: str | None, timeframe_hours: int, force_refresh: bool = False
+) -> SesAnalyticsResponse:
     client = _get_cloudwatch_client()
     now_utc = dt.datetime.now(dt.UTC)
     start_utc = now_utc - dt.timedelta(hours=timeframe_hours)
     period = max(60, min(86400, timeframe_hours * 3600))
 
-    available = _discover_active_campaigns_sync()
+    available = _get_active_campaigns_sync_cached(force_refresh=force_refresh)
     is_single = bool(campaign and campaign.strip().lower() not in ("all", "overall", "*"))
 
     if client is None:
@@ -282,7 +318,7 @@ def _fetch_metrics_sync(campaign: str | None, timeframe_hours: int) -> SesAnalyt
             c_comp = _query_metric_sum(client, "Complaint", dims, start_utc, now_utc, period)
             c_rej = _query_metric_sum(client, "Reject", dims, start_utc, now_utc, period)
 
-        c_open_rate = round((c_open / c_deliv) * 100, 1) if c_deliv > 0 else 0.0
+        c_open_rate = round((min(c_open, c_deliv) / c_deliv) * 100, 1) if c_deliv > 0 else 0.0
 
         breakdowns.append(
             SesCampaignBreakdown(
@@ -353,18 +389,29 @@ def _fetch_metrics_sync(campaign: str | None, timeframe_hours: int) -> SesAnalyt
 
 
 async def get_ses_analytics(
-    campaign: str | None = "all", timeframe: str | int | None = "24h"
+    campaign: str | None = "all",
+    timeframe: str | int | None = "24h",
+    *,
+    force_refresh: bool = False,
 ) -> SesAnalyticsResponse:
-    """Fetch SES CloudWatch analytics with caching."""
+    """Fetch SES CloudWatch analytics with region-scoped TTL caching and single-flight locking."""
     tf_hours = parse_timeframe(timeframe)
     camp_key = (campaign or "all").strip().lower()
+    region = _active_region()
 
-    cache_key = (camp_key, tf_hours)
+    cache_key = (region, camp_key, tf_hours)
     now = time.monotonic()
-    cached = _CACHE.get(cache_key)
-    if cached is not None and (now - cached[0] < _CACHE_TTL_SECONDS):
-        return cached[1]
+    if not force_refresh:
+        cached = _CACHE.get(cache_key)
+        if cached is not None and (now - cached[0] < _CACHE_TTL_SECONDS):
+            return cached[1]
 
-    result = await asyncio.to_thread(_fetch_metrics_sync, campaign, tf_hours)
-    _CACHE[cache_key] = (now, result)
-    return result
+    lock = _INFLIGHT_LOCKS.setdefault(cache_key, asyncio.Lock())
+    async with lock:
+        if not force_refresh:
+            cached = _CACHE.get(cache_key)
+            if cached is not None and (time.monotonic() - cached[0] < _CACHE_TTL_SECONDS):
+                return cached[1]
+        result = await asyncio.to_thread(_fetch_metrics_sync, campaign, tf_hours, force_refresh)
+        _CACHE[cache_key] = (time.monotonic(), result)
+        return result
