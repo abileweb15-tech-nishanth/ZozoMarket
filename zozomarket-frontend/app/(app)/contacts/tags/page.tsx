@@ -21,8 +21,10 @@ import {
   EmptyState,
   FilterBar,
   KpiCard,
+  KpiCardSkeleton,
   PageHeader,
   SearchInput,
+  TableSkeleton,
   TableWrap,
   td,
   th,
@@ -155,11 +157,19 @@ export default function TagsPage() {
         }
       />
 
-      <div className="mb-6 grid gap-4 sm:grid-cols-3">
-        <KpiCard label="Total tags" value={String(tags.length)} icon={TagIcon} />
-        <KpiCard label="Tagged contact assignments" value={String(totalAssignments)} icon={Users} />
-        <KpiCard label="Unused tags" value={String(unusedCount)} />
-      </div>
+      {loading ? (
+        <div className="mb-6 grid gap-4 sm:grid-cols-3">
+          <KpiCardSkeleton />
+          <KpiCardSkeleton />
+          <KpiCardSkeleton />
+        </div>
+      ) : (
+        <div className="mb-6 grid gap-4 sm:grid-cols-3">
+          <KpiCard label="Total tags" value={String(tags.length)} icon={TagIcon} />
+          <KpiCard label="Tagged contact assignments" value={String(totalAssignments)} icon={Users} />
+          <KpiCard label="Unused tags" value={String(unusedCount)} />
+        </div>
+      )}
 
       <FilterBar>
         <SearchInput value={q} onChange={setQ} placeholder="Search tags by name or note…" />
@@ -168,10 +178,11 @@ export default function TagsPage() {
         </span>
       </FilterBar>
 
+      {loading ? (
+        <TableSkeleton columns={4} rows={5} />
+      ) : (
       <TableWrap>
-        {loading ? (
-          <div className="p-8 text-center text-sm text-muted-foreground">Loading tags…</div>
-        ) : filtered.length === 0 ? (
+        {filtered.length === 0 ? (
           <EmptyState
             icon={TagIcon}
             title={q ? 'No matching tags' : 'No tags yet'}
@@ -190,7 +201,7 @@ export default function TagsPage() {
           />
         ) : (
           <table className="w-full border-collapse">
-            <thead className="border-b border-border bg-muted/40">
+            <thead className="border-b border-border bg-muted/60">
               <tr>
                 <th className={th}>Tag</th>
                 <th className={th}>Description</th>
@@ -200,7 +211,7 @@ export default function TagsPage() {
             </thead>
             <tbody className="divide-y divide-border">
               {filtered.map((tag) => (
-                <tr key={tag.id} className="hover:bg-muted/30">
+                <tr key={tag.id} className="transition-colors hover:bg-muted/40">
                   <td className={td}>
                     <div className="flex items-center gap-2.5 font-medium">
                       <span
@@ -254,6 +265,7 @@ export default function TagsPage() {
           </table>
         )}
       </TableWrap>
+      )}
 
       <Dialog open={editing !== null} onOpenChange={(o) => !o && setEditing(null)}>
         <DialogContent>

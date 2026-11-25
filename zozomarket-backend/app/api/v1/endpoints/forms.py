@@ -1,9 +1,12 @@
-from urllib.parse import urlparse
+from urllib.parse import quote, urlparse
 
-from fastapi import APIRouter, Query, status
-from fastapi.responses import HTMLResponse, PlainTextResponse
+from fastapi import APIRouter, Query, Request, status
+from fastapi.responses import HTMLResponse, PlainTextResponse, RedirectResponse, Response
+from pydantic import ValidationError
 
 from app.api.deps import DbSession, PageParams
+from app.core.exceptions import AppError
+from app.core.ratelimit import limiter
 from app.models.form import FormKind, FormStatus
 from app.schemas.common import ApiResponse, ListResponse, SuccessResponse
 from app.schemas.form import (
@@ -95,17 +98,103 @@ async def public_form_view(db: DbSession, slug: str):
     return SuccessResponse()
 
 
-@public_router.post("/forms/{slug}/submit", response_model=ApiResponse[FormSubmissionResult])
-async def public_form_submit(db: DbSession, slug: str, body: FormSubmission):
-    result = await form_service.submit(db, slug, body)
+def _client_ip(request: Request) -> str | None:
+    forwarded = request.headers.get("x-forwarded-for")
+    if forwarded:
+        return forwarded.split(",")[0].strip()
+    return request.client.host if request.client else None
+
+
+@public_router.post(
+    "/forms/{slug}/submit",
+    response_model=ApiResponse[FormSubmissionResult],
+    dependencies=[limiter.limit("20/minute")],
+)
+async def public_form_submit(db: DbSession, slug: str, request: Request):
+    ip = _client_ip(request)
+    user_agent = request.headers.get("user-agent")
+    origin = request.headers.get("origin") or request.headers.get("referer")
+    content_type = (request.headers.get("content-type") or "").lower()
+
+    if "application/x-www-form-urlencoded" in content_type or "multipart/form-data" in content_type:
+        form_data = await request.form()
+        fields_dict: dict[str, str] = {}
+        for key, value in form_data.multi_items():
+            if key in ("email", "name", "website", "consent"):
+                continue
+            if isinstance(value, str):
+                fields_dict[key] = value
+        raw_consent = form_data.get("consent")
+        consent_val = (
+            str(raw_consent).strip().lower() in ("on", "true", "1", "yes")
+            if "consent" in form_data
+            else False
+        )
+        raw_payload = {
+            "email": str(form_data.get("email") or "").strip(),
+            "name": str(form_data.get("name") or "").strip(),
+            "website": str(form_data.get("website") or "") or None,
+            "consent": consent_val,
+            "fields": fields_dict,
+        }
+        try:
+            body = FormSubmission.model_validate(raw_payload)
+            result = await form_service.submit(
+                db, slug, body, ip=ip, user_agent=user_agent, origin=origin
+            )
+        except ValidationError as exc:
+            msg = exc.errors()[0].get("msg", "Invalid form submission") if exc.errors() else "Invalid submission"
+            target = f"{email_service.api_url(f'/public/pages/{slug}')}?error={quote(msg)}"
+            return RedirectResponse(url=target, status_code=status.HTTP_303_SEE_OTHER)
+        except AppError as exc:
+            target = f"{email_service.api_url(f'/public/pages/{slug}')}?error={quote(exc.message)}"
+            return RedirectResponse(url=target, status_code=status.HTTP_303_SEE_OTHER)
+        redirect_to = result.get("redirect_url") or f"{email_service.api_url(f'/public/pages/{slug}')}?submitted=1"
+        return RedirectResponse(url=redirect_to, status_code=status.HTTP_303_SEE_OTHER)
+
+    try:
+        payload = await request.json()
+    except Exception:
+        raise AppError("Invalid JSON request body", code="validation_error")
+    try:
+        body = FormSubmission.model_validate(payload)
+    except ValidationError as exc:
+        msg = exc.errors()[0].get("msg", "Invalid submission") if exc.errors() else "Invalid submission"
+        raise AppError(msg, code="validation_error", details=exc.errors())
+
+    result = await form_service.submit(
+        db, slug, body, ip=ip, user_agent=user_agent, origin=origin
+    )
     return ApiResponse(data=FormSubmissionResult(**result))
 
 
-@public_router.get("/pages/{slug}", response_class=HTMLResponse)
-async def public_landing_page(db: DbSession, slug: str):
-    """Hosted landing page for the form (counts a view on each load)."""
+@public_router.get("/forms/{slug}/embed.js")
+async def public_form_embed_script(db: DbSession, slug: str):
+    """Serve self-contained embed JavaScript for live forms (WordPress / external sites)."""
     form = await form_service.get_live_form(db, slug)
-    await form_service.record_view(db, slug)
+    api_base = email_service.api_url("").rstrip("/")
+    return Response(
+        content=form_service.render_embed_script(form, api_base),
+        media_type="application/javascript; charset=utf-8",
+        headers={
+            "Cache-Control": "public, max-age=300",
+            "Content-Security-Policy": "default-src 'none'",
+        },
+    )
+
+
+@public_router.get("/pages/{slug}", response_class=HTMLResponse)
+async def public_landing_page(
+    db: DbSession,
+    slug: str,
+    submitted: str | None = Query(default=None),
+    error: str | None = Query(default=None),
+):
+    """Hosted landing page for the form (counts a view on each initial load)."""
+    form = await form_service.get_live_form(db, slug)
+    is_submitted = submitted == "1"
+    if not is_submitted and not error:
+        await form_service.record_view(db, slug)
     submit_url = email_service.api_url(f"/public/forms/{slug}/submit")
     parsed = urlparse(submit_url)
     connect_src = f"'self' {parsed.scheme}://{parsed.netloc}" if parsed.netloc else "'self'"
@@ -114,7 +203,12 @@ async def public_landing_page(db: DbSession, slug: str):
         f"connect-src {connect_src}"
     )
     return HTMLResponse(
-        form_service.render_landing_page(form, submit_url),
+        form_service.render_landing_page(
+            form,
+            submit_url,
+            submitted=is_submitted,
+            error_msg=error,
+        ),
         headers={"Content-Security-Policy": csp},
     )
 

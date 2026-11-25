@@ -1,7 +1,7 @@
 'use client'
 
 import React, { createContext, useCallback, useContext, useEffect, useRef, useState } from 'react'
-import { Bell, Check, RefreshCw, Sparkles, UserPlus, X } from 'lucide-react'
+import { Bell, Check, RefreshCw, Workflow, X } from 'lucide-react'
 import { toast } from 'sonner'
 import { Button } from '@/components/ui/button'
 import { Sheet, SheetContent, SheetDescription, SheetHeader, SheetTitle } from '@/components/ui/sheet'
@@ -162,18 +162,23 @@ export function ApprovalNotificationProvider({ children }: { children: React.Rea
         )}
       >
         {pending.length > 0 && (
-          <div className="overflow-hidden rounded-xl border border-primary/30 bg-card shadow-2xl">
-            <div className="flex items-center justify-between gap-2 border-b border-border bg-primary/10 px-4 py-2.5">
-              <div className="flex items-center gap-2 min-w-0">
-                <span className="flex size-6 shrink-0 items-center justify-center rounded-full bg-primary text-primary-foreground">
-                  <Sparkles className="size-3.5" />
+          <div className="overflow-hidden rounded-xl border border-border bg-card shadow-lg">
+            <div className="flex items-center justify-between gap-3 border-b border-border bg-card px-4 py-3">
+              <div className="flex min-w-0 items-center gap-2.5">
+                <span className="flex size-7 shrink-0 items-center justify-center rounded-lg border border-border bg-muted text-foreground">
+                  <Workflow className="size-3.5" aria-hidden />
                 </span>
                 <div className="min-w-0">
-                  <p className="truncate text-xs font-semibold text-foreground">
-                    Automation Permission Request
-                  </p>
-                  <p className="text-[11px] text-muted-foreground">
-                    {pending.length} pending trigger{pending.length === 1 ? '' : 's'} awaiting confirmation
+                  <div className="flex items-center gap-2">
+                    <p className="truncate text-xs font-semibold text-foreground">
+                      Pending approvals
+                    </p>
+                    <span className="rounded-md bg-muted px-1.5 py-0.5 text-[11px] font-medium tabular-nums text-muted-foreground">
+                      {pending.length}
+                    </span>
+                  </div>
+                  <p className="truncate text-[11px] text-muted-foreground">
+                    Confirm automation triggers before sending
                   </p>
                 </div>
               </div>
@@ -181,7 +186,7 @@ export function ApprovalNotificationProvider({ children }: { children: React.Rea
                 type="button"
                 aria-label="Minimize notification"
                 onClick={() => setTrayDismissed(true)}
-                className="rounded-md p-1 text-muted-foreground hover:bg-muted hover:text-foreground"
+                className="rounded-md p-1 text-muted-foreground transition-colors hover:bg-muted hover:text-foreground"
               >
                 <X className="size-4" />
               </button>
@@ -191,40 +196,38 @@ export function ApprovalNotificationProvider({ children }: { children: React.Rea
               {pending.slice(0, 2).map((item) => {
                 const busy = busyIds.has(item.id)
                 return (
-                  <div key={item.id} className="flex flex-col gap-2.5 p-3.5">
-                    <div className="flex items-start gap-2.5">
-                      <span className="mt-0.5 flex size-7 shrink-0 items-center justify-center rounded-lg bg-muted text-muted-foreground">
-                        <UserPlus className="size-3.5" />
+                  <div key={item.id} className="px-4 py-3">
+                    <div className="flex items-center justify-between gap-2">
+                      <p className="truncate text-xs font-semibold text-foreground">
+                        {item.automationName}
+                      </p>
+                      <span className="shrink-0 rounded-md bg-muted px-1.5 py-0.5 text-[10px] font-medium text-muted-foreground">
+                        {item.triggerLabel}
                       </span>
-                      <div className="min-w-0 flex-1">
-                        <p className="text-xs leading-snug text-foreground">
-                          Allow <strong className="font-semibold">{item.automationName}</strong> to send to{' '}
-                          <strong className="font-semibold">{item.contactName}</strong>?
-                        </p>
-                        <p className="mt-0.5 truncate text-[11px] text-muted-foreground">
-                          {item.contactEmail} · {item.triggerLabel}
-                        </p>
-                      </div>
                     </div>
-                    <div className="flex items-center gap-2">
+                    <p className="mt-1 truncate text-xs text-muted-foreground">
+                      <span className="font-medium text-foreground">{item.contactName}</span> ·{' '}
+                      {item.contactEmail}
+                    </p>
+                    <div className="mt-2.5 flex items-center justify-end gap-1.5">
                       <Button
-                        size="sm"
-                        className="h-7 flex-1 gap-1 text-xs"
-                        disabled={busy}
-                        onClick={() => void approve(item)}
-                      >
-                        <Check className="size-3.5" />
-                        Accept
-                      </Button>
-                      <Button
-                        size="sm"
-                        variant="outline"
-                        className="h-7 flex-1 gap-1 border-destructive/40 text-xs text-destructive hover:bg-destructive/10 hover:text-destructive"
+                        size="xs"
+                        variant="ghost"
+                        className="h-7 px-2.5 text-xs text-muted-foreground hover:bg-destructive/10 hover:text-destructive"
                         disabled={busy}
                         onClick={() => void reject(item)}
                       >
-                        <X className="size-3.5" />
                         Reject
+                      </Button>
+                      <Button
+                        size="xs"
+                        variant={pending.length === 1 ? 'default' : 'outline'}
+                        className="h-7 gap-1 px-2.5 text-xs"
+                        disabled={busy}
+                        onClick={() => void approve(item)}
+                      >
+                        <Check className="size-3" />
+                        Allow
                       </Button>
                     </div>
                   </div>
@@ -233,31 +236,32 @@ export function ApprovalNotificationProvider({ children }: { children: React.Rea
             </div>
 
             {pending.length > 1 && (
-              <div className="flex items-center justify-between gap-2 border-t border-border bg-muted/40 px-3.5 py-2">
+              <div className="flex items-center justify-between gap-2 border-t border-border bg-muted/30 px-4 py-2.5">
                 <button
                   type="button"
                   onClick={() => setDrawerOpen(true)}
-                  className="text-xs font-medium text-primary hover:underline"
+                  className="text-xs font-medium text-muted-foreground transition-colors hover:text-foreground"
                 >
                   View all ({pending.length})
                 </button>
                 <div className="flex items-center gap-1.5">
                   <Button
-                    size="sm"
+                    size="xs"
                     variant="ghost"
-                    className="h-6 px-2 text-[11px] text-destructive hover:bg-destructive/10 hover:text-destructive"
+                    className="h-7 px-2 text-xs text-muted-foreground hover:bg-destructive/10 hover:text-destructive"
                     disabled={busyIds.size > 0}
                     onClick={() => void bulkDecide('reject')}
                   >
                     Reject all
                   </Button>
                   <Button
-                    size="sm"
-                    className="h-6 px-2 text-[11px]"
+                    size="xs"
+                    variant="default"
+                    className="h-7 px-2.5 text-xs"
                     disabled={busyIds.size > 0}
                     onClick={() => void bulkDecide('approve')}
                   >
-                    Accept all
+                    Allow all
                   </Button>
                 </div>
               </div>
@@ -271,8 +275,10 @@ export function ApprovalNotificationProvider({ children }: { children: React.Rea
         <SheetContent side="right" className="flex w-full max-w-md flex-col p-0">
           <SheetHeader className="border-b border-border px-5 py-4">
             <div className="flex items-center justify-between pr-6">
-              <SheetTitle className="flex items-center gap-2 text-base">
-                <Bell className="size-4 text-primary" />
+              <SheetTitle className="flex items-center gap-2 text-sm font-semibold">
+                <span className="flex size-7 items-center justify-center rounded-lg border border-border bg-muted text-foreground">
+                  <Workflow className="size-3.5" aria-hidden />
+                </span>
                 Automation Approvals
               </SheetTitle>
               <Button
@@ -292,14 +298,14 @@ export function ApprovalNotificationProvider({ children }: { children: React.Rea
 
           {pending.length > 1 && (
             <div className="flex items-center justify-between gap-2 border-b border-border bg-muted/30 px-5 py-2.5">
-              <span className="text-xs text-muted-foreground">
+              <span className="text-xs text-muted-foreground tabular-nums">
                 {pending.length} requests waiting
               </span>
-              <div className="flex items-center gap-2">
+              <div className="flex items-center gap-1.5">
                 <Button
                   size="sm"
-                  variant="outline"
-                  className="h-7 text-xs text-destructive hover:bg-destructive/10 hover:text-destructive"
+                  variant="ghost"
+                  className="h-7 px-2.5 text-xs text-muted-foreground hover:bg-destructive/10 hover:text-destructive"
                   disabled={busyIds.size > 0}
                   onClick={() => void bulkDecide('reject')}
                 >
@@ -307,11 +313,12 @@ export function ApprovalNotificationProvider({ children }: { children: React.Rea
                 </Button>
                 <Button
                   size="sm"
-                  className="h-7 text-xs"
+                  variant="default"
+                  className="h-7 px-3 text-xs"
                   disabled={busyIds.size > 0}
                   onClick={() => void bulkDecide('approve')}
                 >
-                  Accept all
+                  Allow all
                 </Button>
               </div>
             </div>
@@ -330,47 +337,47 @@ export function ApprovalNotificationProvider({ children }: { children: React.Rea
                 </p>
               </div>
             ) : (
-              <div className="flex flex-col gap-3">
+              <div className="flex flex-col gap-2.5">
                 {pending.map((item) => {
                   const busy = busyIds.has(item.id)
                   return (
                     <div
                       key={item.id}
-                      className="flex flex-col gap-3 rounded-xl border border-border bg-card p-3.5 shadow-xs"
+                      className="flex flex-col gap-3 rounded-xl border border-border bg-card p-4"
                     >
                       <div className="flex items-start justify-between gap-2">
                         <div className="min-w-0">
-                          <p className="truncate text-sm font-semibold">{item.automationName}</p>
-                          <p className="text-xs text-muted-foreground">
-                            New contact: <span className="font-medium text-foreground">{item.contactName}</span>
+                          <p className="truncate text-sm font-semibold text-foreground">{item.automationName}</p>
+                          <p className="mt-0.5 text-xs text-muted-foreground">
+                            <span className="font-medium text-foreground">{item.contactName}</span> · {item.contactEmail}
                           </p>
-                          <p className="truncate text-[11px] text-muted-foreground">
-                            {item.contactEmail} · Source: {item.contactSource}
+                          <p className="mt-0.5 text-[11px] text-muted-foreground">
+                            Source: {item.contactSource}
                           </p>
                         </div>
-                        <span className="shrink-0 rounded-full bg-primary/10 px-2 py-0.5 text-[10px] font-semibold text-primary">
+                        <span className="shrink-0 rounded-md bg-muted px-2 py-0.5 text-[10px] font-medium text-muted-foreground">
                           {item.triggerLabel}
                         </span>
                       </div>
-                      <div className="flex items-center gap-2">
+                      <div className="flex items-center justify-end gap-2">
                         <Button
                           size="sm"
-                          className="h-8 flex-1 gap-1.5 text-xs"
+                          variant="ghost"
+                          className="h-8 px-3 text-xs text-muted-foreground hover:bg-destructive/10 hover:text-destructive"
+                          disabled={busy}
+                          onClick={() => void reject(item)}
+                        >
+                          Reject
+                        </Button>
+                        <Button
+                          size="sm"
+                          variant={pending.length === 1 ? 'default' : 'outline'}
+                          className="h-8 gap-1.5 px-3 text-xs"
                           disabled={busy}
                           onClick={() => void approve(item)}
                         >
                           <Check className="size-3.5" />
-                          Accept &amp; Trigger
-                        </Button>
-                        <Button
-                          size="sm"
-                          variant="outline"
-                          className="h-8 flex-1 gap-1.5 border-destructive/40 text-xs text-destructive hover:bg-destructive/10 hover:text-destructive"
-                          disabled={busy}
-                          onClick={() => void reject(item)}
-                        >
-                          <X className="size-3.5" />
-                          Reject
+                          Allow &amp; Trigger
                         </Button>
                       </div>
                     </div>

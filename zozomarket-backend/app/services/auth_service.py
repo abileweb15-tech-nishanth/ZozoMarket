@@ -1,10 +1,11 @@
 """Signup, login, and profile for a single workspace per account."""
 
+from fastapi import UploadFile
 from sqlalchemy import delete, select, update
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.core.config import settings
-from app.core.exceptions import ConflictError, UnauthorizedError
+from app.core.exceptions import AppError, ConflictError, UnauthorizedError
 from app.core.security import (
     create_access_token,
     create_refresh_token,
@@ -13,8 +14,14 @@ from app.core.security import (
     verify_password,
 )
 from app.models.account import User, Workspace
-from app.models.media import MediaAsset
+from app.models.media import MediaAsset, MediaType
 from app.schemas.auth import AuthSession, LoginRequest, ProfileUpdate, SignupRequest, UserRead
+from app.services import media_service
+from app.services.aws_credentials import (
+    clear_aws_caches,
+    evict_workspace_credentials,
+    set_aws_credentials_cache,
+)
 from app.services.media_service import get_storage
 
 
@@ -58,6 +65,7 @@ async def signup(session: AsyncSession, data: SignupRequest) -> AuthSession:
     workspace.owner_id = user.id
     await session.commit()
     await session.refresh(user)
+    set_aws_credentials_cache(None, workspace.id)
     return _session(user)
 
 
@@ -94,6 +102,28 @@ async def update_profile(session: AsyncSession, user: User, data: ProfileUpdate)
     return user
 
 
+async def upload_avatar(session: AsyncSession, user: User, file: UploadFile) -> User:
+    filename = media_service.sanitize_filename(file.filename or "avatar")
+    _, media_type, _ = media_service.classify(filename, file.content_type)
+    if media_type != MediaType.IMAGE:
+        raise AppError(
+            "Profile image must be PNG, JPEG, GIF, or WebP",
+            code="unsupported_media_type",
+        )
+    asset = await media_service.upload(session, file)
+    user.avatar_url = asset.url
+    await session.commit()
+    await session.refresh(user)
+    return user
+
+
+async def remove_avatar(session: AsyncSession, user: User) -> User:
+    user.avatar_url = None
+    await session.commit()
+    await session.refresh(user)
+    return user
+
+
 async def delete_account(session: AsyncSession, user: User, password: str) -> None:
     if not verify_password(password, user.password_hash):
         raise UnauthorizedError("Password is incorrect")
@@ -111,3 +141,5 @@ async def delete_account(session: AsyncSession, user: User, password: str) -> No
     )
     await session.execute(delete(Workspace).where(Workspace.id == workspace_id))
     await session.commit()
+    evict_workspace_credentials(workspace_id)
+    clear_aws_caches(workspace_id)

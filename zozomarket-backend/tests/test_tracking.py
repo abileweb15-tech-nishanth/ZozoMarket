@@ -59,8 +59,13 @@ async def test_unsubscribe_requires_post(client, anon_client, outbox):
     contact, campaign, path = await _sent_campaign(client, outbox)
     unsub = path("u")
 
+    ws = (await client.get("/api/v1/workspace")).json()["data"]
+    expected_brand = ws["fromName"] or ws["name"]
+
     page = await anon_client.get(unsub)
-    assert page.status_code == 200 and "Unsubscribe" in page.text
+    assert page.status_code == 200
+    assert "Confirm Unsubscribe" in page.text
+    assert expected_brand in page.text
     still = (await client.get(f"/api/v1/contacts/{contact['id']}")).json()["data"]
     assert still["status"] == "Subscribed"  # link scanners must not unsubscribe people
 
@@ -69,6 +74,12 @@ async def test_unsubscribe_requires_post(client, anon_client, outbox):
     assert after["status"] == "Unsubscribed"
     detail = (await client.get(f"/api/v1/campaigns/{campaign['id']}")).json()["data"]
     assert detail["unsubscribedCount"] == 1
+
+    revisit = await anon_client.get(unsub)
+    assert revisit.status_code == 200
+    assert "already unsubscribed" in revisit.text.lower()
+    assert expected_brand in revisit.text
+    assert "Confirm Unsubscribe" not in revisit.text
 
 
 async def test_bounce_webhook(client, anon_client, outbox, session):

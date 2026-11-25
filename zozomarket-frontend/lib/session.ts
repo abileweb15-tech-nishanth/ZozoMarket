@@ -2,6 +2,7 @@ export type SessionUser = {
   id: string
   email: string
   name: string
+  avatarUrl?: string | null
   workspaceId: string
   workspaceName: string
 }
@@ -73,10 +74,21 @@ export function isSessionExpired(idleMinutes: number): boolean {
 
 export function saveSession(session: AuthSession) {
   if (typeof window === 'undefined') return
+  const prev = loadUser()
   clearLegacyLocalStorage()
   window.sessionStorage.setItem(ACCESS, session.accessToken)
   window.sessionStorage.setItem(REFRESH, session.refreshToken)
   window.sessionStorage.setItem(USER, JSON.stringify(session.user))
+  window.sessionStorage.setItem(LAST_ACTIVE, String(Date.now()))
+  if (prev?.workspaceId !== session.user.workspaceId) {
+    import('@/lib/query-cache').then((m) => m.invalidateCache()).catch(() => undefined)
+  }
+  window.dispatchEvent(new Event('zozo-session'))
+}
+
+export function updateSessionUser(user: SessionUser) {
+  if (typeof window === 'undefined') return
+  window.sessionStorage.setItem(USER, JSON.stringify(user))
   window.sessionStorage.setItem(LAST_ACTIVE, String(Date.now()))
   window.dispatchEvent(new Event('zozo-session'))
 }
@@ -88,5 +100,6 @@ export function clearSession() {
   window.sessionStorage.removeItem(REFRESH)
   window.sessionStorage.removeItem(USER)
   window.sessionStorage.removeItem(LAST_ACTIVE)
+  import('@/lib/query-cache').then((m) => m.invalidateCache()).catch(() => undefined)
   window.dispatchEvent(new Event('zozo-session'))
 }

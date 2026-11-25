@@ -1,7 +1,8 @@
 'use client'
 
 import { useRouter } from 'next/navigation'
-import { useEffect, useState } from 'react'
+import { useEffect, useRef, useState } from 'react'
+import { Camera, Trash2 } from 'lucide-react'
 import { toast } from 'sonner'
 import { Button } from '@/components/ui/button'
 import { Dialog, DialogContent, DialogDescription, DialogFooter, DialogHeader, DialogTitle } from '@/components/ui/dialog'
@@ -9,16 +10,22 @@ import { Input } from '@/components/ui/input'
 import { Label } from '@/components/ui/label'
 import { PageHeader, Panel } from '@/components/app/shared'
 import { api } from '@/lib/api'
-import { clearSession, loadUser, saveSession, type SessionUser } from '@/lib/session'
+import { clearSession, loadUser, updateSessionUser, type SessionUser } from '@/lib/session'
+
+const ALLOWED_AVATAR_MIMES = new Set(['image/png', 'image/jpeg', 'image/gif', 'image/webp'])
+const MAX_AVATAR_BYTES = 5 * 1024 * 1024
 
 export default function ProfilePage() {
   const router = useRouter()
+  const fileInputRef = useRef<HTMLInputElement | null>(null)
   const [user, setUser] = useState<SessionUser | null>(null)
   const [name, setName] = useState('')
   const [workspaceName, setWorkspaceName] = useState('')
   const [currentPassword, setCurrentPassword] = useState('')
   const [newPassword, setNewPassword] = useState('')
   const [pending, setPending] = useState(false)
+  const [avatarPending, setAvatarPending] = useState(false)
+  const [avatarFailed, setAvatarFailed] = useState(false)
   const [deleteOpen, setDeleteOpen] = useState(false)
   const [deletePassword, setDeletePassword] = useState('')
   const [deleteError, setDeleteError] = useState('')
@@ -35,18 +42,126 @@ export default function ProfilePage() {
       setUser(fresh)
       setName(fresh.name)
       setWorkspaceName(fresh.workspaceName)
-      const token = localStorage.getItem('zozo.accessToken')
-      const refresh = localStorage.getItem('zozo.refreshToken')
-      if (token && refresh) {
-        saveSession({ accessToken: token, refreshToken: refresh, tokenType: 'bearer', expiresIn: 0, user: fresh })
-      }
+      updateSessionUser(fresh)
     }).catch((err) => toast.error(err instanceof Error ? err.message : 'Could not load your profile'))
   }, [])
 
+  useEffect(() => {
+    setAvatarFailed(false)
+  }, [user?.avatarUrl])
+
+  const initials = (user?.name || name || 'You')
+    .split(' ')
+    .map((part) => part[0])
+    .filter(Boolean)
+    .slice(0, 2)
+    .join('')
+    .toUpperCase()
+
+  async function handleAvatarChange(event: React.ChangeEvent<HTMLInputElement>) {
+    const file = event.target.files?.[0]
+    event.target.value = ''
+    if (!file) return
+
+    const validType = file.type
+      ? ALLOWED_AVATAR_MIMES.has(file.type.toLowerCase())
+      : /\.(png|jpe?g|gif|webp)$/i.test(file.name)
+    if (!validType) {
+      toast.error('Please select a PNG, JPG, GIF, or WebP image.')
+      return
+    }
+    if (file.size > MAX_AVATAR_BYTES) {
+      toast.error('Profile photo must be 5 MB or smaller.')
+      return
+    }
+
+    setAvatarPending(true)
+    try {
+      const fresh = await api.auth.uploadAvatar(file)
+      setUser(fresh)
+      updateSessionUser(fresh)
+      toast.success('Profile photo updated')
+    } catch (err) {
+      toast.error(err instanceof Error ? err.message : 'Could not upload profile photo')
+    } finally {
+      setAvatarPending(false)
+    }
+  }
+
+  async function handleAvatarRemove() {
+    setAvatarPending(true)
+    try {
+      const fresh = await api.auth.removeAvatar()
+      setUser(fresh)
+      updateSessionUser(fresh)
+      toast.success('Profile photo removed')
+    } catch (err) {
+      toast.error(err instanceof Error ? err.message : 'Could not remove profile photo')
+    } finally {
+      setAvatarPending(false)
+    }
+  }
+
   return (
-    <div className="mx-auto flex max-w-xl flex-col gap-6">
-      <PageHeader title="Profile" description="Your account and the workspace that owns this data." />
-      <Panel>
+    <div className="mx-auto flex max-w-4xl flex-col gap-6 pb-10">
+      <PageHeader title="Profile" description="Your account details, workspace identity, and security settings." />
+      <Panel
+        title="Account & Security"
+        description="Update your display name, workspace label, and sign-in password."
+      >
+        <div className="mb-6 flex flex-wrap items-center gap-4 border-b border-border pb-6">
+          <div className="flex size-16 shrink-0 items-center justify-center overflow-hidden rounded-full border border-border bg-accent text-base font-semibold text-accent-foreground">
+            {user?.avatarUrl && !avatarFailed ? (
+              <img
+                src={user.avatarUrl}
+                alt={user.name || 'Profile photo'}
+                className="size-full object-cover"
+                onError={() => setAvatarFailed(true)}
+              />
+            ) : (
+              initials
+            )}
+          </div>
+          <div className="flex flex-1 flex-col gap-2">
+            <div>
+              <p className="text-sm font-medium text-foreground">Profile photo</p>
+              <p className="text-xs text-muted-foreground">PNG, JPG, GIF, or WebP up to 5 MB. Shown in your account menu.</p>
+            </div>
+            <div className="flex flex-wrap items-center gap-2">
+              <input
+                ref={fileInputRef}
+                type="file"
+                accept="image/png,image/jpeg,image/gif,image/webp"
+                className="hidden"
+                onChange={handleAvatarChange}
+              />
+              <Button
+                type="button"
+                variant="outline"
+                size="sm"
+                disabled={avatarPending}
+                onClick={() => fileInputRef.current?.click()}
+              >
+                <Camera className="size-3.5" />
+                {avatarPending ? 'Uploading…' : user?.avatarUrl ? 'Change photo' : 'Upload photo'}
+              </Button>
+              {user?.avatarUrl ? (
+                <Button
+                  type="button"
+                  variant="ghost"
+                  size="sm"
+                  disabled={avatarPending}
+                  onClick={handleAvatarRemove}
+                  className="text-muted-foreground hover:text-destructive"
+                >
+                  <Trash2 className="size-3.5" />
+                  Remove
+                </Button>
+              ) : null}
+            </div>
+          </div>
+        </div>
+
         <form
           className="flex flex-col gap-4"
           onSubmit={async (event) => {
@@ -59,11 +174,7 @@ export default function ProfilePage() {
                 ...(newPassword ? { currentPassword, newPassword } : {}),
               })
               setUser(fresh)
-              const token = localStorage.getItem('zozo.accessToken')
-              const refresh = localStorage.getItem('zozo.refreshToken')
-              if (token && refresh) {
-                saveSession({ accessToken: token, refreshToken: refresh, tokenType: 'bearer', expiresIn: 0, user: fresh })
-              }
+              updateSessionUser(fresh)
               setCurrentPassword('')
               setNewPassword('')
               toast.success('Profile saved')

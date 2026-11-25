@@ -299,7 +299,7 @@ async def test_dashboard_source_filter_and_campaign_vs_automation_breakdown(clie
     assert auto_kpis["emailsDelivered"]["raw"] == 5
     assert auto_kpis["emailsDelivered"]["detail"] == "Automation mail only"
 
-    today = dt.date.today().isoformat()
+    today = dt.datetime.now(dt.UTC).date().isoformat()
     camp_series = (
         await client.get(
             "/api/v1/analytics/performance",

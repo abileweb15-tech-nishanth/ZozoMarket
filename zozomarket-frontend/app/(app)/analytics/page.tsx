@@ -38,6 +38,8 @@ import {
   TableWrap,
   th,
   td,
+  thRight,
+  tdRight,
   EmptyState,
 } from '@/components/app/shared'
 import { Skeleton } from '@/components/ui/skeleton'
@@ -393,18 +395,18 @@ export default function EmailAnalyticsPage() {
     <DropdownMenu>
       <DropdownMenuTrigger
         type="button"
-        className="inline-flex h-8 items-center justify-center gap-1.5 rounded-lg border border-border bg-background px-3 text-xs font-medium text-foreground shadow-xs transition-colors hover:bg-accent hover:text-accent-foreground focus-visible:outline-2 focus-visible:outline-ring cursor-pointer"
+        className="inline-flex h-9 items-center justify-center gap-1.5 rounded-lg border border-border bg-background px-3 text-sm font-medium text-foreground shadow-xs transition-colors hover:bg-muted hover:text-foreground focus-visible:outline-2 focus-visible:outline-ring cursor-pointer"
       >
-        <Download className="size-3.5" />
+        <Download className="size-4" />
         Export Report
-        <ChevronDown className="size-3 text-muted-foreground" />
+        <ChevronDown className="size-3.5 text-muted-foreground" />
       </DropdownMenuTrigger>
-      <DropdownMenuContent align="end" className="w-60 bg-popover text-popover-foreground shadow-lg border border-border p-1.5">
+      <DropdownMenuContent align="end" className="w-60 border border-border bg-popover p-1.5 text-popover-foreground shadow-md">
         <DropdownMenuItem
           onClick={handleExportPdf}
-          className="cursor-pointer gap-2.5 rounded-lg px-2.5 py-2 hover:bg-accent transition-colors"
+          className="cursor-pointer gap-2.5 rounded-lg px-2.5 py-2 hover:bg-muted transition-colors"
         >
-          <FileText className="size-4 text-amber-500 shrink-0" />
+          <FileText className="size-4 shrink-0 text-primary" />
           <div className="flex flex-col">
             <span className="font-semibold text-xs text-foreground">Save as PDF Report</span>
             <span className="text-[10px] text-muted-foreground">Executive printable document</span>
@@ -413,9 +415,9 @@ export default function EmailAnalyticsPage() {
 
         <DropdownMenuItem
           onClick={handlePrintPreview}
-          className="cursor-pointer gap-2.5 rounded-lg px-2.5 py-2 hover:bg-accent transition-colors"
+          className="cursor-pointer gap-2.5 rounded-lg px-2.5 py-2 hover:bg-muted transition-colors"
         >
-          <Printer className="size-4 text-blue-500 shrink-0" />
+          <Printer className="size-4 shrink-0 text-muted-foreground" />
           <div className="flex flex-col">
             <span className="font-semibold text-xs text-foreground">Print / PDF Preview</span>
             <span className="text-[10px] text-muted-foreground">Preview before saving</span>
@@ -424,9 +426,9 @@ export default function EmailAnalyticsPage() {
 
         <DropdownMenuItem
           onClick={handleExportCsv}
-          className="cursor-pointer gap-2.5 rounded-lg px-2.5 py-2 hover:bg-accent transition-colors"
+          className="cursor-pointer gap-2.5 rounded-lg px-2.5 py-2 hover:bg-muted transition-colors"
         >
-          <FileSpreadsheet className="size-4 text-emerald-500 shrink-0" />
+          <FileSpreadsheet className="size-4 shrink-0 text-success" />
           <div className="flex flex-col">
             <span className="font-semibold text-xs text-foreground">Download CSV Data</span>
             <span className="text-[10px] text-muted-foreground">Spreadsheet format (.csv)</span>
@@ -438,32 +440,22 @@ export default function EmailAnalyticsPage() {
 
   return (
     <div className="space-y-6">
-      {/* Top Navigation Bar: View Mode Switcher */}
-      <div className="flex flex-col gap-4 sm:flex-row sm:items-center sm:justify-between border-b border-border pb-4">
-        <div className="flex items-center gap-3">
-          <Segmented
-            label="Analytics View"
-            value={activeTab}
-            onChange={setActiveTab}
-            options={TABS}
-          />
-        </div>
-        <div className="text-xs text-muted-foreground">
-          {activeTab === 'Email Analytics'
-            ? 'Standard Campaign & Delivery Analytics'
-            : 'Real-time AWS SES & CloudWatch Telemetry'}
-        </div>
-      </div>
-
-      {/* ========================================================================= */}
-      {/* TAB 1: EMAIL ANALYTICS (Production View - Image 3)                         */}
-      {/* ========================================================================= */}
-      {activeTab === 'Email Analytics' && (
-        <div className="space-y-8">
-          <PageHeader
-            title="Email Analytics"
-            description="Delivery, open rates, and click engagement across your campaigns and automations."
-            actions={
+      <PageHeader
+        title={activeTab === 'AWS SES CloudWatch' ? 'AWS SES Campaign Telemetry' : 'Email Analytics'}
+        description={
+          activeTab === 'AWS SES CloudWatch'
+            ? 'Real-time Amazon SES CloudWatch metrics, campaign tags, deliverability, and engagement.'
+            : 'Delivery, open rates, and click engagement across your campaigns and automations.'
+        }
+        actions={
+          <>
+            <Segmented
+              label="Analytics View"
+              value={activeTab}
+              onChange={setActiveTab}
+              options={TABS}
+            />
+            {activeTab === 'Email Analytics' ? (
               <>
                 <NativeSelect
                   label="Mail source"
@@ -477,23 +469,43 @@ export default function EmailAnalyticsPage() {
                   onChange={setRange}
                   options={['Last 7 days', 'Last 30 days', 'Last 90 days', 'This year']}
                 />
-                {renderExportMenu()}
               </>
-            }
-          />
+            ) : (
+              <Button
+                variant="outline"
+                onClick={() => {
+                  invalidateCache('analytics:ses:')
+                  loadSesMetrics(campaign, timeframe, true)
+                  toast.success('Refreshing CloudWatch metrics…')
+                }}
+                disabled={loadingSes}
+              >
+                <RefreshCw className={`size-4 ${loadingSes ? 'animate-spin' : ''}`} />
+                Refresh
+              </Button>
+            )}
+            {renderExportMenu()}
+          </>
+        }
+      />
 
+      {/* ========================================================================= */}
+      {/* TAB 1: EMAIL ANALYTICS                                                    */}
+      {/* ========================================================================= */}
+      {activeTab === 'Email Analytics' && (
+        <div className="space-y-6">
           {/* Key Delivery & Engagement Metrics */}
           {analyticsError && !loadingAnalytics && (
-            <div className="mb-6 flex items-center justify-between gap-3 rounded-xl border border-destructive/30 bg-destructive/5 px-4 py-3 text-sm text-destructive">
+            <div className="flex items-center justify-between gap-3 rounded-xl border border-destructive/30 bg-destructive/10 px-4 py-3 text-sm text-destructive">
               <span>{analyticsError}</span>
               <Button variant="outline" size="sm" onClick={() => setReloadNonce((n) => n + 1)}>
                 Retry
               </Button>
             </div>
           )}
-          <section aria-labelledby="kpi-heading" className="mb-8">
-            <h2 id="kpi-heading" className="mb-4 text-xs font-semibold tracking-wider text-muted-foreground uppercase">
-              Key Delivery & Engagement Metrics
+          <section aria-labelledby="kpi-heading">
+            <h2 id="kpi-heading" className="mb-3 text-xs font-semibold tracking-wider text-muted-foreground uppercase">
+              Key Delivery &amp; Engagement Metrics
             </h2>
             {loadingAnalytics ? (
               <div className="grid grid-cols-1 gap-4 sm:grid-cols-2 lg:grid-cols-5">
@@ -544,7 +556,7 @@ export default function EmailAnalyticsPage() {
           </section>
 
           {/* Performance Trend & Campaign Comparison Charts */}
-          <div className="mb-10 grid grid-cols-1 gap-6 xl:grid-cols-2">
+          <div className="grid grid-cols-1 gap-6 xl:grid-cols-2">
             {loadingAnalytics ? (
               <>
                 <PanelChartSkeleton title="Email performance trend" description={range} />
@@ -556,8 +568,9 @@ export default function EmailAnalyticsPage() {
                   title="Email performance trend"
                   description={`${range} · ${trendMetric}`}
                   actions={
-                    <div className="flex flex-wrap items-center gap-2">
+                    <div className="flex flex-wrap items-center gap-1.5">
                       <NativeSelect
+                        size="sm"
                         label="Filter trend interval"
                         value={trendInterval}
                         onChange={(v) => setTrendInterval(v as 'day' | 'week' | 'month')}
@@ -568,6 +581,7 @@ export default function EmailAnalyticsPage() {
                         ]}
                       />
                       <NativeSelect
+                        size="sm"
                         label="Filter trend by campaign"
                         value={selectedCampaignId}
                         onChange={setSelectedCampaignId}
@@ -577,6 +591,7 @@ export default function EmailAnalyticsPage() {
                         ]}
                       />
                       <NativeSelect
+                        size="sm"
                         label="Filter trend metric"
                         value={trendMetric}
                         onChange={setTrendMetric}
@@ -597,8 +612,9 @@ export default function EmailAnalyticsPage() {
                   title="Campaign comparison"
                   description="Open vs click rate (%)"
                   actions={
-                    <div className="flex flex-wrap items-center gap-2">
+                    <div className="flex flex-wrap items-center gap-1.5">
                       <NativeSelect
+                        size="sm"
                         label="Filter comparison campaign"
                         value={barCampaignId}
                         onChange={setBarCampaignId}
@@ -608,12 +624,14 @@ export default function EmailAnalyticsPage() {
                         ]}
                       />
                       <NativeSelect
+                        size="sm"
                         label="Filter campaign type"
                         value={barTypeFilter}
                         onChange={setBarTypeFilter}
                         options={['All Types', 'Newsletter', 'Promotional', 'Automated', 'Announcement']}
                       />
                       <NativeSelect
+                        size="sm"
                         label="Filter comparison metric"
                         value={barMetricFilter}
                         onChange={setBarMetricFilter}
@@ -637,140 +655,105 @@ export default function EmailAnalyticsPage() {
           </div>
 
           {/* Top-performing email campaigns table */}
-          <section aria-labelledby="top-campaigns-heading">
-            <h2 id="top-campaigns-heading" className="mb-3 text-sm font-semibold">
-              Top-performing email campaigns
-            </h2>
+          <Panel
+            title="Top-performing email campaigns"
+            description="Delivery, open rate, and click rate across sent broadcasts"
+            bodyClassName="p-0"
+          >
             {loadingAnalytics ? (
               <TableSkeleton columns={5} rows={4} />
             ) : displayCampaigns.length === 0 ? (
-              <Panel>
-                <EmptyState
-                  icon={MailCheck}
-                  title="No sent campaigns yet"
-                  description="Send your first campaign to see per-campaign delivery, open, and click rates here."
-                />
-              </Panel>
+              <EmptyState
+                icon={MailCheck}
+                title="No sent campaigns yet"
+                description="Send your first campaign to see per-campaign delivery, open, and click rates here."
+              />
             ) : (
               <TableWrap>
                 <table className="w-full">
-                  <thead className="border-b border-border bg-muted">
+                  <thead className="border-b border-border bg-muted/60">
                     <tr>
-                      {['Campaign Name', 'Audience', 'Delivery Rate', 'Open Rate', 'Click Rate'].map((h) => (
-                        <th key={h} scope="col" className={th}>
-                          {h}
-                        </th>
-                      ))}
+                      <th scope="col" className={th}>Campaign Name</th>
+                      <th scope="col" className={th}>Audience</th>
+                      <th scope="col" className={thRight}>Delivery Rate</th>
+                      <th scope="col" className={thRight}>Open Rate</th>
+                      <th scope="col" className={thRight}>Click Rate</th>
                     </tr>
                   </thead>
                   <tbody className="divide-y divide-border">
                     {displayCampaigns.map((c) => (
-                      <tr key={c.id}>
+                      <tr key={c.id} className="transition-colors hover:bg-muted/40">
                         <td className={`${td} font-medium`}>{c.name}</td>
-                        <td className={td}>{c.audience || 'All Subscribers'}</td>
-                        <td className={td}>{c.delivery !== null ? `${c.delivery}%` : '—'}</td>
-                        <td className={td}>
-                          <span className="font-semibold text-primary">
+                        <td className={`${td} text-muted-foreground`}>{c.audience || 'All Subscribers'}</td>
+                        <td className={tdRight}>{c.delivery !== null ? `${c.delivery}%` : '—'}</td>
+                        <td className={tdRight}>
+                          <span className="font-semibold text-foreground">
                             {c.open !== null ? `${c.open}%` : '—'}
                           </span>
                         </td>
-                        <td className={td}>{c.click !== null ? `${c.click}%` : '—'}</td>
+                        <td className={tdRight}>{c.click !== null ? `${c.click}%` : '—'}</td>
                       </tr>
                     ))}
                   </tbody>
                 </table>
               </TableWrap>
             )}
-          </section>
+          </Panel>
         </div>
       )}
 
       {/* ========================================================================= */}
-      {/* TAB 2: AWS SES CLOUDWATCH (Advanced View - Image 4)                       */}
+      {/* TAB 2: AWS SES CLOUDWATCH                                                 */}
       {/* ========================================================================= */}
       {activeTab === 'AWS SES CloudWatch' && (
-        <div className="space-y-8">
-          <PageHeader
-            title="AWS SES Campaign Tracking & Analytics"
-            description="Real-time Amazon SES CloudWatch metrics, dynamic campaign tags, deliverability, and engagement rates."
-            actions={
-              <>
-                <Button
-                  variant="outline"
-                  size="sm"
-                  onClick={() => {
-                    invalidateCache('analytics:ses:')
-                    loadSesMetrics(campaign, timeframe, true)
-                    toast.success('Refreshing CloudWatch metrics…')
-                  }}
-                  disabled={loadingSes}
-                >
-                  <RefreshCw className={`size-3.5 mr-1.5 ${loadingSes ? 'animate-spin' : ''}`} />
-                  Refresh
-                </Button>
-                {renderExportMenu()}
-              </>
-            }
-          />
-
+        <div className="space-y-6">
           {/* Controls Bar: Timeframe & Campaign Selectors */}
-          <div className="flex flex-col gap-4 rounded-xl border border-border bg-card p-4 sm:flex-row sm:items-center sm:justify-between">
+          <div className="flex flex-col gap-3 rounded-xl border border-border bg-card px-4 py-3 sm:flex-row sm:items-center sm:justify-between">
             <div className="flex flex-wrap items-center gap-3">
               <div className="flex items-center gap-2">
-                <span className="text-xs font-semibold text-muted-foreground uppercase tracking-wider">
-                  Timeframe:
+                <span className="text-xs font-medium text-muted-foreground">
+                  Timeframe
                 </span>
-                <select
-                  aria-label="Timeframe"
+                <NativeSelect
+                  size="sm"
+                  label="Timeframe"
                   value={timeframe}
-                  onChange={(e) => setTimeframe(e.target.value)}
-                  className="h-9 rounded-lg border border-input bg-background px-3 text-sm font-medium focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
-                >
-                  {TIMEFRAME_OPTIONS.map((opt) => (
-                    <option key={opt.value} value={opt.value}>
-                      {opt.label}
-                    </option>
-                  ))}
-                </select>
+                  onChange={setTimeframe}
+                  options={TIMEFRAME_OPTIONS}
+                />
               </div>
 
               <div className="flex items-center gap-2">
-                <span className="text-xs font-semibold text-muted-foreground uppercase tracking-wider">
-                  Campaign:
+                <span className="text-xs font-medium text-muted-foreground">
+                  Campaign
                 </span>
-                <select
-                  aria-label="Campaign"
+                <NativeSelect
+                  size="sm"
+                  label="Campaign"
                   value={campaign}
-                  onChange={(e) => setCampaign(e.target.value)}
-                  className="h-9 rounded-lg border border-input bg-background px-3 text-sm font-medium focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
-                >
-                  <option value="all">Overall (All Campaigns Combined)</option>
-                  {availableCampaigns.map((c) => (
-                    <option key={c} value={c}>
-                      {c}
-                    </option>
-                  ))}
-                </select>
+                  onChange={setCampaign}
+                  options={[
+                    { label: 'Overall (All Campaigns Combined)', value: 'all' },
+                    ...availableCampaigns.map((c) => ({ label: c, value: c })),
+                  ]}
+                />
               </div>
             </div>
 
             <div className="flex flex-wrap items-center gap-2 text-xs text-muted-foreground">
-              <span className="inline-block size-2 rounded-full bg-emerald-500 animate-pulse" />
+              <span className="inline-block size-1.5 rounded-full bg-success" />
               <span>
-                Mode: <strong>{isOverall ? 'Aggregate (All)' : 'Single Campaign'}</strong>
+                {isOverall ? 'All campaigns' : campaign} · Last {selectedTfLabel}
               </span>
-              <span className="text-muted-foreground/40">•</span>
-              <span>Window: <strong>Last {selectedTfLabel}</strong></span>
-              <span className="text-muted-foreground/40">•</span>
-              <span className="rounded-md bg-muted px-2 py-0.5 text-[11px]">
-                Account-wide AWS SES telemetry (shared across environments using this AWS account &amp; region)
+              <span className="rounded-md border border-border bg-muted/60 px-2 py-0.5 text-[11px]">
+                AWS SES account telemetry
               </span>
             </div>
           </div>
 
           {/* CloudWatch SES Key Performance Indicators */}
           {sesError && !loadingSes && (
-            <div className="mb-6 flex items-center justify-between gap-3 rounded-xl border border-destructive/30 bg-destructive/5 px-4 py-3 text-sm text-destructive">
+            <div className="flex items-center justify-between gap-3 rounded-xl border border-destructive/30 bg-destructive/10 px-4 py-3 text-sm text-destructive">
               <span>{sesError}</span>
               <Button variant="outline" size="sm" onClick={() => loadSesMetrics(campaign, timeframe)}>
                 Retry
@@ -778,7 +761,7 @@ export default function EmailAnalyticsPage() {
             </div>
           )}
           <section aria-labelledby="ses-kpis-heading">
-            <div className="mb-4 flex items-center justify-between">
+            <div className="mb-3 flex items-center justify-between">
               <h2 id="ses-kpis-heading" className="text-xs font-semibold tracking-wider text-muted-foreground uppercase">
                 CloudWatch SES Key Performance Indicators
               </h2>
@@ -788,109 +771,108 @@ export default function EmailAnalyticsPage() {
             {loadingSes ? (
               <div className="grid grid-cols-1 gap-4 sm:grid-cols-2 lg:grid-cols-3 xl:grid-cols-6">
                 {Array.from({ length: 6 }).map((_, idx) => (
-                  <div key={idx} className="flex flex-col gap-2 rounded-xl border border-border bg-card p-4">
-                    <div className="flex items-center justify-between">
-                      <Skeleton className="h-3.5 w-16" />
-                      <Skeleton className="size-4 rounded" />
-                    </div>
-                    <Skeleton className="h-8 w-14" />
-                    <Skeleton className="h-3.5 w-24" />
-                  </div>
+                  <KpiCardSkeleton key={idx} withDetail />
                 ))}
               </div>
             ) : (
             <div className="grid grid-cols-1 gap-4 sm:grid-cols-2 lg:grid-cols-3 xl:grid-cols-6">
-              {/* Card 1: Total Sent */}
-              <div className="flex flex-col gap-2 rounded-xl border border-border bg-card p-4 transition-all hover:border-border/80">
-                <div className="flex items-center justify-between text-muted-foreground">
-                  <span className="text-xs font-medium">Total Sent</span>
-                  <Send className="size-4 text-primary" />
+              <div className="flex flex-col gap-2.5 rounded-xl border border-border bg-card p-4">
+                <div className="flex items-center justify-between gap-2">
+                  <span className="text-xs font-medium text-muted-foreground">Total Sent</span>
+                  <span className="flex size-8 items-center justify-center rounded-lg bg-muted text-muted-foreground">
+                    <Send className="size-4" />
+                  </span>
                 </div>
-                <span className="text-2xl font-bold tracking-tight">
+                <span className="text-2xl font-semibold tracking-tight tabular-nums">
                   {loadingSes ? '…' : displayMetrics.metrics.send.toLocaleString()}
                 </span>
-                <span className="text-xs text-muted-foreground">Delivered SES mails</span>
+                <span className="text-xs text-muted-foreground">Submitted to AWS SES</span>
               </div>
 
-              {/* Card 2: Delivered */}
-              <div className="flex flex-col gap-2 rounded-xl border border-border bg-card p-4 transition-all hover:border-border/80">
-                <div className="flex items-center justify-between text-muted-foreground">
-                  <span className="text-xs font-medium">Delivered</span>
-                  <MailCheck className="size-4 text-emerald-500" />
+              <div className="flex flex-col gap-2.5 rounded-xl border border-border bg-card p-4">
+                <div className="flex items-center justify-between gap-2">
+                  <span className="text-xs font-medium text-muted-foreground">Delivered</span>
+                  <span className="flex size-8 items-center justify-center rounded-lg bg-muted text-muted-foreground">
+                    <MailCheck className="size-4" />
+                  </span>
                 </div>
-                <span className="text-2xl font-bold tracking-tight text-emerald-600 dark:text-emerald-400">
+                <span className="text-2xl font-semibold tracking-tight tabular-nums">
                   {loadingSes ? '…' : displayMetrics.metrics.delivery.toLocaleString()}
                 </span>
                 <div className="flex items-center gap-1.5">
-                  <span className="inline-flex items-center rounded-md bg-emerald-500/10 px-1.5 py-0.5 text-xs font-semibold text-emerald-600 dark:text-emerald-400">
+                  <span className="inline-flex items-center rounded-md bg-success/10 px-1.5 py-0.5 text-xs font-medium tabular-nums text-success">
                     {displayMetrics.rates.deliveryRate}%
                   </span>
                   <span className="text-xs text-muted-foreground">Delivery rate</span>
                 </div>
               </div>
 
-              {/* Card 3: Opened */}
-              <div className="flex flex-col gap-2 rounded-xl border border-border bg-card p-4 transition-all hover:border-border/80">
-                <div className="flex items-center justify-between text-muted-foreground">
-                  <span className="text-xs font-medium">Opened</span>
-                  <MailOpen className="size-4 text-blue-500" />
+              <div className="flex flex-col gap-2.5 rounded-xl border border-border bg-card p-4">
+                <div className="flex items-center justify-between gap-2">
+                  <span className="text-xs font-medium text-muted-foreground">Opened</span>
+                  <span className="flex size-8 items-center justify-center rounded-lg bg-muted text-muted-foreground">
+                    <MailOpen className="size-4" />
+                  </span>
                 </div>
-                <span className="text-2xl font-bold tracking-tight text-blue-600 dark:text-blue-400">
+                <span className="text-2xl font-semibold tracking-tight tabular-nums">
                   {loadingSes ? '…' : displayMetrics.metrics.open.toLocaleString()}
                 </span>
                 <div className="flex items-center gap-1.5">
-                  <span className="inline-flex items-center rounded-md bg-blue-500/10 px-1.5 py-0.5 text-xs font-semibold text-blue-600 dark:text-blue-400">
+                  <span className="inline-flex items-center rounded-md bg-muted px-1.5 py-0.5 text-xs font-medium tabular-nums text-foreground">
                     {displayMetrics.rates.openRate}%
                   </span>
                   <span className="text-xs text-muted-foreground">Open rate</span>
                 </div>
               </div>
 
-              {/* Card 4: Clicked */}
-              <div className="flex flex-col gap-2 rounded-xl border border-border bg-card p-4 transition-all hover:border-border/80">
-                <div className="flex items-center justify-between text-muted-foreground">
-                  <span className="text-xs font-medium">Clicked</span>
-                  <MousePointerClick className="size-4 text-indigo-500" />
+              <div className="flex flex-col gap-2.5 rounded-xl border border-border bg-card p-4">
+                <div className="flex items-center justify-between gap-2">
+                  <span className="text-xs font-medium text-muted-foreground">Clicked</span>
+                  <span className="flex size-8 items-center justify-center rounded-lg bg-muted text-muted-foreground">
+                    <MousePointerClick className="size-4" />
+                  </span>
                 </div>
-                <span className="text-2xl font-bold tracking-tight text-indigo-600 dark:text-indigo-400">
+                <span className="text-2xl font-semibold tracking-tight tabular-nums">
                   {loadingSes ? '…' : displayMetrics.metrics.click.toLocaleString()}
                 </span>
                 <div className="flex items-center gap-1.5">
-                  <span className="inline-flex items-center rounded-md bg-indigo-500/10 px-1.5 py-0.5 text-xs font-semibold text-indigo-600 dark:text-indigo-400">
+                  <span className="inline-flex items-center rounded-md bg-muted px-1.5 py-0.5 text-xs font-medium tabular-nums text-foreground">
                     {displayMetrics.rates.clickRate}%
                   </span>
                   <span className="text-xs text-muted-foreground">Click rate (CTR)</span>
                 </div>
               </div>
 
-              {/* Card 5: Bounced */}
-              <div className="flex flex-col gap-2 rounded-xl border border-border bg-card p-4 transition-all hover:border-border/80">
-                <div className="flex items-center justify-between text-muted-foreground">
-                  <span className="text-xs font-medium">Bounced</span>
-                  <AlertTriangle className="size-4 text-amber-500" />
+              <div className="flex flex-col gap-2.5 rounded-xl border border-border bg-card p-4">
+                <div className="flex items-center justify-between gap-2">
+                  <span className="text-xs font-medium text-muted-foreground">Bounced</span>
+                  <span className={`flex size-8 items-center justify-center rounded-lg ${displayMetrics.metrics.bounce > 0 ? 'bg-warning/10 text-warning' : 'bg-muted text-muted-foreground'}`}>
+                    <AlertTriangle className="size-4" />
+                  </span>
                 </div>
-                <span className="text-2xl font-bold tracking-tight text-amber-600 dark:text-amber-400">
+                <span className="text-2xl font-semibold tracking-tight tabular-nums">
                   {loadingSes ? '…' : displayMetrics.metrics.bounce.toLocaleString()}
                 </span>
                 <div className="flex items-center gap-1.5">
-                  <span className="inline-flex items-center rounded-md bg-amber-500/10 px-1.5 py-0.5 text-xs font-semibold text-amber-600 dark:text-amber-400">
+                  <span className={`inline-flex items-center rounded-md px-1.5 py-0.5 text-xs font-medium tabular-nums ${displayMetrics.rates.bounceRate > 0 ? 'bg-warning/10 text-warning' : 'bg-muted text-muted-foreground'}`}>
                     {displayMetrics.rates.bounceRate}%
                   </span>
                   <span className="text-xs text-muted-foreground">Bounce rate</span>
                 </div>
               </div>
 
-              {/* Card 6: Complaints / Spam */}
-              <div className="flex flex-col gap-2 rounded-xl border border-border bg-card p-4 transition-all hover:border-border/80">
-                <div className="flex items-center justify-between text-muted-foreground">
-                  <span className="text-xs font-medium">Complaints</span>
-                  <ShieldAlert className="size-4 text-rose-500" />
+              <div className="flex flex-col gap-2.5 rounded-xl border border-border bg-card p-4">
+                <div className="flex items-center justify-between gap-2">
+                  <span className="text-xs font-medium text-muted-foreground">Complaints</span>
+                  <span className={`flex size-8 items-center justify-center rounded-lg ${displayMetrics.metrics.complaint > 0 ? 'bg-destructive/10 text-destructive' : 'bg-muted text-muted-foreground'}`}>
+                    <ShieldAlert className="size-4" />
+                  </span>
                 </div>
-                <span className="text-2xl font-bold tracking-tight text-rose-600 dark:text-rose-400">
+                <span className="text-2xl font-semibold tracking-tight tabular-nums">
                   {displayMetrics.metrics.complaint.toLocaleString()}
                 </span>
                 <div className="flex items-center gap-1.5">
-                  <span className="inline-flex items-center rounded-md bg-rose-500/10 px-1.5 py-0.5 text-xs font-semibold text-rose-600 dark:text-rose-400">
+                  <span className={`inline-flex items-center rounded-md px-1.5 py-0.5 text-xs font-medium tabular-nums ${displayMetrics.rates.complaintRate > 0 ? 'bg-destructive/10 text-destructive' : 'bg-muted text-muted-foreground'}`}>
                     {displayMetrics.rates.complaintRate}%
                   </span>
                   <span className="text-xs text-muted-foreground">Spam rate</span>
@@ -911,6 +893,7 @@ export default function EmailAnalyticsPage() {
                     {displayBreakdown.length} active tag(s)
                   </span>
                 }
+                bodyClassName="p-0"
               >
                 {loadingSes ? (
                   <TableSkeleton columns={8} rows={4} />
@@ -926,13 +909,13 @@ export default function EmailAnalyticsPage() {
                       <thead className="border-b border-border bg-muted/60">
                         <tr>
                           <th scope="col" className={th}>Campaign Name</th>
-                          <th scope="col" className={th}>Sent</th>
-                          <th scope="col" className={th}>Delivered</th>
-                          <th scope="col" className={th}>Opened</th>
-                          <th scope="col" className={th}>Clicked</th>
-                          <th scope="col" className={th}>Bounced</th>
-                          <th scope="col" className={th}>Open Rate %</th>
-                          <th scope="col" className={`${th} text-right`}>Actions</th>
+                          <th scope="col" className={thRight}>Sent</th>
+                          <th scope="col" className={thRight}>Delivered</th>
+                          <th scope="col" className={thRight}>Opened</th>
+                          <th scope="col" className={thRight}>Clicked</th>
+                          <th scope="col" className={thRight}>Bounced</th>
+                          <th scope="col" className={thRight}>Open Rate %</th>
+                          <th scope="col" className={thRight}>Actions</th>
                         </tr>
                       </thead>
                       <tbody className="divide-y divide-border">
@@ -944,15 +927,15 @@ export default function EmailAnalyticsPage() {
                                 <span>{row.campaign}</span>
                               </div>
                             </td>
-                            <td className={td}>{row.sent.toLocaleString()}</td>
-                            <td className={td}>{row.delivered.toLocaleString()}</td>
-                            <td className={td}>{row.opened.toLocaleString()}</td>
-                            <td className={td}>{row.clicked.toLocaleString()}</td>
-                            <td className={td}>{row.bounced.toLocaleString()}</td>
-                            <td className={td}>
-                              <span className="font-semibold text-primary">{row.openRate}%</span>
+                            <td className={tdRight}>{row.sent.toLocaleString()}</td>
+                            <td className={tdRight}>{row.delivered.toLocaleString()}</td>
+                            <td className={tdRight}>{row.opened.toLocaleString()}</td>
+                            <td className={tdRight}>{row.clicked.toLocaleString()}</td>
+                            <td className={tdRight}>{row.bounced.toLocaleString()}</td>
+                            <td className={tdRight}>
+                              <span className="font-semibold text-foreground">{row.openRate}%</span>
                             </td>
-                            <td className={`${td} text-right`}>
+                            <td className={tdRight}>
                               <Button
                                 variant="ghost"
                                 size="sm"
@@ -1008,8 +991,9 @@ export default function EmailAnalyticsPage() {
                 title="Email performance trend"
                 description={`${range} · ${trendMetric}`}
                 actions={
-                  <div className="flex flex-wrap items-center gap-2">
+                  <div className="flex flex-wrap items-center gap-1.5">
                     <NativeSelect
+                      size="sm"
                       label="Filter trend interval"
                       value={trendInterval}
                       onChange={(v) => setTrendInterval(v as 'day' | 'week' | 'month')}
@@ -1020,6 +1004,7 @@ export default function EmailAnalyticsPage() {
                       ]}
                     />
                     <NativeSelect
+                      size="sm"
                       label="Filter trend by campaign"
                       value={selectedCampaignId}
                       onChange={setSelectedCampaignId}
@@ -1029,6 +1014,7 @@ export default function EmailAnalyticsPage() {
                       ]}
                     />
                     <NativeSelect
+                      size="sm"
                       label="Filter trend metric"
                       value={trendMetric}
                       onChange={setTrendMetric}
@@ -1049,8 +1035,9 @@ export default function EmailAnalyticsPage() {
                 title="Campaign comparison"
                 description="Open vs click rate (%)"
                 actions={
-                  <div className="flex flex-wrap items-center gap-2">
+                  <div className="flex flex-wrap items-center gap-1.5">
                     <NativeSelect
+                      size="sm"
                       label="Filter comparison campaign"
                       value={barCampaignId}
                       onChange={setBarCampaignId}
@@ -1060,12 +1047,14 @@ export default function EmailAnalyticsPage() {
                       ]}
                     />
                     <NativeSelect
+                      size="sm"
                       label="Filter campaign type"
                       value={barTypeFilter}
                       onChange={setBarTypeFilter}
                       options={['All Types', 'Newsletter', 'Promotional', 'Automated', 'Announcement']}
                     />
                     <NativeSelect
+                      size="sm"
                       label="Filter comparison metric"
                       value={barMetricFilter}
                       onChange={setBarMetricFilter}
@@ -1088,49 +1077,48 @@ export default function EmailAnalyticsPage() {
           )}
 
           {/* Top Performing Campaigns Table below */}
-          <section aria-labelledby="top-campaigns-heading-ses">
-            <h2 id="top-campaigns-heading-ses" className="mb-3 text-sm font-semibold">
-              Top-performing email campaigns
-            </h2>
+          <Panel
+            title="Top-performing email campaigns"
+            description="Delivery, open rate, and click rate across sent broadcasts"
+            bodyClassName="p-0"
+          >
             {loadingAnalytics ? (
               <TableSkeleton columns={5} rows={4} />
+            ) : displayCampaigns.length === 0 ? (
+              <EmptyState
+                icon={MailCheck}
+                title="No sent campaigns yet"
+                description="Send your first campaign to see per-campaign delivery, open, and click rates here."
+              />
             ) : (
               <TableWrap>
                 <table className="w-full">
-                  <thead className="border-b border-border bg-muted">
+                  <thead className="border-b border-border bg-muted/60">
                     <tr>
-                      {['Campaign Name', 'Audience', 'Delivery Rate', 'Open Rate', 'Click Rate'].map((h) => (
-                        <th key={h} scope="col" className={th}>
-                          {h}
-                        </th>
-                      ))}
+                      <th scope="col" className={th}>Campaign Name</th>
+                      <th scope="col" className={th}>Audience</th>
+                      <th scope="col" className={thRight}>Delivery Rate</th>
+                      <th scope="col" className={thRight}>Open Rate</th>
+                      <th scope="col" className={thRight}>Click Rate</th>
                     </tr>
                   </thead>
                   <tbody className="divide-y divide-border">
-                    {displayCampaigns.length === 0 ? (
-                      <tr>
-                        <td colSpan={5} className="px-4 py-8 text-center text-sm text-muted-foreground">
-                          No sent campaigns recorded yet.
+                    {displayCampaigns.map((c) => (
+                      <tr key={c.id} className="transition-colors hover:bg-muted/40">
+                        <td className={`${td} font-medium`}>{c.name}</td>
+                        <td className={`${td} text-muted-foreground`}>{c.audience || 'All Subscribers'}</td>
+                        <td className={tdRight}>{c.delivery !== null ? `${c.delivery}%` : '—'}</td>
+                        <td className={tdRight}>
+                          <span className="font-semibold text-foreground">{c.open !== null ? `${c.open}%` : '—'}</span>
                         </td>
+                        <td className={tdRight}>{c.click !== null ? `${c.click}%` : '—'}</td>
                       </tr>
-                    ) : (
-                      displayCampaigns.map((c) => (
-                        <tr key={c.id}>
-                          <td className={`${td} font-medium`}>{c.name}</td>
-                          <td className={td}>{c.audience}</td>
-                          <td className={td}>{c.delivery ?? '—'}%</td>
-                          <td className={td}>
-                            <span className="font-semibold text-primary">{c.open ?? '—'}%</span>
-                          </td>
-                          <td className={td}>{c.click ?? '—'}%</td>
-                        </tr>
-                      ))
-                    )}
+                    ))}
                   </tbody>
                 </table>
               </TableWrap>
             )}
-          </section>
+          </Panel>
         </div>
       )}
     </div>

@@ -97,7 +97,7 @@ async def test_aws_settings_save_mask_and_cache(client, monkeypatch):
     assert "AKIAIOSFODNN7EXAMPLE" not in res.text
     assert "wJalrXUtnFEMI" not in res.text
 
-    creds = get_aws_credentials()
+    creds = get_aws_credentials(saved["id"])
     assert creds is not None
     assert creds.access_key_id == "AKIAIOSFODNN7EXAMPLE"
     assert creds.secret_access_key == "wJalrXUtnFEMI/K7MDENG/bPxRfiCYEXAMPLEKEY"
@@ -117,8 +117,8 @@ async def test_aws_settings_save_mask_and_cache(client, monkeypatch):
     assert region_only.status_code == 200
     assert region_only.json()["data"]["hasAwsAccessKey"] is True
     assert region_only.json()["data"]["hasAwsSecretKey"] is True
-    assert get_aws_credentials().region == "eu-west-1"
-    assert get_aws_credentials().access_key_id == "AKIAIOSFODNN7EXAMPLE"
+    assert get_aws_credentials(saved["id"]).region == "eu-west-1"
+    assert get_aws_credentials(saved["id"]).access_key_id == "AKIAIOSFODNN7EXAMPLE"
 
     # Encryption helper round-trips
     enc = encrypt_credential("my-secret", disable_encryption=False)

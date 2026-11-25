@@ -31,23 +31,28 @@ export function AuthScreen({
 }) {
   return (
     <main className="grid min-h-dvh lg:grid-cols-[minmax(0,1fr)_minmax(26rem,36rem)]">
-      <section className="hidden flex-col justify-between bg-primary px-12 py-12 text-primary-foreground lg:flex">
-        <div className="flex items-center gap-3 rounded-xl bg-card/90 px-3 py-2 shadow-xs backdrop-blur w-fit">
-          <LogoWithText priority />
-        </div>
-        <div className="max-w-md">
-          <h2 className="text-3xl font-semibold tracking-tight">Your email marketing workspace.</h2>
-          <p className="mt-3 text-sm text-primary-foreground/80">Set up once. Campaigns, automations, and forms all use the same sender and mailing address.</p>
-          <ul className="mt-6 flex flex-col gap-3 text-sm">
+      <section className="hidden flex-col justify-between border-r border-border bg-card px-12 py-12 text-foreground dark:bg-sidebar lg:flex">
+        <LogoWithText priority />
+        <div className="max-w-md space-y-5">
+          <div className="inline-flex w-fit items-center gap-1.5 rounded-md border border-brand-peach-border bg-brand-peach px-2.5 py-1 text-xs font-medium text-brand-pine">
+            Email Marketing &amp; Automation
+          </div>
+          <div className="space-y-2.5">
+            <h2 className="text-3xl font-semibold tracking-tight text-balance">Your email marketing workspace.</h2>
+            <p className="text-sm leading-relaxed text-muted-foreground">Set up once. Campaigns, automations, and forms all use the same sender and mailing address.</p>
+          </div>
+          <ul className="flex flex-col gap-3 pt-1 text-sm text-foreground">
             {points.map((point) => (
-              <li key={point} className="flex items-start gap-2">
-                <Check className="mt-0.5 size-4 shrink-0" aria-hidden />
-                {point}
+              <li key={point} className="flex items-start gap-2.5">
+                <span className="mt-0.5 flex size-5 shrink-0 items-center justify-center rounded-full bg-brand-pine/10 text-brand-pine">
+                  <Check className="size-3.5" aria-hidden />
+                </span>
+                <span>{point}</span>
               </li>
             ))}
           </ul>
         </div>
-        <p className="text-sm text-primary-foreground/80">One account owns one workspace.</p>
+        <p className="text-xs text-muted-foreground">One account owns one isolated workspace.</p>
       </section>
       <section className="flex items-start justify-center overflow-y-auto bg-muted/60 px-4 py-10 lg:items-center">
         <div className={wide ? 'w-full max-w-lg' : 'w-full max-w-md'}>

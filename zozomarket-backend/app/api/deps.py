@@ -13,6 +13,10 @@ from app.core.security import read_access_token
 from app.core.tenancy import current_workspace_id
 from app.models.account import User
 from app.schemas.common import ListResponse
+from app.services.aws_credentials import (
+    is_workspace_credentials_loaded,
+    load_aws_credentials,
+)
 
 T = TypeVar("T")
 
@@ -36,6 +40,8 @@ async def require_user(
         raise UnauthorizedError("Access token is invalid or expired")
     token = current_workspace_id.set(user.workspace_id)
     try:
+        if not is_workspace_credentials_loaded(user.workspace_id):
+            await load_aws_credentials(db, user.workspace_id)
         yield user
     finally:
         current_workspace_id.reset(token)

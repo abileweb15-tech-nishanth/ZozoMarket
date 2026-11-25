@@ -69,6 +69,7 @@ class UserRead(CamelModel):
     id: str
     email: EmailStr
     name: str
+    avatar_url: str | None = None
     workspace_id: str
     workspace_name: str
 
@@ -78,6 +79,7 @@ class UserRead(CamelModel):
             id=user.id,
             email=user.email,
             name=user.name,
+            avatar_url=user.avatar_url,
             workspace_id=user.workspace_id,
             workspace_name=user.workspace.name,
         )

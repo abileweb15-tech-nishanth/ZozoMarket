@@ -108,18 +108,57 @@ export function applySampleTags(text: string): string {
   return applyMergeTags(text, SAMPLE_VALUES, true)
 }
 
+export const EMAIL_FONT_OPTIONS: { value: string; label: string }[] = [
+  { value: 'Inter, Arial, Helvetica, sans-serif', label: 'Inter / Modern Sans' },
+  { value: 'Arial, Helvetica, sans-serif', label: 'Arial / Helvetica' },
+  { value: "Georgia, 'Times New Roman', serif", label: 'Georgia (Serif)' },
+  { value: 'Verdana, Geneva, sans-serif', label: 'Verdana' },
+  { value: 'Tahoma, Geneva, sans-serif', label: 'Tahoma' },
+  { value: "'Trebuchet MS', Helvetica, sans-serif", label: 'Trebuchet MS' },
+  { value: "'Palatino Linotype', 'Book Antiqua', serif", label: 'Palatino (Editorial Serif)' },
+  { value: "'Courier New', Courier, monospace", label: 'Courier New (Monospace)' },
+]
+
+const LEGACY_FONT_MAP: Record<string, string> = {
+  inter: 'Inter, Arial, Helvetica, sans-serif',
+  'arial,helvetica,sans-serif': 'Arial, Helvetica, sans-serif',
+  'georgia,serif': "Georgia, 'Times New Roman', serif",
+  'verdana,sans-serif': 'Verdana, Geneva, sans-serif',
+  'tahoma,sans-serif': 'Tahoma, Geneva, sans-serif',
+}
+
+export function resolveEmailFontStack(font?: string | null): string {
+  const raw = (font ?? '').trim()
+  if (!raw) return ''
+  const mapped = LEGACY_FONT_MAP[raw.toLowerCase()]
+  return mapped ?? raw
+}
+
+export function withDynamicFontOption(
+  options: readonly { value: string; label: string }[],
+  activeValue?: string | null,
+): { value: string; label: string }[] {
+  const active = resolveEmailFontStack(activeValue)
+  if (!active || options.some((opt) => opt.value === active)) {
+    return [...options]
+  }
+  const readable = active.split(',')[0]?.replace(/['"]/g, '').trim() || active
+  return [...options, { value: active, label: `${readable} (Template)` }]
+}
+
 export function defaultGlobalStyle(brand?: Partial<Brand>): TemplateGlobalStyle {
   const accent = brand?.brandColor || '#4f46e5'
+  const font = resolveEmailFontStack(brand?.font) || 'Inter, Arial, Helvetica, sans-serif'
   return {
     outerBg: '#f3f4f6',
     contentBg: '#ffffff',
     contentWidth: 600,
-    fontFamily: brand?.font || 'Inter',
+    fontFamily: font,
     fontSize: 15,
     lineHeight: 1.5,
     textColor: '#1f2937',
     headingColor: '#111827',
-    headingFont: brand?.font || 'Inter',
+    headingFont: font,
     linkColor: accent,
     linkUnderline: true,
     buttonBg: accent,
@@ -177,7 +216,6 @@ export function makeBlock(
   extra?: Partial<EmailBlock>,
 ): EmailBlock {
   const color = brand?.brandColor || '#4f46e5'
-  const font = brand?.font || 'Inter'
   const base: EmailBlock = {
     id: nextBlockId(type),
     type,
@@ -187,7 +225,6 @@ export function makeBlock(
     color: '#1f2937',
     bg: '#ffffff',
     padding: 16,
-    font,
   }
   const presets: Partial<Record<EmailBlock['type'], Partial<EmailBlock>>> = {
     logo: { text: brand?.name || 'Your brand', size: 20, color, image: brand?.logoUrl || undefined },
@@ -234,7 +271,6 @@ export function makeBlock(
             color: '#111827',
             bg: '#f9fafb',
             padding: 8,
-            font,
           },
           {
             id: nextBlockId('paragraph'),
@@ -245,7 +281,6 @@ export function makeBlock(
             color: '#4b5563',
             bg: '#f9fafb',
             padding: 8,
-            font,
           },
         ],
         [
@@ -258,7 +293,6 @@ export function makeBlock(
             color: '#111827',
             bg: '#f9fafb',
             padding: 8,
-            font,
           },
           {
             id: nextBlockId('paragraph'),
@@ -269,7 +303,6 @@ export function makeBlock(
             color: '#4b5563',
             bg: '#f9fafb',
             padding: 8,
-            font,
           },
         ],
       ],
@@ -455,6 +488,29 @@ export function findBlockLocation(
     }
   }
   return null
+}
+
+export function clearBlockFontsInTree(
+  blocks: EmailBlock[],
+  target: 'body' | 'heading' | 'all',
+): EmailBlock[] {
+  const shouldClear = (type: EmailBlock['type']) => {
+    if (target === 'all') return true
+    if (target === 'heading') return type === 'heading' || type === 'banner' || type === 'product'
+    return type !== 'heading'
+  }
+  const cleanOne = (block: EmailBlock): EmailBlock => {
+    const nextCols = block.columns?.map((col) => col.map(cleanOne))
+    const clearSelf = shouldClear(block.type) && Boolean(block.font)
+    if (!clearSelf && !nextCols) return block
+    const copy: EmailBlock = {
+      ...block,
+      ...(nextCols ? { columns: nextCols } : {}),
+    }
+    if (clearSelf) delete copy.font
+    return copy
+  }
+  return blocks.map(cleanOne)
 }
 
 export function updateBlockInTree(
@@ -780,111 +836,9 @@ export const SECTION_LAYOUTS: SectionLayout[] = [
   },
 ]
 
-export type StarterLayout = {
-  key: string
-  name: string
-  category: string
-  description: string
-  subject: string
-  preheader: string
-  design: (brand?: Partial<Brand>) => EmailBlock[]
-}
-
-export const starterLayouts: StarterLayout[] = [
-  {
-    key: 'welcome',
-    name: 'Modern Welcome',
-    category: 'Welcome Email',
-    description: 'Clean header, hero welcome banner, intro letter, primary CTA, 2-column tips, and social footer.',
-    subject: 'Welcome to {{company_name}}, {{first_name}}!',
-    preheader: 'Here is how to get the most out of your new account.',
-    design: (brand) => blankDesign(brand),
-  },
-  {
-    key: 'product-launch',
-    name: 'Product Showcase',
-    category: 'Promotional',
-    description: 'Spotlight a hero product card with pricing, badge, description, and customer benefits.',
-    subject: 'Just launched for {{first_name}}',
-    preheader: 'See what is new in our latest release.',
-    design: (brand) =>
-      ensureFooter(
-        [
-          makeBlock('logo', brand),
-          makeBlock('heading', brand, { text: 'Introducing our latest release', size: 28 }),
-          makeBlock('paragraph', brand, {
-            text: 'Designed to help your team save hours every week. Read the full breakdown on <a href="https://example.com">our release page</a>.',
-            align: 'center',
-          }),
-          makeBlock('product', brand),
-          makeBlock('columns', brand),
-          makeBlock('social', brand),
-        ],
-        brand,
-      ),
-  },
-  {
-    key: 'promotional',
-    name: 'Flash Sale Promo',
-    category: 'Promotional',
-    description: 'High-contrast promo banner with coupon code pill and focused shop call-to-action.',
-    subject: 'Exclusive offer inside for {{first_name}}',
-    preheader: 'Use your subscriber discount code before it expires.',
-    design: (brand) =>
-      ensureFooter(
-        [
-          makeBlock('logo', brand),
-          makeBlock('banner', brand),
-          makeBlock('paragraph', brand, {
-            text: 'Hi {{first_name}}, enjoy 20% off storewide this weekend. Tap below to apply your subscriber discount automatically.',
-          }),
-          makeBlock('button', brand, { text: 'Shop the sale', link: 'https://example.com' }),
-          makeBlock('social', brand),
-        ],
-        brand,
-      ),
-  },
-  {
-    key: 'newsletter',
-    name: 'Weekly Newsletter',
-    category: 'Newsletter',
-    description: 'Editorial digest with top story heading, multi-column highlights, and social links.',
-    subject: 'This week’s top highlights, {{first_name}}',
-    preheader: 'Quick reads and updates curated for you.',
-    design: (brand) =>
-      ensureFooter(
-        [
-          makeBlock('logo', brand),
-          makeBlock('heading', brand, { text: 'Weekly Digest', align: 'left', size: 26 }),
-          makeBlock('paragraph', brand, {
-            text: 'Hi {{first_name}}, here are this week’s top stories and product updates from our team.',
-            align: 'left',
-          }),
-          makeBlock('columns', brand),
-          makeBlock('button', brand, { text: 'Read full issue', link: 'https://example.com' }),
-          makeBlock('divider', brand),
-          makeBlock('social', brand),
-        ],
-        brand,
-      ),
-  },
-  {
-    key: 'minimal',
-    name: 'Plain Founder Note',
-    category: 'General',
-    description: 'Personal, distraction-free letter focused on plain copy and one direct link.',
-    subject: 'Quick note for you, {{first_name}}',
-    preheader: 'Wanted to check in personally.',
-    design: (brand) =>
-      ensureFooter(
-        [
-          makeBlock('paragraph', brand, {
-            text: 'Hi {{first_name}},<br><br>I wanted to share a quick personal update and ask how things are going so far. Reply directly to this email anytime, or <a href="https://example.com">book a 15-minute chat here</a>.<br><br>Best,<br>The Team',
-            align: 'left',
-            padding: 24,
-          }),
-        ],
-        brand,
-      ),
-  },
-]
+export {
+  PREMIUM_TEMPLATES as starterLayouts,
+  TEMPLATE_CATEGORIES,
+  type StarterLayout,
+  type TemplateCategory,
+} from './email-templates'

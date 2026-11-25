@@ -1045,8 +1045,13 @@ async def process_due_enrollments(session: AsyncSession, *, limit: int = 200) ->
         if enrollment is None:
             continue
         try:
-            await advance(session, enrollment)
-            await session.commit()
+            from app.core.tenancy import workspace_scope
+            from app.services.aws_credentials import load_aws_credentials
+
+            with workspace_scope(enrollment.workspace_id):
+                await load_aws_credentials(session, enrollment.workspace_id)
+                await advance(session, enrollment)
+                await session.commit()
             processed += 1
         except Exception:
             logger.exception("Automation step failed for enrollment %s", enrollment_id)

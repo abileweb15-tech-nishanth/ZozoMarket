@@ -6,8 +6,11 @@ import { Suspense, useEffect, useRef, useState } from 'react'
 import {
   ArrowLeft,
   Check,
+  ChevronDown,
+  ChevronUp,
   Columns2,
   FileText,
+  GripVertical,
   Heading,
   Image as ImageIcon,
   LayoutTemplate,
@@ -22,7 +25,6 @@ import {
   Share2,
   ShoppingBag,
   Smartphone,
-  Sparkles,
   Undo2,
   Upload,
 } from 'lucide-react'
@@ -58,10 +60,12 @@ import {
   applyMergeTags,
   applySampleTags,
   blankDesign,
+  clearBlockFontsInTree,
   cloneBlockWithFreshIds,
   contactVariables,
   defaultGlobalStyle,
   duplicateBlockInTree,
+  EMAIL_FONT_OPTIONS,
   ensureFooter,
   findBlockLocation,
   footerText,
@@ -69,10 +73,12 @@ import {
   preserveSavedDesign,
   removeBlockFromTree,
   resizeColumnLayout,
+  resolveEmailFontStack,
   SECTION_LAYOUTS,
   shiftChildInColumn,
   starterLayouts,
   updateBlockInTree,
+  withDynamicFontOption,
   type Brand,
 } from '@/lib/email-design'
 import { cn } from '@/lib/utils'
@@ -80,13 +86,18 @@ import { cn } from '@/lib/utils'
 type BlockType = EmailBlock['type']
 type LeftTab = 'blocks' | 'layouts' | 'style' | 'media'
 
-const FONT_OPTIONS = [
-  'Inter',
-  'Arial,Helvetica,sans-serif',
-  'Georgia,serif',
-  'Verdana,sans-serif',
-  'Tahoma,sans-serif',
-]
+const PANEL_STORAGE_KEY = 'zozomarket:builder-panel-widths'
+const DEFAULT_LEFT_WIDTH = 248
+const MIN_LEFT_WIDTH = 196
+const MAX_LEFT_WIDTH = 420
+const DEFAULT_RIGHT_WIDTH = 320
+const MIN_RIGHT_WIDTH = 240
+const MAX_RIGHT_WIDTH = 480
+const MIN_CANVAS_WIDTH = 360
+
+function clampWidth(value: number, min: number, max: number) {
+  return Math.min(Math.max(Math.round(value), min), max)
+}
 
 const palette: { type: BlockType; label: string; icon: React.ComponentType<{ className?: string }> }[] = [
   { type: 'heading', label: 'Heading', icon: Heading },
@@ -155,6 +166,7 @@ function EmailBuilder() {
   const [leftTab, setLeftTab] = useState<LeftTab>('blocks')
   const [device, setDevice] = useState<'Desktop' | 'Mobile'>('Desktop')
   const [dialog, setDialog] = useState<null | 'test' | 'schedule' | 'template' | 'preview' | 'import'>(null)
+  const [importInitialTab, setImportInitialTab] = useState<'Starter Presets' | 'Saved Templates'>('Starter Presets')
   const [library, setLibrary] = useState<MediaAsset[]>([])
   const [contacts, setContacts] = useState<Contact[]>([])
   const [previewContact, setPreviewContact] = useState('')
@@ -174,7 +186,13 @@ function EmailBuilder() {
   const [htmlSource, setHtmlSource] = useState('')
   const [customHtml, setCustomHtml] = useState(false)
   const [showSampleTags, setShowSampleTags] = useState(true)
+  const [showDetails, setShowDetails] = useState(true)
+  const [leftWidth, setLeftWidth] = useState(DEFAULT_LEFT_WIDTH)
+  const [rightWidth, setRightWidth] = useState(DEFAULT_RIGHT_WIDTH)
+  const [resizingSide, setResizingSide] = useState<'left' | 'right' | null>(null)
 
+  const workspaceRef = useRef<HTMLDivElement | null>(null)
+  const panelWidthsLoadedRef = useRef(false)
   const blockHtmlRef = useRef('')
   const textareaRef = useRef<HTMLTextAreaElement | null>(null)
   const codeTextareaRef = useRef<HTMLTextAreaElement | null>(null)
@@ -205,6 +223,78 @@ function EmailBuilder() {
   }, [])
 
   useEffect(() => {
+    try {
+      const raw = window.localStorage.getItem(PANEL_STORAGE_KEY)
+      if (raw) {
+        const parsed = JSON.parse(raw) as { left?: unknown; right?: unknown }
+        if (typeof parsed.left === 'number' && Number.isFinite(parsed.left)) {
+          setLeftWidth(clampWidth(parsed.left, MIN_LEFT_WIDTH, MAX_LEFT_WIDTH))
+        }
+        if (typeof parsed.right === 'number' && Number.isFinite(parsed.right)) {
+          setRightWidth(clampWidth(parsed.right, MIN_RIGHT_WIDTH, MAX_RIGHT_WIDTH))
+        }
+      }
+    } catch {
+      // Ignore storage errors in restricted environments
+    }
+    panelWidthsLoadedRef.current = true
+  }, [])
+
+  useEffect(() => {
+    if (!panelWidthsLoadedRef.current) return
+    try {
+      window.localStorage.setItem(
+        PANEL_STORAGE_KEY,
+        JSON.stringify({ left: leftWidth, right: rightWidth }),
+      )
+    } catch {
+      // Ignore storage errors
+    }
+  }, [leftWidth, rightWidth])
+
+  useEffect(() => {
+    const syncBounds = () => {
+      const total = workspaceRef.current?.clientWidth ?? 0
+      if (total <= 0) return
+      setRightWidth((curRight) => {
+        const maxRight = Math.max(
+          MIN_RIGHT_WIDTH,
+          Math.min(MAX_RIGHT_WIDTH, total - MIN_LEFT_WIDTH - MIN_CANVAS_WIDTH),
+        )
+        const nextRight = clampWidth(curRight, MIN_RIGHT_WIDTH, maxRight)
+        setLeftWidth((curLeft) => {
+          const maxLeft = Math.max(
+            MIN_LEFT_WIDTH,
+            Math.min(MAX_LEFT_WIDTH, total - nextRight - MIN_CANVAS_WIDTH),
+          )
+          return clampWidth(curLeft, MIN_LEFT_WIDTH, maxLeft)
+        })
+        return nextRight
+      })
+    }
+    window.addEventListener('resize', syncBounds)
+    return () => window.removeEventListener('resize', syncBounds)
+  }, [])
+
+  const updateLeftPanelWidth = (next: number) => {
+    const total = workspaceRef.current?.clientWidth ?? 0
+    const dynamicMax =
+      total > 0
+        ? Math.max(MIN_LEFT_WIDTH, Math.min(MAX_LEFT_WIDTH, total - rightWidth - MIN_CANVAS_WIDTH))
+        : MAX_LEFT_WIDTH
+    setLeftWidth(clampWidth(next, MIN_LEFT_WIDTH, dynamicMax))
+  }
+
+  const updateRightPanelWidth = (next: number) => {
+    const total = workspaceRef.current?.clientWidth ?? 0
+    const dynamicMax =
+      total > 0
+        ? Math.max(MIN_RIGHT_WIDTH, Math.min(MAX_RIGHT_WIDTH, total - leftWidth - MIN_CANVAS_WIDTH))
+        : MAX_RIGHT_WIDTH
+    setRightWidth(clampWidth(next, MIN_RIGHT_WIDTH, dynamicMax))
+  }
+
+  useEffect(() => {
     let active = true
     setReady(false)
     const apply = (
@@ -233,7 +323,17 @@ function EmailBuilder() {
       setStatus(fields.status || 'Draft')
       setPickedTags(fields.audienceTags || [])
       setAudienceMode(fields.audienceTags?.length ? 'tags' : 'all')
-      setGlobalStyle({ ...defaultGlobalStyle(workspace), ...(savedStyle || {}) })
+      const baseGlobal = defaultGlobalStyle(workspace)
+      const mergedGlobal: TemplateGlobalStyle = {
+        ...baseGlobal,
+        ...(savedStyle || {}),
+      }
+      mergedGlobal.fontFamily =
+        resolveEmailFontStack(mergedGlobal.fontFamily) || baseGlobal.fontFamily
+      mergedGlobal.headingFont =
+        resolveEmailFontStack(mergedGlobal.headingFont || mergedGlobal.fontFamily) ||
+        mergedGlobal.fontFamily
+      setGlobalStyle(mergedGlobal)
       const hasBlocks = designIn.length > 0
       const design = preserveSavedDesign(hasBlocks ? designIn : blankDesign(workspace), workspace)
       setHistory([design])
@@ -507,7 +607,19 @@ function EmailBuilder() {
       if (payload.subject && !subject.trim()) setSubject(payload.subject)
       if (payload.preheader && !preheader.trim()) setPreheader(payload.preheader)
       if (payload.globalStyle) {
-        setGlobalStyle((cur) => ({ ...cur, ...payload.globalStyle }))
+        setGlobalStyle((cur) => {
+          const nextFont =
+            resolveEmailFontStack(payload.globalStyle?.fontFamily) || cur.fontFamily
+          const nextHeading =
+            resolveEmailFontStack(payload.globalStyle?.headingFont) ||
+            (payload.globalStyle?.fontFamily ? nextFont : cur.headingFont || nextFont)
+          return {
+            ...cur,
+            ...payload.globalStyle,
+            fontFamily: nextFont,
+            headingFont: nextHeading,
+          }
+        })
       }
     } else {
       const nonFooterIncoming = payload.blocks.filter((b) => b.type !== 'footer')
@@ -524,25 +636,28 @@ function EmailBuilder() {
   }
 
   const applyWorkspaceBrandDefaults = () => {
+    const brandFont = resolveEmailFontStack(brand.font) || globalStyle.fontFamily
+    const brandColor = brand.brandColor || '#4f46e5'
     const nextStyle: TemplateGlobalStyle = {
       ...globalStyle,
-      fontFamily: brand.font || globalStyle.fontFamily,
-      linkColor: brand.brandColor || globalStyle.linkColor,
+      fontFamily: brandFont,
+      headingFont: brandFont,
+      linkColor: brandColor,
+      buttonBg: brandColor,
     }
     setGlobalStyle(nextStyle)
-    const brandColor = brand.brandColor || '#4f46e5'
+    const cleared = clearBlockFontsInTree(blocks, 'all')
     commit(
-      blocks.map((block) => {
+      cleared.map((block) => {
         if (block.type === 'logo') {
           return {
             ...block,
             color: brandColor,
-            font: brand.font || block.font,
             image: brand.logoUrl || block.image,
           }
         }
         if (block.type === 'button') {
-          return { ...block, bg: brandColor, borderColor: brandColor, font: brand.font || block.font }
+          return { ...block, bg: brandColor, borderColor: brandColor }
         }
         if (block.type === 'banner' && block.bannerMeta) {
           return {
@@ -550,7 +665,7 @@ function EmailBuilder() {
             bannerMeta: { ...block.bannerMeta, accentColor: brandColor },
           }
         }
-        return { ...block, font: brand.font || block.font }
+        return block
       }),
     )
     toast.success('Applied workspace brand color, font, and logo')
@@ -678,10 +793,11 @@ function EmailBuilder() {
   }
 
   return (
-    <div className="-mx-4 -my-6 flex min-h-[calc(100dvh-4rem)] flex-col md:-mx-8 md:-my-8">
-      <div className="flex flex-wrap items-center gap-2 border-b border-border bg-background px-4 py-3">
+    <div className="-mx-4 -my-6 flex min-h-[calc(100dvh-4rem)] flex-col md:-mx-8 md:-my-8 lg:h-[calc(100dvh-4rem)] lg:max-h-[calc(100dvh-4rem)] lg:overflow-hidden">
+      <div className="flex shrink-0 flex-wrap items-center gap-2 border-b border-border bg-background px-4 py-2.5">
         <Button
           variant="ghost"
+          size="sm"
           onClick={() => {
             persist().finally(() =>
               router.push(templateParam ? '/email/templates' : '/email/campaigns'),
@@ -698,7 +814,7 @@ function EmailBuilder() {
           value={name}
           disabled={readOnly}
           onChange={(event) => setName(event.target.value)}
-          className="h-9 w-44 font-medium sm:w-56"
+          className="h-8 w-40 font-medium sm:w-52"
         />
         <span className="flex items-center gap-1 text-xs text-muted-foreground">
           <Check className="size-3.5 text-success" aria-hidden />
@@ -717,10 +833,22 @@ function EmailBuilder() {
                   : status}
         </span>
 
-        <div className="ml-auto flex flex-wrap items-center gap-2">
+        <div className="ml-auto flex flex-wrap items-center gap-1.5">
+          <Button
+            type="button"
+            variant="ghost"
+            size="sm"
+            aria-expanded={showDetails}
+            onClick={() => setShowDetails((v) => !v)}
+            className="h-8 gap-1 px-2 text-xs text-muted-foreground hover:text-foreground"
+            title={showDetails ? 'Hide subject & sender details' : 'Show subject & sender details'}
+          >
+            Details
+            {showDetails ? <ChevronUp className="size-3.5" /> : <ChevronDown className="size-3.5" />}
+          </Button>
           <Button
             variant="ghost"
-            size="icon"
+            size="icon-sm"
             aria-label="Undo"
             disabled={readOnly || mode === 'code' || customHtml || index === 0}
             onClick={() => setIndex((current) => current - 1)}
@@ -729,7 +857,7 @@ function EmailBuilder() {
           </Button>
           <Button
             variant="ghost"
-            size="icon"
+            size="icon-sm"
             aria-label="Redo"
             disabled={readOnly || mode === 'code' || customHtml || index === history.length - 1}
             onClick={() => setIndex((current) => current + 1)}
@@ -787,7 +915,10 @@ function EmailBuilder() {
           <Button
             variant="outline"
             disabled={readOnly}
-            onClick={() => setDialog('import')}
+            onClick={() => {
+              setImportInitialTab('Starter Presets')
+              setDialog('import')
+            }}
           >
             <Upload className="size-3.5" /> Import template
           </Button>
@@ -854,62 +985,77 @@ function EmailBuilder() {
         </div>
       </div>
 
-      <div className="grid gap-2 border-b border-border bg-background px-4 py-3 sm:grid-cols-2 lg:grid-cols-5">
-        <Field label="Subject">
-          <div className="flex gap-1">
-            <Input
-              ref={subjectRef}
-              aria-label="Subject"
-              value={subject}
-              disabled={readOnly}
-              onChange={(event) => setSubject(event.target.value)}
-              className="flex-1"
-            />
-            <MergeTagButton
-              onInsert={(tag) => setSubject((s) => insertAtCursor(subjectRef.current, tag, s))}
-              disabled={readOnly}
-            />
+      {showDetails && (
+        <div className="shrink-0 space-y-2.5 border-b border-border bg-background px-4 py-2.5">
+          <div className="grid grid-cols-1 gap-3 md:grid-cols-2">
+            <Field label="Subject">
+              <div className="flex items-center gap-2">
+                <Input
+                  ref={subjectRef}
+                  aria-label="Subject"
+                  placeholder="Write an engaging email subject…"
+                  value={subject}
+                  disabled={readOnly}
+                  onChange={(event) => setSubject(event.target.value)}
+                  className="h-8 min-w-0 flex-1 text-sm"
+                />
+                <MergeTagButton
+                  onInsert={(tag) => setSubject((s) => insertAtCursor(subjectRef.current, tag, s))}
+                  disabled={readOnly}
+                />
+              </div>
+            </Field>
+            <Field label="Preheader">
+              <Input
+                aria-label="Preheader"
+                placeholder="Short preview text shown beside the subject line…"
+                value={preheader}
+                disabled={readOnly}
+                onChange={(event) => setPreheader(event.target.value)}
+                className="h-8 text-sm"
+              />
+            </Field>
           </div>
-        </Field>
-        <Field label="Preheader">
-          <Input
-            aria-label="Preheader"
-            value={preheader}
-            disabled={readOnly}
-            onChange={(event) => setPreheader(event.target.value)}
-          />
-        </Field>
-        <Field label="From name">
-          <Input
-            aria-label="From name"
-            value={fromName}
-            disabled={readOnly}
-            onChange={(event) => setFromName(event.target.value)}
-          />
-        </Field>
-        <Field label="From email">
-          <Input
-            aria-label="From email"
-            type="email"
-            value={fromEmail}
-            disabled={readOnly}
-            onChange={(event) => setFromEmail(event.target.value)}
-          />
-        </Field>
-        <Field label="Reply-to">
-          <Input
-            aria-label="Reply-to"
-            type="email"
-            value={replyTo}
-            disabled={readOnly}
-            onChange={(event) => setReplyTo(event.target.value)}
-          />
-        </Field>
-      </div>
+          <div className="grid grid-cols-1 gap-3 sm:grid-cols-3">
+            <Field label="From name">
+              <Input
+                aria-label="From name"
+                value={fromName}
+                disabled={readOnly}
+                onChange={(event) => setFromName(event.target.value)}
+                className="h-8 text-sm"
+              />
+            </Field>
+            <Field label="From email">
+              <Input
+                aria-label="From email"
+                type="email"
+                value={fromEmail}
+                disabled={readOnly}
+                onChange={(event) => setFromEmail(event.target.value)}
+                className="h-8 text-sm"
+              />
+            </Field>
+            <Field label="Reply-to">
+              <Input
+                aria-label="Reply-to"
+                type="email"
+                value={replyTo}
+                disabled={readOnly}
+                onChange={(event) => setReplyTo(event.target.value)}
+                className="h-8 text-sm"
+              />
+            </Field>
+          </div>
+        </div>
+      )}
 
       {mode === 'code' ? (
-        <section aria-label="HTML code" className="flex flex-1 flex-col gap-3 bg-background p-4">
-          <div className="flex flex-wrap items-center justify-between gap-2">
+        <section
+          aria-label="HTML code"
+          className="flex min-h-0 flex-1 flex-col gap-3 overflow-hidden bg-background p-4"
+        >
+          <div className="flex shrink-0 flex-wrap items-center justify-between gap-2">
             <p className="text-sm text-muted-foreground">
               This HTML is what gets sent. Merge tags like {'{{first_name}}'} are replaced with each recipient&apos;s real info when sent.
             </p>
@@ -927,12 +1073,15 @@ function EmailBuilder() {
             value={htmlSource}
             disabled={readOnly}
             onChange={(event) => editHtml(event.target.value)}
-            className="min-h-[480px] flex-1 font-mono text-xs"
+            className="min-h-0 flex-1 resize-none font-mono text-xs"
           />
         </section>
       ) : customHtml ? (
-        <section aria-label="HTML preview" className="flex flex-1 flex-col gap-3 bg-muted p-4">
-          <div className="flex flex-wrap items-center justify-between gap-2">
+        <section
+          aria-label="HTML preview"
+          className="flex min-h-0 flex-1 flex-col gap-3 overflow-hidden bg-muted p-4"
+        >
+          <div className="flex shrink-0 flex-wrap items-center justify-between gap-2">
             <p className="text-sm text-muted-foreground">
               This preview is the HTML from Code. Switch back to Code and the same HTML is still there.
             </p>
@@ -942,7 +1091,7 @@ function EmailBuilder() {
           </div>
           <div
             className={cn(
-              'mx-auto w-full flex-1 overflow-hidden rounded-lg border border-border bg-white',
+              'mx-auto min-h-0 w-full flex-1 overflow-hidden rounded-lg border border-border bg-white',
               device === 'Desktop' ? 'max-w-6xl' : 'max-w-[440px]',
             )}
           >
@@ -951,62 +1100,86 @@ function EmailBuilder() {
               title="HTML preview"
               sandbox=""
               srcDoc={showSampleTags ? applySampleTags(htmlSource) : htmlSource}
-              className="h-[calc(100dvh-12rem)] min-h-[680px] w-full bg-white"
+              className="h-full min-h-[420px] w-full bg-white"
             />
           </div>
         </section>
       ) : (
-        <div className="grid flex-1 grid-cols-1 lg:grid-cols-[240px_1fr_320px]">
+        <div
+          ref={workspaceRef}
+          style={
+            {
+              '--builder-left-w': `${leftWidth}px`,
+              '--builder-right-w': `${rightWidth}px`,
+            } as React.CSSProperties
+          }
+          className={cn(
+            'grid min-h-0 flex-1 grid-cols-1 lg:grid-cols-[var(--builder-left-w)_auto_minmax(0,1fr)_auto_var(--builder-right-w)] lg:overflow-hidden',
+            resizingSide && 'cursor-col-resize select-none',
+          )}
+        >
           <aside
             aria-label="Builder toolkit"
-            className="flex flex-col gap-4 border-b border-border bg-background p-4 lg:border-r lg:border-b-0"
+            className="flex min-h-0 flex-col border-b border-border bg-background lg:h-full lg:overflow-hidden lg:border-b-0"
           >
-            <div className="grid grid-cols-4 gap-1 rounded-lg border border-border bg-muted/40 p-1">
-              {(
-                [
-                  { id: 'blocks', label: 'Blocks' },
-                  { id: 'layouts', label: 'Layouts' },
-                  { id: 'style', label: 'Style' },
-                  { id: 'media', label: 'Media' },
-                ] as const
-              ).map((tab) => (
-                <button
-                  key={tab.id}
-                  type="button"
-                  onClick={() => setLeftTab(tab.id)}
-                  className={cn(
-                    'rounded-md py-1.5 text-[11px] font-medium transition-colors',
-                    leftTab === tab.id
-                      ? 'bg-background text-foreground shadow-xs'
-                      : 'text-muted-foreground hover:text-foreground',
-                  )}
-                >
-                  {tab.label}
-                </button>
-              ))}
-            </div>
-
-            {leftTab === 'blocks' && (
-              <div className="grid grid-cols-3 gap-2 lg:grid-cols-2">
-                {palette.map((item) => (
+            <div className="shrink-0 p-3 pb-2">
+              <div className="grid grid-cols-4 gap-1 rounded-lg border border-border bg-muted/40 p-1">
+                {(
+                  [
+                    { id: 'blocks', label: 'Blocks' },
+                    { id: 'layouts', label: 'Layouts' },
+                    { id: 'style', label: 'Style' },
+                    { id: 'media', label: 'Media' },
+                  ] as const
+                ).map((tab) => (
                   <button
-                    key={item.type}
+                    key={tab.id}
                     type="button"
-                    disabled={readOnly}
-                    onClick={() => add(item.type)}
-                    draggable={!readOnly}
-                    onDragStart={(event) => event.dataTransfer.setData('text/plain', `add:${item.type}`)}
-                    className="flex flex-col items-center gap-1.5 rounded-lg border border-border p-2.5 text-center text-xs hover:border-primary hover:bg-primary/5 focus-visible:outline-2 focus-visible:outline-ring disabled:opacity-50"
+                    onClick={() => setLeftTab(tab.id)}
+                    className={cn(
+                      'rounded-md py-1.5 text-[11px] font-medium transition-colors',
+                      leftTab === tab.id
+                        ? 'bg-background text-foreground shadow-xs'
+                        : 'text-muted-foreground hover:text-foreground',
+                    )}
                   >
-                    <item.icon className="size-4 text-muted-foreground" />
-                    {item.label}
+                    {tab.label}
                   </button>
                 ))}
               </div>
-            )}
+            </div>
 
-            {leftTab === 'style' && (
-              <div className="flex flex-col gap-3.5 overflow-y-auto pr-0.5">
+            <div className="min-h-0 flex-1 overflow-y-auto px-3 pt-1 pb-4">
+              {leftTab === 'blocks' && (
+                <div
+                  className={cn(
+                    'grid grid-cols-3 gap-2',
+                    leftWidth >= 330
+                      ? 'lg:grid-cols-3'
+                      : leftWidth < 215
+                        ? 'lg:grid-cols-1'
+                        : 'lg:grid-cols-2',
+                  )}
+                >
+                  {palette.map((item) => (
+                    <button
+                      key={item.type}
+                      type="button"
+                      disabled={readOnly}
+                      onClick={() => add(item.type)}
+                      draggable={!readOnly}
+                      onDragStart={(event) => event.dataTransfer.setData('text/plain', `add:${item.type}`)}
+                      className="flex flex-col items-center gap-1.5 rounded-lg border border-border p-2.5 text-center text-xs hover:border-primary hover:bg-primary/5 focus-visible:outline-2 focus-visible:outline-ring disabled:opacity-50"
+                    >
+                      <item.icon className="size-4 text-muted-foreground" />
+                      {item.label}
+                    </button>
+                  ))}
+                </div>
+              )}
+
+              {leftTab === 'style' && (
+                <div className="flex flex-col gap-3.5">
                 <div className="flex items-center gap-1.5 text-xs font-semibold uppercase tracking-wider text-muted-foreground">
                   <Palette className="size-3.5" /> Global Email Style
                 </div>
@@ -1018,7 +1191,7 @@ function EmailBuilder() {
                   onClick={applyWorkspaceBrandDefaults}
                   className="w-full justify-start text-xs"
                 >
-                  <Sparkles className="size-3.5 text-primary" /> Apply Brand Defaults
+                  <Palette className="size-3.5 text-muted-foreground" /> Apply Brand Defaults
                 </Button>
                 <div className="flex flex-col gap-2.5 rounded-lg border border-border bg-muted/20 p-2.5">
                   <span className="text-[11px] font-semibold uppercase tracking-wider text-muted-foreground">
@@ -1106,9 +1279,18 @@ function EmailBuilder() {
                     <span className="text-xs font-medium">Body font</span>
                     <NativeSelect
                       label="Global font"
-                      value={globalStyle.fontFamily}
-                      onChange={(fontFamily) => setGlobalStyle((g) => ({ ...g, fontFamily }))}
-                      options={FONT_OPTIONS}
+                      value={
+                        resolveEmailFontStack(globalStyle.fontFamily) ||
+                        EMAIL_FONT_OPTIONS[0].value
+                      }
+                      onChange={(fontFamily) => {
+                        setGlobalStyle((g) => ({ ...g, fontFamily }))
+                        commit(clearBlockFontsInTree(blocks, 'body'))
+                      }}
+                      options={withDynamicFontOption(
+                        EMAIL_FONT_OPTIONS,
+                        globalStyle.fontFamily,
+                      )}
                       className="h-8 w-full text-xs"
                     />
                   </div>
@@ -1116,9 +1298,19 @@ function EmailBuilder() {
                     <span className="text-xs font-medium">Heading font</span>
                     <NativeSelect
                       label="Heading font"
-                      value={globalStyle.headingFont || globalStyle.fontFamily}
-                      onChange={(headingFont) => setGlobalStyle((g) => ({ ...g, headingFont }))}
-                      options={FONT_OPTIONS}
+                      value={
+                        resolveEmailFontStack(
+                          globalStyle.headingFont || globalStyle.fontFamily,
+                        ) || EMAIL_FONT_OPTIONS[0].value
+                      }
+                      onChange={(headingFont) => {
+                        setGlobalStyle((g) => ({ ...g, headingFont }))
+                        commit(clearBlockFontsInTree(blocks, 'heading'))
+                      }}
+                      options={withDynamicFontOption(
+                        EMAIL_FONT_OPTIONS,
+                        globalStyle.headingFont || globalStyle.fontFamily,
+                      )}
                       className="h-8 w-full text-xs"
                     />
                   </div>
@@ -1252,7 +1444,7 @@ function EmailBuilder() {
             )}
 
             {leftTab === 'layouts' && (
-              <div className="flex flex-col gap-4 overflow-y-auto pr-0.5">
+              <div className="flex flex-col gap-5 pb-2">
                 <div className="flex flex-col gap-2">
                   <span className="text-[11px] font-semibold uppercase tracking-wider text-muted-foreground">
                     Insert Section Layout
@@ -1271,55 +1463,102 @@ function EmailBuilder() {
                         commit([...blocks.slice(0, insertAt), row, ...blocks.slice(insertAt)])
                         setSelectedId(row.id)
                       }}
-                      className="flex flex-col gap-1 rounded-lg border border-border p-2.5 text-left transition-colors hover:border-primary hover:bg-primary/5 disabled:opacity-50"
+                      className="flex flex-col gap-1.5 rounded-lg border border-border bg-card p-3 text-left transition-colors hover:border-primary hover:bg-primary/5 disabled:opacity-50"
                     >
                       <div className="flex items-center justify-between gap-2">
                         <span className="text-xs font-semibold">{section.name}</span>
-                        <span className="rounded bg-muted px-1.5 py-0.5 text-[10px] font-medium text-muted-foreground">
+                        <span className="shrink-0 rounded-md border border-border bg-muted px-1.5 py-0.5 text-[10px] font-medium text-muted-foreground">
                           {section.cols}
                         </span>
                       </div>
-                      <p className="text-[11px] leading-snug text-muted-foreground">
+                      <p className="text-[11px] leading-relaxed text-muted-foreground">
                         {section.description}
                       </p>
                     </button>
                   ))}
                 </div>
 
-                <div className="flex flex-col gap-2 border-t border-border pt-3">
-                  <span className="text-[11px] font-semibold uppercase tracking-wider text-muted-foreground">
-                    Full Starter Templates (Replaces Canvas)
-                  </span>
-                  {starterLayouts.map((layout) => (
-                    <button
-                      key={layout.key}
+                <div className="flex flex-col gap-2.5 border-t border-border pt-4">
+                  <div className="flex items-center justify-between gap-2">
+                    <span className="text-[11px] font-semibold uppercase tracking-wider text-muted-foreground">
+                      Starter Templates
+                    </span>
+                    <span className="text-[10px] font-medium text-muted-foreground tabular-nums">
+                      {starterLayouts.length}
+                    </span>
+                  </div>
+                  <div className="grid grid-cols-2 gap-1.5">
+                    <Button
                       type="button"
+                      variant="outline"
+                      size="sm"
                       disabled={readOnly}
-                      onClick={() =>
-                        applyImportedDesign({
-                          blocks: layout.design(brand).map(cloneBlockWithFreshIds),
-                          mode: 'replace',
-                          subject: layout.subject,
-                          preheader: layout.preheader,
-                        })
-                      }
-                      className="flex flex-col gap-1 rounded-lg border border-border p-2.5 text-left transition-colors hover:border-primary hover:bg-primary/5 disabled:opacity-50"
+                      onClick={() => {
+                        setImportInitialTab('Starter Presets')
+                        setDialog('import')
+                      }}
+                      className="h-8 gap-1 px-2 text-[11px]"
                     >
-                      <div className="flex items-center justify-between gap-2">
-                        <span className="text-xs font-semibold">{layout.name}</span>
-                        <LayoutTemplate className="size-3.5 text-muted-foreground" />
-                      </div>
-                      <p className="text-[11px] leading-snug text-muted-foreground">
-                        {layout.description}
-                      </p>
-                    </button>
-                  ))}
+                      <LayoutTemplate className="size-3" />
+                      Browse gallery
+                    </Button>
+                    <Button
+                      type="button"
+                      variant="outline"
+                      size="sm"
+                      disabled={readOnly}
+                      onClick={() => {
+                        setImportInitialTab('Saved Templates')
+                        setDialog('import')
+                      }}
+                      className="h-8 px-2 text-[11px]"
+                    >
+                      Saved templates
+                    </Button>
+                  </div>
+                  <div className="flex flex-col gap-2">
+                    {starterLayouts.map((layout) => (
+                      <button
+                        key={layout.key}
+                        type="button"
+                        disabled={readOnly}
+                        onClick={() =>
+                          applyImportedDesign({
+                            blocks: layout.design(brand).map(cloneBlockWithFreshIds),
+                            mode: 'replace',
+                            subject: layout.subject,
+                            preheader: layout.preheader,
+                            globalStyle: layout.globalStyle(brand),
+                          })
+                        }
+                        className="flex items-start gap-2.5 rounded-lg border border-border bg-card p-2.5 text-left transition-colors hover:border-primary hover:bg-primary/5 disabled:opacity-50"
+                      >
+                        <img
+                          src={layout.thumbnail}
+                          alt=""
+                          loading="lazy"
+                          className="h-12 w-10 shrink-0 rounded-md border border-border bg-muted/30 object-cover object-top"
+                        />
+                        <div className="min-w-0 flex-1">
+                          <span className="block truncate text-xs font-semibold text-foreground">
+                            {layout.name}
+                          </span>
+                          <p className="mt-0.5 line-clamp-2 text-[11px] leading-snug text-muted-foreground">
+                            {layout.description}
+                          </p>
+                        </div>
+                      </button>
+                    ))}
+                  </div>
                   <Button
                     type="button"
                     variant="outline"
                     size="sm"
                     disabled={readOnly}
-                    onClick={() => setDialog('import')}
+                    onClick={() => {
+                      setImportInitialTab('Saved Templates')
+                      setDialog('import')
+                    }}
                     className="mt-1 w-full text-xs"
                   >
                     Browse all saved templates…
@@ -1329,7 +1568,7 @@ function EmailBuilder() {
             )}
 
             {leftTab === 'media' && (
-              <div className="flex flex-col gap-3 overflow-y-auto pr-0.5">
+              <div className="flex flex-col gap-3">
                 <div className="flex items-center justify-between">
                   <span className="text-[11px] font-semibold uppercase tracking-wider text-muted-foreground">
                     Workspace Media
@@ -1347,7 +1586,12 @@ function EmailBuilder() {
                     .
                   </p>
                 ) : (
-                  <div className="grid grid-cols-2 gap-2">
+                  <div
+                    className={cn(
+                      'grid gap-2',
+                      leftWidth >= 330 ? 'grid-cols-3' : 'grid-cols-2',
+                    )}
+                  >
                     {library.map((asset) => (
                       <button
                         key={asset.id}
@@ -1396,11 +1640,24 @@ function EmailBuilder() {
                 )}
               </div>
             )}
+            </div>
           </aside>
+
+          <PanelResizeHandle
+            side="left"
+            label="Resize left toolkit panel"
+            value={leftWidth}
+            min={MIN_LEFT_WIDTH}
+            max={MAX_LEFT_WIDTH}
+            defaultValue={DEFAULT_LEFT_WIDTH}
+            active={resizingSide === 'left'}
+            onResize={updateLeftPanelWidth}
+            onDragStateChange={(dragging) => setResizingSide(dragging ? 'left' : null)}
+          />
 
           <section
             aria-label="Email canvas"
-            className="overflow-y-auto p-6 transition-colors"
+            className="min-h-0 min-w-0 flex-1 overflow-x-auto overflow-y-auto p-4 transition-colors lg:h-full lg:p-6"
             style={{ backgroundColor: globalStyle.outerBg }}
             onDragOver={(event) => event.preventDefault()}
             onDrop={(event) => onDrop(event, blocks.length)}
@@ -1410,7 +1667,8 @@ function EmailBuilder() {
               style={{
                 maxWidth: device === 'Desktop' ? `${globalStyle.contentWidth}px` : '375px',
                 backgroundColor: globalStyle.contentBg,
-                fontFamily: globalStyle.fontFamily,
+                fontFamily:
+                  resolveEmailFontStack(globalStyle.fontFamily) || EMAIL_FONT_OPTIONS[0].value,
                 borderRadius: `${globalStyle.cardRadius}px`,
                 padding: `${globalStyle.contentPadding}px`,
               }}
@@ -1456,9 +1714,21 @@ function EmailBuilder() {
             </div>
           </section>
 
+          <PanelResizeHandle
+            side="right"
+            label="Resize right block settings panel"
+            value={rightWidth}
+            min={MIN_RIGHT_WIDTH}
+            max={MAX_RIGHT_WIDTH}
+            defaultValue={DEFAULT_RIGHT_WIDTH}
+            active={resizingSide === 'right'}
+            onResize={updateRightPanelWidth}
+            onDragStateChange={(dragging) => setResizingSide(dragging ? 'right' : null)}
+          />
+
           <aside
             aria-label="Block settings"
-            className="flex flex-col gap-6 overflow-y-auto border-t border-border bg-background p-4 lg:border-t-0 lg:border-l"
+            className="flex min-h-0 flex-col gap-6 border-t border-border bg-background p-4 lg:h-full lg:overflow-y-auto lg:border-t-0"
           >
             <BlockInspector
               selected={selected}
@@ -1488,6 +1758,7 @@ function EmailBuilder() {
       <ImportTemplateModal
         open={dialog === 'import'}
         brand={brand}
+        initialTab={importInitialTab}
         onClose={() => setDialog(null)}
         onImport={applyImportedDesign}
       />
@@ -1701,6 +1972,108 @@ function EmailBuilder() {
           />
         </DialogContent>
       </Dialog>
+    </div>
+  )
+}
+
+function PanelResizeHandle({
+  side,
+  label,
+  value,
+  min,
+  max,
+  defaultValue,
+  active,
+  onResize,
+  onDragStateChange,
+}: {
+  side: 'left' | 'right'
+  label: string
+  value: number
+  min: number
+  max: number
+  defaultValue: number
+  active: boolean
+  onResize: (nextWidth: number) => void
+  onDragStateChange: (dragging: boolean) => void
+}) {
+  const dragRef = useRef<{ startX: number; startWidth: number } | null>(null)
+
+  const finishDrag = () => {
+    if (!dragRef.current) return
+    dragRef.current = null
+    onDragStateChange(false)
+  }
+
+  return (
+    <div
+      role="separator"
+      aria-orientation="vertical"
+      aria-label={label}
+      aria-valuenow={value}
+      aria-valuemin={min}
+      aria-valuemax={max}
+      tabIndex={0}
+      title={`${label} — drag to resize, double-click to reset`}
+      onDoubleClick={() => onResize(defaultValue)}
+      onPointerDown={(event) => {
+        if (event.button !== 0) return
+        event.preventDefault()
+        event.currentTarget.setPointerCapture(event.pointerId)
+        dragRef.current = { startX: event.clientX, startWidth: value }
+        onDragStateChange(true)
+      }}
+      onPointerMove={(event) => {
+        if (!dragRef.current) return
+        const delta = event.clientX - dragRef.current.startX
+        const nextWidth =
+          side === 'left'
+            ? dragRef.current.startWidth + delta
+            : dragRef.current.startWidth - delta
+        onResize(nextWidth)
+      }}
+      onPointerUp={finishDrag}
+      onPointerCancel={finishDrag}
+      onLostPointerCapture={finishDrag}
+      onKeyDown={(event) => {
+        const step = event.shiftKey ? 32 : 16
+        if (event.key === 'ArrowRight') {
+          event.preventDefault()
+          onResize(side === 'left' ? value + step : value - step)
+        } else if (event.key === 'ArrowLeft') {
+          event.preventDefault()
+          onResize(side === 'left' ? value - step : value + step)
+        } else if (event.key === 'Home') {
+          event.preventDefault()
+          onResize(min)
+        } else if (event.key === 'End') {
+          event.preventDefault()
+          onResize(max)
+        } else if (event.key === 'Enter') {
+          event.preventDefault()
+          onResize(defaultValue)
+        }
+      }}
+      className="group relative z-20 -mx-1 hidden w-2 shrink-0 cursor-col-resize touch-none select-none items-center justify-center focus-visible:outline-none lg:flex"
+    >
+      <div
+        className={cn(
+          'h-full w-px transition-colors',
+          active
+            ? 'w-0.5 bg-primary'
+            : 'bg-border group-hover:w-0.5 group-hover:bg-primary/70 group-focus-visible:w-0.5 group-focus-visible:bg-primary',
+        )}
+      />
+      <div
+        className={cn(
+          'pointer-events-none absolute flex h-8 w-3 items-center justify-center rounded-full border bg-background shadow-2xs transition-all',
+          active
+            ? 'scale-105 border-primary text-primary opacity-100'
+            : 'border-border text-muted-foreground opacity-75 group-hover:border-primary/70 group-hover:text-primary group-hover:opacity-100 group-focus-visible:border-primary group-focus-visible:text-primary group-focus-visible:opacity-100',
+        )}
+      >
+        <GripVertical className="size-3" />
+      </div>
     </div>
   )
 }

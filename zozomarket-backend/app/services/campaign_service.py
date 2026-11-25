@@ -388,6 +388,15 @@ async def run_dispatch(session: AsyncSession, campaign_id: str) -> None:
     campaign = await session.get(Campaign, campaign_id)
     if campaign is None or campaign.status is not CampaignStatus.SENDING:
         return
+    from app.core.tenancy import workspace_scope
+    from app.services.aws_credentials import load_aws_credentials
+
+    with workspace_scope(campaign.workspace_id):
+        await load_aws_credentials(session, campaign.workspace_id)
+        await _run_dispatch_scoped(session, campaign)
+
+
+async def _run_dispatch_scoped(session: AsyncSession, campaign: Campaign) -> None:
     logger.info("Dispatching campaign %s (%s)", campaign.id, campaign.name)
     workspace = await session.get(Workspace, campaign.workspace_id)
     identity = await sending_identity(session, campaign)

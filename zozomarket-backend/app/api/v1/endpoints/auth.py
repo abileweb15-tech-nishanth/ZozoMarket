@@ -1,4 +1,4 @@
-from fastapi import APIRouter, Request
+from fastapi import APIRouter, File, Request, UploadFile
 
 from app.api.deps import CurrentUser, DbSession
 from app.core.config import settings
@@ -76,6 +76,18 @@ async def me(user: CurrentUser):
 @router.patch("/me", response_model=ApiResponse[UserRead])
 async def update_me(db: DbSession, user: CurrentUser, body: ProfileUpdate):
     updated = await auth_service.update_profile(db, user, body)
+    return ApiResponse(data=UserRead.from_user(updated))
+
+
+@router.post("/me/avatar", response_model=ApiResponse[UserRead])
+async def upload_my_avatar(db: DbSession, user: CurrentUser, file: UploadFile = File(...)):
+    updated = await auth_service.upload_avatar(db, user, file)
+    return ApiResponse(data=UserRead.from_user(updated))
+
+
+@router.delete("/me/avatar", response_model=ApiResponse[UserRead])
+async def remove_my_avatar(db: DbSession, user: CurrentUser):
+    updated = await auth_service.remove_avatar(db, user)
     return ApiResponse(data=UserRead.from_user(updated))
 
 

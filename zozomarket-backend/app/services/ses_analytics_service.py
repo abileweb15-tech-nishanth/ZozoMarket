@@ -15,6 +15,7 @@ import boto3
 from botocore.exceptions import ClientError
 
 from app.core.config import settings
+from app.core.tenancy import current_workspace_id
 from app.services.aws_credentials import get_aws_credentials
 from app.schemas.ses_analytics import (
     SesAnalyticsResponse,
@@ -27,11 +28,23 @@ logger = logging.getLogger(__name__)
 
 _METRICS = ("Send", "Delivery", "Open", "Click", "Bounce", "Complaint", "Reject")
 
-_CACHE: dict[tuple[str, str, int], tuple[float, SesAnalyticsResponse]] = {}
-_ACTIVE_CAMPAIGNS_CACHE: tuple[float, str, list[str]] = (0.0, "", [])
-_INFLIGHT_LOCKS: dict[tuple[str, str, int], asyncio.Lock] = {}
+_CACHE: dict[tuple[str, str, str, int], tuple[float, SesAnalyticsResponse]] = {}
+_ACTIVE_CAMPAIGNS_CACHE: dict[tuple[str, str], tuple[float, list[str]]] = {}
+_INFLIGHT_LOCKS: dict[tuple[str, str, str, int], asyncio.Lock] = {}
 _CAMPAIGNS_LOCK: asyncio.Lock | None = None
 _CACHE_TTL_SECONDS = 300.0
+
+
+def invalidate_cache(workspace_id: str | None = None) -> None:
+    """Clear CloudWatch SES analytics caches for one workspace or across all workspaces."""
+    if workspace_id is None:
+        _CACHE.clear()
+        _ACTIVE_CAMPAIGNS_CACHE.clear()
+        return
+    for key in [k for k in _CACHE if k[0] == workspace_id]:
+        _CACHE.pop(key, None)
+    for key in [k for k in _ACTIVE_CAMPAIGNS_CACHE if k[0] == workspace_id]:
+        _ACTIVE_CAMPAIGNS_CACHE.pop(key, None)
 
 
 def _active_region() -> str:
@@ -104,35 +117,38 @@ def _discover_active_campaigns_sync() -> list[str]:
 
 
 def _get_active_campaigns_sync_cached(force_refresh: bool = False) -> list[str]:
-    global _ACTIVE_CAMPAIGNS_CACHE
+    wid = current_workspace_id.get() or ""
     region = _active_region()
+    cache_key = (wid, region)
     now = time.monotonic()
-    cached_ts, cached_region, cached_list = _ACTIVE_CAMPAIGNS_CACHE
+    cached = _ACTIVE_CAMPAIGNS_CACHE.get(cache_key)
     if (
         not force_refresh
-        and cached_list
-        and cached_region == region
-        and (now - cached_ts < _CACHE_TTL_SECONDS * 2)
+        and cached is not None
+        and cached[1]
+        and (now - cached[0] < _CACHE_TTL_SECONDS * 2)
     ):
-        return cached_list
+        return cached[1]
     campaigns = _discover_active_campaigns_sync()
-    _ACTIVE_CAMPAIGNS_CACHE = (now, region, campaigns)
+    _ACTIVE_CAMPAIGNS_CACHE[cache_key] = (now, campaigns)
     return campaigns
 
 
 async def get_active_campaigns(*, force_refresh: bool = False) -> list[str]:
-    """Returns active campaign tag names discovered in CloudWatch."""
+    """Returns active campaign tag names discovered in CloudWatch for the active workspace."""
     global _CAMPAIGNS_LOCK
+    wid = current_workspace_id.get() or ""
     region = _active_region()
+    cache_key = (wid, region)
     now = time.monotonic()
-    cached_ts, cached_region, cached_list = _ACTIVE_CAMPAIGNS_CACHE
+    cached = _ACTIVE_CAMPAIGNS_CACHE.get(cache_key)
     if (
         not force_refresh
-        and cached_list
-        and cached_region == region
-        and (now - cached_ts < _CACHE_TTL_SECONDS * 2)
+        and cached is not None
+        and cached[1]
+        and (now - cached[0] < _CACHE_TTL_SECONDS * 2)
     ):
-        return cached_list
+        return cached[1]
 
     if _CAMPAIGNS_LOCK is None:
         _CAMPAIGNS_LOCK = asyncio.Lock()
@@ -394,12 +410,13 @@ async def get_ses_analytics(
     *,
     force_refresh: bool = False,
 ) -> SesAnalyticsResponse:
-    """Fetch SES CloudWatch analytics with region-scoped TTL caching and single-flight locking."""
+    """Fetch SES CloudWatch analytics with workspace + region-scoped TTL caching and single-flight locking."""
+    wid = current_workspace_id.get() or ""
     tf_hours = parse_timeframe(timeframe)
     camp_key = (campaign or "all").strip().lower()
     region = _active_region()
 
-    cache_key = (region, camp_key, tf_hours)
+    cache_key = (wid, region, camp_key, tf_hours)
     now = time.monotonic()
     if not force_refresh:
         cached = _CACHE.get(cache_key)

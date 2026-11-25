@@ -1,7 +1,8 @@
 """Amazon SQS Event Worker.
 
-Continuously long-polls the SES SQS queue for Open, Click, Delivery, and Bounce events
-and updates individual recipient records in real time.
+Continuously long-polls each configured workspace's SES SQS queue for Open, Click,
+Delivery, and Bounce events and updates individual recipient records in real time,
+strictly isolated per workspace.
 """
 
 import argparse
@@ -9,32 +10,77 @@ import asyncio
 import contextlib
 import logging
 
+from sqlalchemy import select
+
 from app.core import database
 from app.core.config import settings
+from app.core.tenancy import workspace_scope
+from app.models.account import Workspace
 from app.services import sqs_event_service
-from app.services.aws_credentials import get_aws_credentials, load_aws_credentials
+from app.services.aws_credentials import (
+    credentials_from_workspace,
+    set_aws_credentials_cache,
+)
 
 logger = logging.getLogger(__name__)
 
 
+async def _poll_all_workspaces(*, max_messages: int, wait_seconds: int) -> dict:
+    total_processed = 0
+    total_errors = 0
+    events: list[dict] = []
+
+    async with database.SessionLocal() as session:
+        rows = (
+            await session.scalars(
+                select(Workspace).where(
+                    Workspace.aws_access_key_id.is_not(None),
+                    Workspace.aws_secret_access_key.is_not(None),
+                    Workspace.sqs_queue_url.is_not(None),
+                )
+            )
+        ).all()
+
+    for ws in rows:
+        creds = credentials_from_workspace(ws)
+        if creds is None or not creds.sqs_queue_url:
+            continue
+        set_aws_credentials_cache(creds, ws.id)
+        try:
+            async with database.SessionLocal() as ws_session:
+                with workspace_scope(ws.id):
+                    result = await sqs_event_service.poll_and_process_sqs(
+                        ws_session,
+                        queue_url=creds.sqs_queue_url,
+                        creds=creds,
+                        max_messages=max_messages,
+                        wait_seconds=wait_seconds,
+                    )
+                    total_processed += int(result.get("processed", 0))
+                    total_errors += int(result.get("errors", 0))
+                    if result.get("events"):
+                        events.extend(result["events"])
+        except Exception:
+            total_errors += 1
+            logger.exception("SQS worker poll failed for workspace %s", ws.id)
+
+    return {"processed": total_processed, "errors": total_errors, "events": events}
+
+
 async def _sqs_loop(interval: float, wait_seconds: int, max_messages: int) -> None:
-    logger.info("SQS event worker loop started (queue: %s)", settings.SQS_QUEUE_URL)
+    logger.info("SQS event worker loop started (multi-workspace mode)")
     while True:
         try:
-            async with database.SessionLocal() as session:
-                if get_aws_credentials() is None:
-                    await load_aws_credentials(session)
-                result = await sqs_event_service.poll_and_process_sqs(
-                    session,
-                    max_messages=max_messages,
-                    wait_seconds=wait_seconds,
+            result = await _poll_all_workspaces(
+                max_messages=max_messages,
+                wait_seconds=wait_seconds,
+            )
+            if result.get("processed", 0) > 0:
+                logger.info(
+                    "SQS worker processed %d event(s): %s",
+                    result["processed"],
+                    result.get("events"),
                 )
-                if result.get("processed", 0) > 0:
-                    logger.info(
-                        "SQS worker processed %d event(s): %s",
-                        result["processed"],
-                        result.get("events"),
-                    )
         except Exception:
             logger.exception("SQS worker poll iteration failed")
 
@@ -66,15 +112,10 @@ class SqsWorker:
 
 
 async def run_once() -> dict:
-    async with database.SessionLocal() as session:
-        if get_aws_credentials() is None:
-            await load_aws_credentials(session)
-        result = await sqs_event_service.poll_and_process_sqs(
-            session,
-            max_messages=settings.SQS_MAX_MESSAGES,
-            wait_seconds=2,
-        )
-        return result
+    return await _poll_all_workspaces(
+        max_messages=settings.SQS_MAX_MESSAGES,
+        wait_seconds=2,
+    )
 
 
 def main() -> None:

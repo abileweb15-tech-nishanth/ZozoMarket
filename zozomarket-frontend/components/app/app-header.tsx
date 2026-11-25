@@ -21,6 +21,7 @@ export function AppHeader() {
   const router = useRouter()
   const nav = findNav(pathname)
   const [user, setUser] = useState<SessionUser | null>(null)
+  const [avatarFailed, setAvatarFailed] = useState(false)
   const { isOpen, toggle, mobileOpen, setMobileOpen } = useSidebar()
 
   useEffect(() => {
@@ -29,6 +30,10 @@ export function AppHeader() {
     window.addEventListener('zozo-session', read)
     return () => window.removeEventListener('zozo-session', read)
   }, [])
+
+  useEffect(() => {
+    setAvatarFailed(false)
+  }, [user?.avatarUrl])
 
   const initials = (user?.name || 'You').split(' ').map((part) => part[0]).slice(0, 2).join('').toUpperCase()
 
@@ -70,7 +75,9 @@ export function AppHeader() {
       </nav>
 
       <div className="ml-auto flex items-center gap-2">
-        <span className="hidden max-w-40 truncate text-sm font-medium sm:inline">{user?.workspaceName ?? 'Workspace'}</span>
+        <span className="hidden max-w-44 truncate rounded-md border border-border bg-muted/50 px-2.5 py-1 text-xs font-medium text-foreground sm:inline">
+          {user?.workspaceName ?? 'Workspace'}
+        </span>
 
         <ApprovalBellButton />
         <ThemeToggle />
@@ -85,15 +92,19 @@ export function AppHeader() {
             <CircleHelp />
           </Button>
         </Link>
-        <Link href="/documentation" target="_blank" rel="noopener noreferrer" aria-label="Open Documentation" title="Open Documentation" className="hidden sm:inline-flex">
-          <Button variant="ghost" size="icon" aria-label="Help & Documentation">
-            <CircleHelp />
-          </Button>
-        </Link>
 
         <DropdownMenu>
-          <DropdownMenuTrigger render={<button type="button" aria-label="Account menu" className="flex size-8 items-center justify-center rounded-full bg-accent text-xs font-semibold text-accent-foreground focus-visible:outline-2 focus-visible:outline-ring" />}>
-            {initials}
+          <DropdownMenuTrigger render={<button type="button" aria-label="Account menu" className="flex size-8 items-center justify-center overflow-hidden rounded-full border border-border bg-accent text-xs font-semibold text-accent-foreground focus-visible:outline-2 focus-visible:outline-ring" />}>
+            {user?.avatarUrl && !avatarFailed ? (
+              <img
+                src={user.avatarUrl}
+                alt={user.name || 'Profile photo'}
+                className="size-full object-cover"
+                onError={() => setAvatarFailed(true)}
+              />
+            ) : (
+              initials
+            )}
           </DropdownMenuTrigger>
           <DropdownMenuContent align="end" className="w-52">
             <DropdownMenuGroup>

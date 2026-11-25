@@ -40,6 +40,8 @@ class Form(UUIDMixin, WorkspaceMixin, TimestampMixin, Base):
     redirect_url: Mapped[str | None] = mapped_column(String(500))
     # Extra fields beyond email/name: [{"name","label","type","required"}]
     fields: Mapped[list[dict[str, Any]]] = mapped_column(JSON, default=list, nullable=False)
+    design: Mapped[dict[str, Any]] = mapped_column(JSON, default=dict, nullable=False)
+    allowed_domains: Mapped[list[str]] = mapped_column(JSON, default=list, nullable=False)
     tags: Mapped[list[str]] = mapped_column(JSON, default=list, nullable=False)
     double_opt_in: Mapped[bool] = mapped_column(Boolean, default=False, nullable=False)
     views: Mapped[int] = mapped_column(Integer, default=0, nullable=False)

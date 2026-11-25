@@ -200,3 +200,115 @@ async def test_form_submissions_and_export(client, anon_client):
     assert "Alice Developer" in csv_text
     assert "Tech Corp" in csv_text
     assert "Loving the product so far!" in csv_text
+
+
+async def test_public_form_cors_headers(client, anon_client):
+    form = await _live_form(client, fields=[])
+    slug = form["slug"]
+
+    preflight = await anon_client.options(
+        f"/api/v1/public/forms/{slug}/submit",
+        headers={
+            "Origin": "https://myblog.example",
+            "Access-Control-Request-Method": "POST",
+        },
+    )
+    assert preflight.status_code == 204
+    assert preflight.headers.get("access-control-allow-origin") == "https://myblog.example"
+
+    private_preflight = await anon_client.options(
+        "/api/v1/forms",
+        headers={
+            "Origin": "https://myblog.example",
+            "Access-Control-Request-Method": "GET",
+        },
+    )
+    assert private_preflight.headers.get("access-control-allow-origin") != "https://myblog.example"
+
+
+async def test_native_html_urlencoded_submit_and_metadata(client, anon_client):
+    form = await _live_form(client, fields=[{"name": "source_note", "label": "Source", "required": False}])
+    slug = form["slug"]
+
+    res = await anon_client.post(
+        f"/api/v1/public/forms/{slug}/submit",
+        data={
+            "email": "wp-reader@example.com",
+            "name": "WordPress Reader",
+            "consent": "on",
+            "source_note": "Sidebar widget",
+        },
+        headers={
+            "X-Forwarded-For": "203.0.113.42, 10.0.0.1",
+            "User-Agent": "WordPressTestBrowser/1.0",
+        },
+        follow_redirects=False,
+    )
+    assert res.status_code == 303
+    assert f"/public/pages/{slug}?submitted=1" in res.headers["location"]
+
+    subs = (await client.get(f"{BASE}/{form['id']}/submissions")).json()["data"]
+    assert len(subs) == 1
+    assert subs[0]["email"] == "wp-reader@example.com"
+    assert subs[0]["ipAddress"] == "203.0.113.42"
+    assert subs[0]["data"]["source_note"] == "Sidebar widget"
+
+
+async def test_allowed_domains_enforcement(client, anon_client):
+    form = await _live_form(client, fields=[], allowed_domains=["mysite.com"])
+    slug = form["slug"]
+
+    blocked = await anon_client.post(
+        f"/api/v1/public/forms/{slug}/submit",
+        json={"email": "x@example.com"},
+        headers={"Origin": "https://evil.example"},
+    )
+    assert blocked.status_code == 403
+
+    allowed = await anon_client.post(
+        f"/api/v1/public/forms/{slug}/submit",
+        json={"email": "ok@example.com"},
+        headers={"Origin": "https://www.mysite.com"},
+    )
+    assert allowed.status_code == 200
+
+
+async def test_design_roundtrip_and_select_validation(client, anon_client):
+    form = await _live_form(
+        client,
+        fields=[{"name": "plan", "label": "Plan", "type": "select", "required": True, "options": ["Free", "Pro"]}],
+        design={"buttonText": "Join now", "buttonColor": "#d97706", "layout": "inline", "nameRequired": True},
+    )
+    slug = form["slug"]
+
+    cfg = (await anon_client.get(f"/api/v1/public/forms/{slug}")).json()["data"]
+    assert cfg["design"]["buttonText"] == "Join now"
+    assert cfg["design"]["buttonColor"] == "#d97706"
+    assert cfg["design"]["layout"] == "inline"
+    assert cfg["design"]["nameRequired"] is True
+
+    bad_opt = await anon_client.post(
+        f"/api/v1/public/forms/{slug}/submit",
+        json={"email": "s@example.com", "name": "Sam", "fields": {"plan": "Invalid"}},
+    )
+    assert bad_opt.status_code == 400
+
+    ok = await anon_client.post(
+        f"/api/v1/public/forms/{slug}/submit",
+        json={"email": "s@example.com", "name": "Sam", "fields": {"plan": "Pro"}},
+    )
+    assert ok.status_code == 200
+
+
+async def test_embed_script_endpoint(client, anon_client):
+    form = await _live_form(client, fields=[])
+    slug = form["slug"]
+
+    js_res = await anon_client.get(f"/api/v1/public/forms/{slug}/embed.js")
+    assert js_res.status_code == 200
+    assert "application/javascript" in js_res.headers["content-type"]
+    assert slug in js_res.text
+
+    await client.patch(f"{BASE}/{form['id']}", json={"status": "Paused"})
+    paused_res = await anon_client.get(f"/api/v1/public/forms/{slug}/embed.js")
+    assert paused_res.status_code == 404

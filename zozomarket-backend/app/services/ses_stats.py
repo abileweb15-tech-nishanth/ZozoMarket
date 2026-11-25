@@ -13,6 +13,7 @@ import boto3
 from botocore.exceptions import ClientError
 
 from app.core.config import settings
+from app.core.tenancy import current_workspace_id
 from app.services.aws_credentials import get_aws_credentials
 
 logger = logging.getLogger(__name__)
@@ -25,8 +26,16 @@ _METRIC_KEYS = {
     "Click": "clicks",
     "Bounce": "bounces",
 }
-_CACHE: dict[tuple[str, str, str, str], tuple[float, dict[dt.date, dict[str, int]]]] = {}
+_CACHE: dict[tuple[str, str, str, str, str], tuple[float, dict[dt.date, dict[str, int]]]] = {}
 _TTL_SECONDS = 120.0
+
+
+def invalidate_cache(workspace_id: str | None = None) -> None:
+    if workspace_id is None:
+        _CACHE.clear()
+        return
+    for key in [k for k in _CACHE if k[0] == workspace_id]:
+        _CACHE.pop(key, None)
 
 
 def _blank() -> dict[str, int]:
@@ -214,10 +223,11 @@ async def daily_counts(
     start: dt.date, end: dt.date, campaign_name: str | None = None
 ) -> dict[dt.date, dict[str, int]] | None:
     """Per-day SES counts, or None when CloudWatch cannot be read."""
+    wid = current_workspace_id.get() or ""
     creds = get_aws_credentials()
     region = (creds.region if creds else settings.AWS_REGION or "").strip()
     dimension = (campaign_name or (creds.cloudwatch_dimension_value if creds else "zozomarket")).strip()
-    key = (start.isoformat(), end.isoformat(), region, dimension)
+    key = (wid, start.isoformat(), end.isoformat(), region, dimension)
     cached = _CACHE.get(key)
     now = time.monotonic()
     if cached is not None and now - cached[0] < _TTL_SECONDS:

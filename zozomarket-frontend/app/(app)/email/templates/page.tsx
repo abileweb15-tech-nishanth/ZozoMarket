@@ -1,32 +1,121 @@
 'use client'
 
 import { useRouter } from 'next/navigation'
-import { useEffect, useState } from 'react'
-import { LayoutTemplate } from 'lucide-react'
+import { useEffect, useMemo, useRef, useState } from 'react'
+import { LayoutTemplate, Pencil, Trash2 } from 'lucide-react'
 import { toast } from 'sonner'
 import { Button } from '@/components/ui/button'
-import { Dialog, DialogContent, DialogFooter, DialogHeader, DialogTitle, DialogDescription } from '@/components/ui/dialog'
-import { PageHeader, SearchInput, FilterBar, EmptyState, ConfirmDialog, CardGridSkeleton } from '@/components/app/shared'
+import {
+  Dialog,
+  DialogContent,
+  DialogFooter,
+  DialogHeader,
+  DialogTitle,
+  DialogDescription,
+} from '@/components/ui/dialog'
+import {
+  PageHeader,
+  SearchInput,
+  FilterBar,
+  EmptyState,
+  ConfirmDialog,
+  CardGridSkeleton,
+} from '@/components/app/shared'
 import { Skeleton } from '@/components/ui/skeleton'
-import { api, type EmailBlock } from '@/lib/api'
-import { ensureFooter, starterLayouts } from '@/lib/email-design'
+import { api, type EmailBlock, type TemplateGlobalStyle, type WorkspaceSettings } from '@/lib/api'
+import {
+  TEMPLATE_CATEGORIES,
+  defaultGlobalStyle,
+  ensureFooter,
+  starterLayouts,
+  type Brand,
+} from '@/lib/email-design'
 import { cn } from '@/lib/utils'
-
-const categories = ['All', 'Newsletter', 'Promotional', 'Welcome Email', 'Product Launch', 'Event Invitation', 'Abandoned Cart', 'Re-engagement', 'General']
 
 type Card = {
   id: string
   name: string
   category: string
+  description?: string
+  tags?: string[]
   subject: string
   preheader: string
   saved: boolean
+  thumbnail?: string
   design?: EmailBlock[]
+  globalStyle?: TemplateGlobalStyle
+}
+
+function SavedTemplateThumb({
+  templateId,
+  name,
+  cachedHtml,
+  onLoaded,
+}: {
+  templateId: string
+  name: string
+  cachedHtml?: string
+  onLoaded: (id: string, html: string) => void
+}) {
+  const containerRef = useRef<HTMLDivElement | null>(null)
+  const [visible, setVisible] = useState(Boolean(cachedHtml))
+
+  useEffect(() => {
+    if (cachedHtml || visible) return
+    const el = containerRef.current
+    if (!el || typeof IntersectionObserver === 'undefined') {
+      setVisible(true)
+      return
+    }
+    const observer = new IntersectionObserver(
+      (entries) => {
+        if (entries.some((entry) => entry.isIntersecting)) {
+          setVisible(true)
+          observer.disconnect()
+        }
+      },
+      { rootMargin: '200px' },
+    )
+    observer.observe(el)
+    return () => observer.disconnect()
+  }, [cachedHtml, visible])
+
+  useEffect(() => {
+    if (!visible || cachedHtml) return
+    let active = true
+    api.templates
+      .previewHtml(templateId)
+      .then((html) => {
+        if (active) onLoaded(templateId, html)
+      })
+      .catch(() => undefined)
+    return () => {
+      active = false
+    }
+  }, [visible, cachedHtml, templateId, onLoaded])
+
+  return (
+    <div ref={containerRef} className="relative h-full w-full bg-white">
+      {cachedHtml ? (
+        <iframe
+          key={cachedHtml}
+          title={`${name} thumbnail`}
+          sandbox=""
+          srcDoc={cachedHtml}
+          tabIndex={-1}
+          className="pointer-events-none absolute top-0 left-0 h-[200%] w-[200%] origin-top-left scale-50 border-0 bg-white"
+        />
+      ) : (
+        <Skeleton className="h-full w-full rounded-none" />
+      )}
+    </div>
+  )
 }
 
 export default function TemplatesPage() {
   const router = useRouter()
   const [saved, setSaved] = useState<Card[]>([])
+  const [workspace, setWorkspace] = useState<WorkspaceSettings | null>(null)
   const [loading, setLoading] = useState(true)
   const [q, setQ] = useState('')
   const [cat, setCat] = useState('All')
@@ -38,53 +127,104 @@ export default function TemplatesPage() {
 
   useEffect(() => {
     let active = true
-    api.templates.list()
-      .then((rows) => {
+    Promise.allSettled([api.templates.list(), api.workspace.get()])
+      .then(([tplRes, wsRes]) => {
         if (!active) return
-        const cards = rows.map((row) => ({
-          id: row.id,
-          name: row.name,
-          category: row.category,
-          subject: row.subject || '',
-          preheader: row.preheader || '',
-          saved: true,
-        }))
-        setSaved(cards)
-        cards.forEach((card) => {
-          api.templates.previewHtml(card.id)
-            .then((html) => { if (active) setThumbs((current) => ({ ...current, [card.id]: html })) })
-            .catch(() => undefined)
-        })
+        const ws = wsRes.status === 'fulfilled' ? wsRes.value : null
+        if (ws) setWorkspace(ws)
+
+        if (tplRes.status === 'fulfilled') {
+          const cards: Card[] = tplRes.value.map((row) => ({
+            id: row.id,
+            name: row.name,
+            category: row.category,
+            subject: row.subject || '',
+            preheader: row.preheader || '',
+            saved: true,
+          }))
+          setSaved(cards)
+        } else {
+          toast.error(
+            tplRes.reason instanceof Error ? tplRes.reason.message : 'Could not load templates',
+          )
+        }
       })
-      .catch((err: Error) => { if (active) toast.error(err.message) })
-      .finally(() => { if (active) setLoading(false) })
-    starterLayouts.forEach((layout) => {
-      const id = `starter-${layout.key}`
-      api.templates.render({ design: layout.design(), preheader: layout.preheader })
-        .then((rendered) => { if (active) setThumbs((current) => ({ ...current, [id]: rendered.html })) })
-        .catch(() => undefined)
-    })
-    return () => { active = false }
+      .finally(() => {
+        if (active) setLoading(false)
+      })
+    return () => {
+      active = false
+    }
   }, [])
 
-  const starters: Card[] = starterLayouts.map((layout) => ({
-    id: `starter-${layout.key}`,
-    name: layout.name,
-    category: layout.category,
-    subject: layout.subject,
-    preheader: layout.preheader,
-    saved: false,
-    design: layout.design(),
-  }))
-  const list = [...saved, ...starters].filter((item) =>
-    (cat === 'All' || item.category === cat) && item.name.toLowerCase().includes(q.toLowerCase()),
+  const brand: Partial<Brand> | undefined = workspace ?? undefined
+
+  const starters: Card[] = useMemo(() => {
+    const savedNames = new Set(saved.map((item) => item.name.trim().toLowerCase()))
+    return starterLayouts
+      .filter((layout) => !savedNames.has(layout.name.trim().toLowerCase()))
+      .map((layout) => ({
+        id: `starter-${layout.key}`,
+        name: layout.name,
+        category: layout.category,
+        description: layout.description,
+        tags: layout.tags,
+        subject: layout.subject,
+        preheader: layout.preheader,
+        thumbnail: layout.thumbnail,
+        saved: false,
+        design: layout.design(brand),
+        globalStyle: layout.globalStyle(brand),
+      }))
+  }, [saved, brand])
+
+  const categories = useMemo(() => {
+    const base: string[] = ['All', ...TEMPLATE_CATEGORIES]
+    const seen = new Set(base.map((c) => c.toLowerCase()))
+    saved.forEach((item) => {
+      const label = (item.category || '').trim()
+      if (label && !seen.has(label.toLowerCase())) {
+        seen.add(label.toLowerCase())
+        base.push(label)
+      }
+    })
+    return base
+  }, [saved])
+
+  const query = q.trim().toLowerCase()
+  const matchesFilter = (item: Card) => {
+    if (cat !== 'All' && item.category !== cat) return false
+    if (!query) return true
+    return (
+      item.name.toLowerCase().includes(query) ||
+      item.category.toLowerCase().includes(query) ||
+      (item.description || '').toLowerCase().includes(query) ||
+      (item.tags || []).some((tag) => tag.toLowerCase().includes(query))
+    )
+  }
+
+  const filteredSaved = saved.filter(matchesFilter)
+  const filteredStarters = starters.filter(matchesFilter)
+  const list = [...filteredSaved, ...filteredStarters]
+
+  const handleSavedThumbLoaded = useMemo(
+    () => (id: string, html: string) => {
+      setThumbs((current) => (current[id] === html ? current : { ...current, [id]: html }))
+    },
+    [],
   )
 
   const loadHtml = async (item: Card) => {
     if (thumbs[item.id]) return thumbs[item.id]
     const html = item.saved
       ? await api.templates.previewHtml(item.id)
-      : (await api.templates.render({ design: item.design || [], preheader: item.preheader })).html
+      : (
+          await api.templates.render({
+            design: item.design || [],
+            preheader: item.preheader,
+            globalStyle: item.globalStyle ?? defaultGlobalStyle(brand),
+          })
+        ).html
     setThumbs((current) => ({ ...current, [item.id]: html }))
     return html
   }
@@ -108,7 +248,7 @@ export default function TemplatesPage() {
   const useTemplate = async (item: Card) => {
     setBusy(true)
     try {
-      const workspace = await api.workspace.get()
+      const ws = workspace ?? (await api.workspace.get())
       const detail = item.saved ? await api.templates.get(item.id) : null
       const source = detail ? detail.design : item.design || []
       const htmlOnly = !!detail && source.length === 0 && detail.html.trim().length > 0
@@ -116,11 +256,16 @@ export default function TemplatesPage() {
         name: item.name,
         subject: item.subject,
         preheader: item.preheader,
-        ...(htmlOnly ? { html: detail.html, design: [] } : { design: ensureFooter(source, workspace) }),
+        ...(htmlOnly
+          ? { html: detail.html, design: [] }
+          : {
+              design: ensureFooter(source, ws),
+              globalStyle: detail?.globalStyle ?? item.globalStyle ?? defaultGlobalStyle(ws),
+            }),
         templateId: item.saved ? item.id : undefined,
-        fromName: workspace.fromName || workspace.name,
-        fromEmail: workspace.fromEmail,
-        replyTo: workspace.replyTo,
+        fromName: ws.fromName || ws.name,
+        fromEmail: ws.fromEmail,
+        replyTo: ws.replyTo,
       })
       router.push(`/email/builder?campaign=${created.id}`)
     } catch (err) {
@@ -130,17 +275,113 @@ export default function TemplatesPage() {
     }
   }
 
+  const renderCard = (item: Card) => (
+    <li key={item.id} className="group flex flex-col overflow-hidden rounded-xl border border-border bg-card transition-colors hover:border-foreground/20">
+      <button
+        type="button"
+        aria-label={`Preview ${item.name}`}
+        onClick={() => {
+          void openPreview(item)
+        }}
+        className="relative aspect-[3/4] overflow-hidden border-b border-border/60 bg-muted/30 text-left"
+      >
+        {item.thumbnail ? (
+          <img
+            src={item.thumbnail}
+            alt={`${item.name} email preview`}
+            loading="lazy"
+            className="h-full w-full object-cover object-top transition-transform duration-300 group-hover:scale-[1.02]"
+          />
+        ) : (
+          <SavedTemplateThumb
+            templateId={item.id}
+            name={item.name}
+            cachedHtml={thumbs[item.id]}
+            onLoaded={handleSavedThumbLoaded}
+          />
+        )}
+      </button>
+      <div className="flex flex-1 flex-col gap-3 p-4">
+        <div className="flex items-start justify-between gap-2">
+          <div className="min-w-0">
+            <h2 className="truncate text-sm font-semibold">{item.name}</h2>
+            <p className="text-xs text-muted-foreground">{item.category}</p>
+          </div>
+          {item.saved ? (
+            <div className="flex shrink-0 items-center gap-0.5">
+              <Button
+                variant="ghost"
+                size="icon-sm"
+                title="Edit template"
+                aria-label={`Edit ${item.name}`}
+                onClick={() => router.push(`/email/builder?template=${item.id}`)}
+              >
+                <Pencil className="size-3.5" />
+              </Button>
+              <Button
+                variant="ghost"
+                size="icon-sm"
+                className="text-muted-foreground hover:text-destructive"
+                title="Delete template"
+                aria-label={`Delete ${item.name}`}
+                onClick={() => setToDelete(item)}
+              >
+                <Trash2 className="size-3.5" />
+              </Button>
+            </div>
+          ) : (
+            <span className="shrink-0 rounded-md border border-border bg-muted px-2 py-0.5 text-[10px] font-medium text-muted-foreground">
+              Starter
+            </span>
+          )}
+        </div>
+        <div className="mt-auto grid grid-cols-2 gap-2">
+          <Button
+            size="sm"
+            variant="outline"
+            onClick={() => {
+              void openPreview(item)
+            }}
+          >
+            Preview
+          </Button>
+          <Button
+            size="sm"
+            disabled={busy}
+            onClick={() => {
+              void useTemplate(item)
+            }}
+          >
+            Use Template
+          </Button>
+        </div>
+      </div>
+    </li>
+  )
+
   return (
     <div>
       <PageHeader title="Email Templates" description="Start from a saved layout or one of the starter emails." />
-      <FilterBar>
-        <SearchInput value={q} onChange={setQ} placeholder="Search templates" />
-      </FilterBar>
-      <div role="group" aria-label="Categories" className="mb-6 flex flex-wrap gap-2">
-        {categories.map((item) => (
-          <button key={item} type="button" aria-pressed={cat === item} onClick={() => setCat(item)}
-            className={cn('h-8 rounded-full border px-3 text-sm focus-visible:outline-2 focus-visible:outline-ring', cat === item ? 'border-accent-foreground/20 bg-accent font-medium text-accent-foreground' : 'border-border bg-background text-muted-foreground hover:text-foreground')}>{item}</button>
-        ))}
+      <div className="mb-6 flex flex-col gap-3 lg:flex-row lg:items-center lg:justify-between">
+        <div role="group" aria-label="Categories" className="flex flex-wrap gap-1.5">
+          {categories.map((item) => (
+            <button
+              key={item}
+              type="button"
+              aria-pressed={cat === item}
+              onClick={() => setCat(item)}
+              className={cn(
+                'h-8 rounded-lg border px-3 text-xs font-medium transition-colors focus-visible:outline-2 focus-visible:outline-ring',
+                cat === item
+                  ? 'border-accent-foreground/20 bg-accent text-accent-foreground'
+                  : 'border-border bg-background text-muted-foreground hover:bg-muted hover:text-foreground',
+              )}
+            >
+              {item}
+            </button>
+          ))}
+        </div>
+        <SearchInput value={q} onChange={setQ} placeholder="Search templates" className="lg:w-64 shrink-0" />
       </div>
       {loading ? (
         <CardGridSkeleton
@@ -148,36 +389,41 @@ export default function TemplatesPage() {
           aspect="aspect-[3/4]"
           className="grid grid-cols-1 gap-6 sm:grid-cols-2 lg:grid-cols-3 xl:grid-cols-4"
         />
-      ) : list.length === 0 ? <EmptyState icon={LayoutTemplate} title="No templates match" description="Try a different category or search term." /> : (
-        <ul className="grid grid-cols-1 gap-6 sm:grid-cols-2 lg:grid-cols-3 xl:grid-cols-4">
-          {list.map((item) => (
-            <li key={item.id} className="flex flex-col overflow-hidden rounded-xl border border-border bg-card">
-              <button type="button" aria-label={`Preview ${item.name}`} onClick={() => { void openPreview(item) }} className="relative aspect-[3/4] overflow-hidden bg-white text-left">
-                {thumbs[item.id] ? (
-                  <iframe key={thumbs[item.id]} title="" sandbox="" srcDoc={thumbs[item.id]} tabIndex={-1} className="pointer-events-none absolute top-0 left-0 h-[200%] w-[200%] origin-top-left scale-50 border-0 bg-white" />
-                ) : (
-                  <Skeleton className="h-full w-full rounded-none" />
-                )}
-              </button>
-              <div className="flex flex-1 flex-col gap-3 p-4">
-                <div>
-                  <h2 className="text-sm font-semibold">{item.name}</h2>
-                  <p className="text-xs text-muted-foreground">{item.category}</p>
-                </div>
-                <div className="mt-auto grid grid-cols-2 gap-2">
-                  <Button variant="outline" onClick={() => { void openPreview(item) }}>Preview</Button>
-                  <Button disabled={busy} onClick={() => { void useTemplate(item) }}>Use Template</Button>
-                  {item.saved && (
-                    <Button variant="outline" onClick={() => router.push(`/email/builder?template=${item.id}`)}>Edit</Button>
-                  )}
-                  {item.saved && (
-                    <Button variant="outline" onClick={() => setToDelete(item)}>Delete</Button>
-                  )}
-                </div>
-              </div>
-            </li>
-          ))}
-        </ul>
+      ) : list.length === 0 ? (
+        <EmptyState
+          icon={LayoutTemplate}
+          title="No templates match"
+          description="Try a different category or search term."
+        />
+      ) : (
+        <div className="space-y-8">
+          {filteredSaved.length > 0 && (
+            <section aria-labelledby="saved-templates-heading">
+              <h2
+                id="saved-templates-heading"
+                className="mb-3 text-xs font-semibold uppercase tracking-wider text-muted-foreground"
+              >
+                Saved Templates ({filteredSaved.length})
+              </h2>
+              <ul className="grid grid-cols-1 gap-6 sm:grid-cols-2 lg:grid-cols-3 xl:grid-cols-4">
+                {filteredSaved.map(renderCard)}
+              </ul>
+            </section>
+          )}
+          {filteredStarters.length > 0 && (
+            <section aria-labelledby="starter-templates-heading">
+              <h2
+                id="starter-templates-heading"
+                className="mb-3 text-xs font-semibold uppercase tracking-wider text-muted-foreground"
+              >
+                Starter Layouts ({filteredStarters.length})
+              </h2>
+              <ul className="grid grid-cols-1 gap-6 sm:grid-cols-2 lg:grid-cols-3 xl:grid-cols-4">
+                {filteredStarters.map(renderCard)}
+              </ul>
+            </section>
+          )}
+        </div>
       )}
       <Dialog open={!!preview} onOpenChange={(open) => !open && setPreview(null)}>
         <DialogContent className="sm:max-w-2xl">
@@ -186,17 +432,39 @@ export default function TemplatesPage() {
             <DialogDescription>{preview?.category}</DialogDescription>
           </DialogHeader>
           {previewHtml ? (
-            <iframe key={previewHtml} title={`${preview?.name || 'Template'} preview`} sandbox="" srcDoc={previewHtml} className="h-[60vh] w-full rounded-md border border-border bg-white" />
+            <iframe
+              key={previewHtml}
+              title={`${preview?.name || 'Template'} preview`}
+              sandbox=""
+              srcDoc={previewHtml}
+              className="h-[60vh] w-full rounded-md border border-border bg-white"
+            />
           ) : (
             <Skeleton className="h-[60vh] w-full rounded-md" />
           )}
           <DialogFooter>
-            <Button variant="outline" onClick={() => setPreview(null)}>Close</Button>
+            <Button variant="outline" onClick={() => setPreview(null)}>
+              Close
+            </Button>
             {preview?.saved && (
-              <Button variant="outline" onClick={() => router.push(`/email/builder?template=${preview.id}`)}>Edit</Button>
+              <Button variant="outline" onClick={() => router.push(`/email/builder?template=${preview.id}`)}>
+                Edit
+              </Button>
             )}
-            {preview?.saved && <Button variant="outline" onClick={() => { setToDelete(preview); setPreview(null) }}>Delete</Button>}
-            <Button disabled={busy} onClick={() => preview && void useTemplate(preview)}>Use Template</Button>
+            {preview?.saved && (
+              <Button
+                variant="outline"
+                onClick={() => {
+                  setToDelete(preview)
+                  setPreview(null)
+                }}
+              >
+                Delete
+              </Button>
+            )}
+            <Button disabled={busy} onClick={() => preview && void useTemplate(preview)}>
+              Use Template
+            </Button>
           </DialogFooter>
         </DialogContent>
       </Dialog>
@@ -208,15 +476,18 @@ export default function TemplatesPage() {
         onConfirm={() => {
           if (!toDelete) return
           const id = toDelete.id
-          api.templates.delete(id).then(() => {
-            setSaved((rows) => rows.filter((row) => row.id !== id))
-            setThumbs((current) => {
-              const next = { ...current }
-              delete next[id]
-              return next
+          api.templates
+            .delete(id)
+            .then(() => {
+              setSaved((rows) => rows.filter((row) => row.id !== id))
+              setThumbs((current) => {
+                const next = { ...current }
+                delete next[id]
+                return next
+              })
+              toast.success('Template deleted')
             })
-            toast.success('Template deleted')
-          }).catch((err: Error) => toast.error(err.message))
+            .catch((err: Error) => toast.error(err.message))
         }}
       />
     </div>

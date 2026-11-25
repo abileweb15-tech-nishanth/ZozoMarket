@@ -18,6 +18,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.core.config import settings
 from app.core.exceptions import AppError, NotFoundError, PayloadTooLargeError
+from app.core.tenancy import current_workspace_id
 from app.models.media import MediaAsset, MediaType, human_size
 from app.services.aws_credentials import get_aws_credentials, load_aws_credentials
 from app.services.query import ilike, paginate
@@ -52,6 +53,11 @@ _MEDIA_KEY_RE = re.compile(r"/media/([a-f0-9]{2}/[a-f0-9]+\.[a-z0-9]+)(?:[?#].*)
 _SOCIAL_ICONS_DIR = Path(__file__).resolve().parent.parent / "static" / "social-icons"
 _SOCIAL_ICON_KEY_RE = re.compile(
     r"/static/social-icons/([a-z0-9-]+/[a-z0-9-]+\.png)(?:[?#].*)?$", re.IGNORECASE
+)
+_TEMPLATE_ASSETS_DIR = Path(__file__).resolve().parent.parent / "static" / "template-assets"
+_TEMPLATE_ASSET_KEY_RE = re.compile(
+    r"/static/template-assets/([a-z0-9][a-z0-9._-]*\.(?:png|jpe?g|gif))(?:[?#].*)?$",
+    re.IGNORECASE,
 )
 
 
@@ -92,7 +98,7 @@ class LocalStorage:
 
     def __init__(self, root: Path) -> None:
         self.root = resolve_writable_media_root(root)
-        self._s3_uploaded_keys: set[str] = set()
+        self._s3_uploaded_keys: set[tuple[str, str]] = set()
 
     def _path(self, key: str) -> Path:
         root_resolved = self.root.resolve()
@@ -141,12 +147,12 @@ class LocalStorage:
                 mime,
             )
             if uploaded:
-                self._s3_uploaded_keys.add(key)
+                self._s3_uploaded_keys.add((current_workspace_id.get() or "", key))
 
         return size
 
     async def delete(self, key: str) -> None:
-        self._s3_uploaded_keys.discard(key)
+        self._s3_uploaded_keys.discard((current_workspace_id.get() or "", key))
         await anyio.Path(self._path(key)).unlink(missing_ok=True)
         creds = get_aws_credentials()
         if creds and creds.s3_media_enabled and creds.s3_bucket_name:
@@ -161,11 +167,12 @@ class LocalStorage:
 
     def url(self, key: str) -> str:
         creds = get_aws_credentials()
+        wid = current_workspace_id.get() or ""
         if (
             creds
             and creds.s3_media_enabled
             and creds.s3_bucket_name
-            and key in self._s3_uploaded_keys
+            and (wid, key) in self._s3_uploaded_keys
         ):
             return f"https://{creds.s3_bucket_name}.s3.{creds.region}.amazonaws.com/media/{key}"
         base = settings.PUBLIC_BASE_URL.rstrip("/")
@@ -231,7 +238,7 @@ def get_storage() -> StorageBackend:
 
 
 def read_local_media_bytes(url: str) -> tuple[bytes, str, str] | None:
-    """Resolve a `/media/<key>` or `/static/social-icons/<variant>/<icon>.png` URL to bytes.
+    """Resolve a `/media/<key>`, `/static/social-icons/...`, or `/static/template-assets/...` URL to bytes.
 
     Used by `ses_email.py` to automatically embed local/localhost images as inline
     CID MIME attachments so they render in Gmail, Outlook, and Apple Mail.
@@ -246,6 +253,18 @@ def read_local_media_bytes(url: str) -> tuple[bytes, str, str] | None:
             candidate = (icons_root / icon_match.group(1)).resolve()
             if candidate.is_relative_to(icons_root) and candidate.is_file():
                 return candidate.read_bytes(), "image/png", candidate.name
+        except OSError:
+            return None
+        return None
+
+    asset_match = _TEMPLATE_ASSET_KEY_RE.search(cleaned)
+    if asset_match:
+        try:
+            assets_root = _TEMPLATE_ASSETS_DIR.resolve()
+            candidate = (assets_root / asset_match.group(1)).resolve()
+            if candidate.is_relative_to(assets_root) and candidate.is_file():
+                mime = mimetypes.guess_type(candidate.name)[0] or "image/jpeg"
+                return candidate.read_bytes(), mime, candidate.name
         except OSError:
             return None
         return None

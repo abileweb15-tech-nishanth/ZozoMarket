@@ -45,6 +45,7 @@ import {
   NativeSelect,
   FilterBar,
   StatusBadge,
+  EmptyState,
   TableSkeleton,
   TableWrap,
   ConfirmDialog,
@@ -377,7 +378,7 @@ export default function ContactsPage() {
       ) : (
       <TableWrap>
         <table className="w-full">
-          <thead className="border-b border-border bg-muted">
+          <thead className="border-b border-border bg-muted/60">
             <tr>
               <th scope="col" className={th}>
                 <Checkbox
@@ -397,15 +398,8 @@ export default function ContactsPage() {
             </tr>
           </thead>
           <tbody className="divide-y divide-border">
-            {list.length === 0 ? (
-              <tr>
-                <td colSpan={8} className="py-12 text-center text-sm text-muted-foreground">
-                  No contacts found matching the active filters or segment.
-                </td>
-              </tr>
-            ) : (
-              list.map((c) => (
-                <tr key={c.id} className="hover:bg-muted/50">
+            {list.map((c) => (
+                <tr key={c.id} className="transition-colors hover:bg-muted/40">
                   <td className={td}>
                     <Checkbox
                       aria-label={`Select ${c.name}`}
@@ -495,10 +489,16 @@ export default function ContactsPage() {
                     </DropdownMenu>
                   </td>
                 </tr>
-              ))
-            )}
+              ))}
           </tbody>
         </table>
+        {list.length === 0 && (
+          <EmptyState
+            icon={Users}
+            title="No contacts found"
+            description="No contacts match the active filters or segment."
+          />
+        )}
       </TableWrap>
       )}
 

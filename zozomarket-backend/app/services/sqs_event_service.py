@@ -24,7 +24,7 @@ from app.core.config import settings
 from app.models.base import utcnow
 from app.models.message import EmailMessage, MessageStatus
 from app.services import analytics_service, automation_service
-from app.services.aws_credentials import get_aws_credentials
+from app.services.aws_credentials import AwsCredentials, get_aws_credentials
 
 logger = logging.getLogger(__name__)
 
@@ -41,22 +41,22 @@ def _parse_iso_timestamp(stamp: str | None) -> dt.datetime:
         return utcnow()
 
 
-def _get_sqs_client():
-    creds = get_aws_credentials()
-    if creds is None:
+def _get_sqs_client(creds: AwsCredentials | None = None):
+    resolved = creds or get_aws_credentials()
+    if resolved is None:
         return None
     return boto3.client(
         "sqs",
-        region_name=creds.region,
-        aws_access_key_id=creds.access_key_id,
-        aws_secret_access_key=creds.secret_access_key,
+        region_name=resolved.region,
+        aws_access_key_id=resolved.access_key_id,
+        aws_secret_access_key=resolved.secret_access_key,
     )
 
 
 def _receive_messages_sync(
-    queue_url: str, max_messages: int, wait_seconds: int
+    queue_url: str, max_messages: int, wait_seconds: int, creds: AwsCredentials | None = None
 ) -> list[dict[str, Any]]:
-    client = _get_sqs_client()
+    client = _get_sqs_client(creds)
     if client is None:
         return []
     try:
@@ -75,8 +75,10 @@ def _receive_messages_sync(
         return []
 
 
-def _delete_message_sync(queue_url: str, receipt_handle: str) -> bool:
-    client = _get_sqs_client()
+def _delete_message_sync(
+    queue_url: str, receipt_handle: str, creds: AwsCredentials | None = None
+) -> bool:
+    client = _get_sqs_client(creds)
     if client is None:
         return False
     try:
@@ -337,16 +339,19 @@ async def poll_and_process_sqs(
     session: AsyncSession,
     *,
     queue_url: str | None = None,
+    creds: AwsCredentials | None = None,
     max_messages: int = 10,
     wait_seconds: int = 5,
 ) -> dict[str, Any]:
     """Poll SQS for messages, process granular SES events, and delete consumed messages."""
-    creds = get_aws_credentials()
-    url = queue_url or (creds.sqs_queue_url if creds else "") or settings.SQS_QUEUE_URL
+    resolved = creds or get_aws_credentials()
+    url = queue_url or (resolved.sqs_queue_url if resolved else "") or settings.SQS_QUEUE_URL
     if not url:
         return {"processed": 0, "errors": 0, "status": "no_queue_url"}
 
-    raw_messages = await asyncio.to_thread(_receive_messages_sync, url, max_messages, wait_seconds)
+    raw_messages = await asyncio.to_thread(
+        _receive_messages_sync, url, max_messages, wait_seconds, resolved
+    )
 
     if not raw_messages:
         return {"processed": 0, "errors": 0, "status": "no_messages"}
@@ -369,7 +374,7 @@ async def poll_and_process_sqs(
                     # Non-JSON SNS notification (e.g. topic subscription confirmation)
                     logger.info("Non-JSON SNS message received: %s", outer.get("Message"))
                     if receipt_handle:
-                        await asyncio.to_thread(_delete_message_sync, url, receipt_handle)
+                        await asyncio.to_thread(_delete_message_sync, url, receipt_handle, resolved)
                     continue
             elif isinstance(outer, dict):
                 ses_event = outer
@@ -382,7 +387,7 @@ async def poll_and_process_sqs(
 
             # Delete the message from SQS upon successful processing
             if receipt_handle:
-                await asyncio.to_thread(_delete_message_sync, url, receipt_handle)
+                await asyncio.to_thread(_delete_message_sync, url, receipt_handle, resolved)
 
         except Exception as exc:
             errors_count += 1

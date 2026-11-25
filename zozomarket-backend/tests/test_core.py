@@ -398,3 +398,32 @@ async def test_render_endpoint_preserves_tags_when_substitute_tags_false(client)
     assert "{{name}}" in html
     assert "{{unsubscribe_url}}" in html
     assert "Alex" not in html
+
+
+async def test_profile_avatar_upload_and_remove(client):
+    png_bytes = b"\x89PNG\r\n\x1a\n\x00\x00\x00\rIHDR\x00\x00\x00\x01\x00\x00\x00\x01\x08\x06\x00\x00\x00\x1f\x15c4"
+    res = await client.post(
+        "/api/v1/auth/me/avatar",
+        files={"file": ("avatar.png", png_bytes, "image/png")},
+    )
+    assert res.status_code == 200, res.text
+    avatar_url = res.json()["data"]["avatarUrl"]
+    assert avatar_url
+
+    me = await client.get("/api/v1/auth/me")
+    assert me.status_code == 200
+    assert me.json()["data"]["avatarUrl"] == avatar_url
+
+    bad = await client.post(
+        "/api/v1/auth/me/avatar",
+        files={"file": ("note.pdf", b"%PDF-1.4\n", "application/pdf")},
+    )
+    assert bad.status_code >= 400
+
+    cleared = await client.delete("/api/v1/auth/me/avatar")
+    assert cleared.status_code == 200, cleared.text
+    assert cleared.json()["data"]["avatarUrl"] is None
+
+    me_after = await client.get("/api/v1/auth/me")
+    assert me_after.status_code == 200
+    assert me_after.json()["data"]["avatarUrl"] is None

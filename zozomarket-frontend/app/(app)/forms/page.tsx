@@ -1,60 +1,99 @@
 'use client'
 
-import { useEffect, useState, type FormEvent } from 'react'
+import { Suspense, useEffect, useState, type FormEvent } from 'react'
+import { useRouter, useSearchParams } from 'next/navigation'
 import {
   ArrowDown,
+  ArrowLeft,
   ArrowUp,
-  CheckCircle2,
+  ChevronDown,
+  Code2,
   Copy,
   Download,
   ExternalLink,
   FileText,
   GripVertical,
+  Laptop,
+  Lock,
+  Palette,
   Plus,
   RefreshCw,
+  RotateCcw,
+  Settings2,
+  SlidersHorizontal,
+  Smartphone,
   Trash2,
 } from 'lucide-react'
 import { toast } from 'sonner'
+import { EmbedOptions } from '@/components/forms/embed-options'
+import { FormRenderer } from '@/components/forms/form-renderer'
+import {
+  ConfirmDialog,
+  EmptyState,
+  FilterBar,
+  NativeSelect,
+  PageHeader,
+  SearchInput,
+  Segmented,
+  StatusBadge,
+  TableSkeleton,
+  TableWrap,
+  td,
+  tdRight,
+  th,
+  thRight,
+} from '@/components/app/shared'
 import { Button } from '@/components/ui/button'
 import { Input } from '@/components/ui/input'
 import { Label } from '@/components/ui/label'
+import { Textarea } from '@/components/ui/textarea'
 import {
-  ConfirmDialog,
-  PageHeader,
-  SearchInput,
-  FilterBar,
-  StatusBadge,
-  TableWrap,
-  TableSkeleton,
-  Segmented,
-  Panel,
-  NativeSelect,
-  th,
-  td,
-} from '@/components/app/shared'
-import { api, type FormField, type FormSubmission, type LeadForm } from '@/lib/api'
+  api,
+  DEFAULT_FORM_DESIGN,
+  type FormDesign,
+  type FormField,
+  type FormSubmission,
+  type LeadForm,
+} from '@/lib/api'
 import { cn } from '@/lib/utils'
 
-const kinds = ['Signup Forms', 'Embedded Forms', 'Popup Forms'] as const
-type FormKind = (typeof kinds)[number]
+const kindFilters = ['All Forms', 'Signup Forms', 'Embedded Forms', 'Popup Forms'] as const
+type KindFilter = (typeof kindFilters)[number]
 
-const kindNotes: Record<FormKind, string> = {
-  'Signup Forms': 'Each form has its own link. A live signup is stored as a contact.',
-  'Embedded Forms': 'Paste the embed on your site. Signups are stored as contacts.',
-  'Popup Forms': 'A popup card. A live signup is stored as a contact.',
-}
+const formTypes: Array<'Signup Forms' | 'Embedded Forms' | 'Popup Forms'> = [
+  'Signup Forms',
+  'Embedded Forms',
+  'Popup Forms',
+]
 
-function sameList(kind: LeadForm['kind'], selected: FormKind) {
-  return (kind === 'Landing Pages' ? 'Signup Forms' : kind) === selected
+const builderTabs = [
+  { id: 'fields', label: 'Fields', icon: SlidersHorizontal },
+  { id: 'design', label: 'Design', icon: Palette },
+  { id: 'settings', label: 'Settings', icon: Settings2 },
+  { id: 'embed', label: 'Publish', icon: Code2 },
+] as const
+type BuilderTab = (typeof builderTabs)[number]['id']
+
+const FIELD_TYPES: Array<{ value: FormField['type']; label: string }> = [
+  { value: 'text', label: 'Text' },
+  { value: 'textarea', label: 'Long text' },
+  { value: 'email', label: 'Email' },
+  { value: 'tel', label: 'Phone' },
+  { value: 'number', label: 'Number' },
+  { value: 'date', label: 'Date' },
+  { value: 'select', label: 'Dropdown' },
+  { value: 'radio', label: 'Multiple choice' },
+  { value: 'checkbox', label: 'Checkbox' },
+]
+
+function sameKind(kind: LeadForm['kind'], filter: KindFilter) {
+  if (filter === 'All Forms') return true
+  return (kind === 'Landing Pages' ? 'Signup Forms' : kind) === filter
 }
 
 function visitorLink(slug: string) {
   if (typeof window === 'undefined') return `/f/${slug}`
   return `${window.location.origin}/f/${slug}`
-}
-
-function embedCode(pageUrl: string, title: string) {
-  return `<iframe src="${pageUrl}" title="${title}" style="width:100%;max-width:480px;height:640px;border:0"></iframe>`
 }
 
 function fieldKey(label: string) {
@@ -68,109 +107,64 @@ function fieldKey(label: string) {
   return (name || 'field').replace(/^\d/, 'f')
 }
 
-function SignupFields({
-  form,
-  err,
-  onSubmit,
-}: {
-  form: LeadForm
-  err: string
-  onSubmit: (event: FormEvent<HTMLFormElement>) => void
-}) {
-  return (
-    <form noValidate className="flex flex-col gap-4" onSubmit={onSubmit}>
-      <h3 className="text-lg font-semibold text-balance">{form.title || form.name}</h3>
-      {form.description && <p className="text-sm text-muted-foreground">{form.description}</p>}
-      <div className="flex flex-col gap-1.5">
-        <Label htmlFor="p-name">Name</Label>
-        <Input id="p-name" name="name" />
-      </div>
-      <div className="flex flex-col gap-1.5">
-        <Label htmlFor="p-email">Email</Label>
-        <Input id="p-email" name="email" type="email" />
-      </div>
-      {(form.fields ?? []).map((field) => (
-        <div key={field.name} className="flex flex-col gap-1.5">
-          <Label htmlFor={`p-${field.name}`}>
-            {field.label}
-            {field.required && <span className="ml-1 text-destructive">*</span>}
-          </Label>
-          {field.type === 'textarea' ? (
-            <textarea
-              id={`p-${field.name}`}
-              name={field.name}
-              rows={3}
-              className="rounded-lg border border-input bg-background px-3 py-2 text-sm focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
-            />
-          ) : field.type === 'checkbox' ? (
-            <label className="flex items-center gap-2 text-sm">
-              <input
-                type="checkbox"
-                id={`p-${field.name}`}
-                name={field.name}
-                className="size-4 rounded border-input accent-[var(--primary)]"
-              />
-              <span>{field.label}</span>
-            </label>
-          ) : (
-            <Input
-              id={`p-${field.name}`}
-              name={field.name}
-              type={field.type === 'email' || field.type === 'tel' || field.type === 'number' ? field.type : 'text'}
-            />
-          )}
-        </div>
-      ))}
-      <label className="flex items-start gap-2 text-sm">
-        <input type="checkbox" name="consent" className="mt-0.5 size-4 accent-[var(--primary)]" /> I agree to receive marketing
-        emails. Unsubscribe anytime.
-      </label>
-      {err && <p role="alert" className="text-sm text-destructive">{err}</p>}
-      <Button type="submit" className="h-10">Subscribe</Button>
-    </form>
-  )
-}
+function FormsPageContent() {
+  const router = useRouter()
+  const searchParams = useSearchParams()
+  const urlFormId = searchParams.get('form')
 
-export default function FormsPage() {
   const [items, setItems] = useState<LeadForm[]>([])
-  const [kind, setKind] = useState<FormKind>('Signup Forms')
+  const [loading, setLoading] = useState(true)
+  const [kindFilter, setKindFilter] = useState<KindFilter>('All Forms')
   const [q, setQ] = useState('')
   const [selectedId, setSelectedId] = useState<string | null>(null)
-  const [formKind, setFormKind] = useState<FormKind>('Signup Forms')
+  const [toDelete, setToDelete] = useState<LeadForm | null>(null)
+
+  // Builder state
+  const [viewMode, setViewMode] = useState<'builder' | 'submissions'>('builder')
+  const [builderTab, setBuilderTab] = useState<BuilderTab>('fields')
+  const [previewDevice, setPreviewDevice] = useState<'desktop' | 'mobile'>('desktop')
+  const [saving, setSaving] = useState(false)
+
   const [name, setName] = useState('')
+  const [formKind, setFormKind] = useState<'Signup Forms' | 'Embedded Forms' | 'Popup Forms'>('Signup Forms')
   const [title, setTitle] = useState('')
   const [description, setDescription] = useState('')
-  const [success, setSuccess] = useState('')
+  const [successMessage, setSuccessMessage] = useState('Thanks for subscribing!')
+  const [redirectUrl, setRedirectUrl] = useState('')
   const [tags, setTags] = useState('')
+  const [doubleOptIn, setDoubleOptIn] = useState(false)
+  const [allowedDomainsText, setAllowedDomainsText] = useState('')
+  const [design, setDesign] = useState<FormDesign>(DEFAULT_FORM_DESIGN)
   const [fields, setFields] = useState<FormField[]>([])
-  const [newField, setNewField] = useState('')
+  const [expandedField, setExpandedField] = useState<string | null>(null)
+
+  // Add field form state
+  const [newFieldLabel, setNewFieldLabel] = useState('')
   const [newFieldType, setNewFieldType] = useState<FormField['type']>('text')
   const [newFieldRequired, setNewFieldRequired] = useState(false)
   const [draggedIdx, setDraggedIdx] = useState<number | null>(null)
   const [dragOverIdx, setDragOverIdx] = useState<number | null>(null)
-  const [doubleOptIn, setDoubleOptIn] = useState(false)
-  const [submitted, setSubmitted] = useState('')
-  const [err, setErr] = useState('')
-  const [saving, setSaving] = useState(false)
-  const [toDelete, setToDelete] = useState<LeadForm | null>(null)
 
   // Submissions state
-  const [activeTab, setActiveTab] = useState<'editor' | 'submissions'>('editor')
   const [submissions, setSubmissions] = useState<FormSubmission[]>([])
-  const [loading, setLoading] = useState(true)
   const [loadingSubmissions, setLoadingSubmissions] = useState(false)
 
-  useEffect(() => {
-    api.forms
-      .list()
-      .then(setItems)
-      .catch((error: Error) => toast.error(error.message))
-      .finally(() => setLoading(false))
-  }, [])
-
-  const list = items.filter((item) => sameList(item.kind, kind) && item.name.toLowerCase().includes(q.toLowerCase()))
-  const selected = items.find((item) => item.id === selectedId && sameList(item.kind, kind)) ?? null
-  const pageUrl = selected ? visitorLink(selected.slug) : ''
+  const hydrateBuilder = (form: LeadForm) => {
+    setSelectedId(form.id)
+    setName(form.name)
+    setFormKind(form.kind === 'Landing Pages' ? 'Signup Forms' : form.kind)
+    setTitle(form.title || form.name)
+    setDescription(form.description || '')
+    setSuccessMessage(form.successMessage || 'Thanks for subscribing!')
+    setRedirectUrl(form.redirectUrl || '')
+    setTags((form.tags ?? []).join(', '))
+    setDoubleOptIn(form.doubleOptIn)
+    setAllowedDomainsText((form.allowedDomains ?? []).join('\n'))
+    setDesign({ ...DEFAULT_FORM_DESIGN, ...(form.design ?? {}) })
+    setFields(form.fields ?? [])
+    setExpandedField(null)
+    setViewMode('builder')
+  }
 
   const loadSubmissions = async (formId: string) => {
     setLoadingSubmissions(true)
@@ -181,6 +175,156 @@ export default function FormsPage() {
       toast.error(error instanceof Error ? error.message : 'Could not load submissions')
     } finally {
       setLoadingSubmissions(false)
+    }
+  }
+
+  const openForm = (form: LeadForm, syncUrl = true) => {
+    hydrateBuilder(form)
+    void loadSubmissions(form.id)
+    if (syncUrl) {
+      router.replace(`/forms?form=${encodeURIComponent(form.id)}`, { scroll: false })
+    }
+  }
+
+  const closeBuilder = () => {
+    setSelectedId(null)
+    router.replace('/forms', { scroll: false })
+  }
+
+  useEffect(() => {
+    api.forms
+      .list()
+      .then((rows) => {
+        setItems(rows)
+        if (urlFormId) {
+          const match = rows.find((item) => item.id === urlFormId)
+          if (match) {
+            hydrateBuilder(match)
+            void loadSubmissions(match.id)
+          }
+        }
+      })
+      .catch((error: Error) => toast.error(error.message))
+      .finally(() => setLoading(false))
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [])
+
+  const selected = items.find((item) => item.id === selectedId) ?? null
+  const filteredList = items.filter(
+    (item) => sameKind(item.kind, kindFilter) && item.name.toLowerCase().includes(q.toLowerCase()),
+  )
+
+  const patchDesign = (patch: Partial<FormDesign>) => {
+    setDesign((prev) => ({ ...prev, ...patch }))
+  }
+
+  const updateFieldAt = (idx: number, patch: Partial<FormField>) => {
+    setFields((current) => current.map((f, i) => (i === idx ? { ...f, ...patch } : f)))
+  }
+
+  const moveField = (fromIdx: number, toIdx: number) => {
+    if (toIdx < 0 || toIdx >= fields.length) return
+    setFields((current) => {
+      const updated = [...current]
+      const [moved] = updated.splice(fromIdx, 1)
+      updated.splice(toIdx, 0, moved)
+      return updated
+    })
+  }
+
+  const addField = (event: FormEvent) => {
+    event.preventDefault()
+    const label = newFieldLabel.trim()
+    if (!label) return
+    let baseKey = fieldKey(label)
+    let key = baseKey
+    let suffix = 2
+    while (fields.some((f) => f.name === key) || key === 'email' || key === 'name' || key === 'website' || key === 'consent') {
+      key = `${baseKey}${suffix}`
+      suffix += 1
+    }
+    const needsOptions = newFieldType === 'select' || newFieldType === 'radio'
+    const created: FormField = {
+      name: key,
+      label,
+      type: newFieldType,
+      required: newFieldRequired,
+      placeholder: '',
+      helpText: '',
+      options: needsOptions ? ['Option 1', 'Option 2'] : undefined,
+    }
+    setFields((current) => [...current, created])
+    setNewFieldLabel('')
+    setNewFieldRequired(false)
+    setExpandedField(key)
+  }
+
+  const saveChanges = async (nextStatus?: LeadForm['status']) => {
+    if (!selected) return
+    const invalidChoice = fields.find(
+      (f) => (f.type === 'select' || f.type === 'radio') && !(f.options ?? []).filter((o) => o.trim()).length,
+    )
+    if (invalidChoice) {
+      toast.error(`Field "${invalidChoice.label}" needs at least one option.`)
+      setBuilderTab('fields')
+      setExpandedField(invalidChoice.name)
+      return
+    }
+
+    setSaving(true)
+    try {
+      const cleanFields = fields.map((f) => ({
+        ...f,
+        placeholder: f.placeholder?.trim() || null,
+        helpText: f.helpText?.trim() || null,
+        options:
+          f.type === 'select' || f.type === 'radio'
+            ? (f.options ?? []).map((o) => o.trim()).filter(Boolean)
+            : null,
+      }))
+      const domains = allowedDomainsText
+        .split(/[\n,]+/)
+        .map((d) => d.trim())
+        .filter(Boolean)
+
+      const saved = await api.forms.update(selected.id, {
+        name: name.trim() || selected.name,
+        kind: formKind,
+        title,
+        description,
+        successMessage: successMessage.trim() || 'Thanks for subscribing!',
+        redirectUrl: redirectUrl.trim() || null,
+        tags: tags
+          .split(',')
+          .map((t) => t.trim())
+          .filter(Boolean),
+        fields: cleanFields,
+        design,
+        allowedDomains: domains,
+        doubleOptIn,
+        ...(nextStatus ? { status: nextStatus } : {}),
+      })
+      setItems((rows) => rows.map((row) => (row.id === saved.id ? saved : row)))
+      hydrateBuilder(saved)
+      toast.success(
+        nextStatus === 'Live' ? 'Form published and live' : nextStatus === 'Paused' ? 'Form paused' : 'Form saved',
+      )
+    } catch (error) {
+      toast.error(error instanceof Error ? error.message : 'Could not save the form')
+    } finally {
+      setSaving(false)
+    }
+  }
+
+  const removeForm = async () => {
+    if (!toDelete) return
+    try {
+      await api.forms.delete(toDelete.id)
+      setItems((rows) => rows.filter((row) => row.id !== toDelete.id))
+      if (selectedId === toDelete.id) closeBuilder()
+      toast.success(`${toDelete.name} deleted`)
+    } catch (error) {
+      toast.error(error instanceof Error ? error.message : 'Could not delete the form')
     }
   }
 
@@ -195,468 +339,388 @@ export default function FormsPage() {
     }
   }
 
-  const load = (form: LeadForm) => {
-    setSelectedId(form.id)
-    setFormKind(form.kind === 'Landing Pages' ? 'Signup Forms' : form.kind)
-    setName(form.name)
-    setTitle(form.title || form.name)
-    setDescription(form.description || '')
-    setSuccess(form.successMessage || 'Thanks for subscribing!')
-    setTags((form.tags ?? []).join(', '))
-    setFields(form.fields ?? [])
-    setDoubleOptIn(form.doubleOptIn)
-    setSubmitted('')
-    setErr('')
-    setActiveTab('editor')
-    void loadSubmissions(form.id)
-    requestAnimationFrame(() => document.getElementById('form-editor')?.scrollIntoView({ behavior: 'smooth', block: 'start' }))
-  }
-
-  const replace = (saved: LeadForm) => {
-    setItems((rows) => rows.map((row) => (row.id === saved.id ? saved : row)))
-    setKind(saved.kind === 'Landing Pages' ? 'Signup Forms' : saved.kind)
-    load(saved)
-    document.getElementById('form-editor')?.scrollIntoView({ behavior: 'smooth', block: 'start' })
-  }
-
-  const moveField = (fromIdx: number, toIdx: number) => {
-    if (toIdx < 0 || toIdx >= fields.length) return
-    setFields((current) => {
-      const updated = [...current]
-      const [moved] = updated.splice(fromIdx, 1)
-      updated.splice(toIdx, 0, moved)
-      return updated
-    })
-  }
-
-  const updateForm = async () => {
-    if (!selected) return
-    setSaving(true)
+  const createNewForm = async () => {
     try {
-      const saved = await api.forms.update(selected.id, {
-        name: name.trim() || selected.name,
-        kind: formKind,
-        title,
-        description,
-        successMessage: success,
-        tags: tags.split(',').map((tag) => tag.trim()).filter(Boolean),
-        fields,
-        doubleOptIn,
+      const targetKind = kindFilter === 'All Forms' ? 'Signup Forms' : kindFilter
+      const createdName = `New ${targetKind.replace(/s$/, '')}`
+      const created = await api.forms.create({
+        name: createdName,
+        kind: targetKind,
+        tags: [createdName],
+        title: createdName,
+        successMessage: 'Thanks for subscribing!',
+        design: DEFAULT_FORM_DESIGN,
       })
-      replace(saved)
-      toast.success('Form updated')
+      setItems((rows) => [created, ...rows])
+      openForm(created)
+      toast.success(`${created.name} created as a draft`)
     } catch (error) {
-      toast.error(error instanceof Error ? error.message : 'Could not update the form')
-    } finally {
-      setSaving(false)
+      toast.error(error instanceof Error ? error.message : 'Could not create the form')
     }
   }
 
-  const setStatus = async (status: LeadForm['status']) => {
-    if (!selected) return
-    try {
-      const saved = await api.forms.update(selected.id, { status })
-      replace(saved)
-      toast.success(status === 'Live' ? 'Form is live' : 'Form paused')
-    } catch (error) {
-      toast.error(error instanceof Error ? error.message : 'Could not update the form')
-    }
-  }
+  if (selected) {
+    const publicLink = visitorLink(selected.slug)
+    const labelMap = new Map(fields.map((f) => [f.name, f.label]))
 
-  const removeForm = async () => {
-    if (!toDelete) return
-    try {
-      await api.forms.delete(toDelete.id)
-      setItems((rows) => rows.filter((row) => row.id !== toDelete.id))
-      if (selectedId === toDelete.id) setSelectedId(null)
-      toast.success(`${toDelete.name} deleted`)
-    } catch (error) {
-      toast.error(error instanceof Error ? error.message : 'Could not delete the form')
-    }
-  }
-
-  const submitPreview = (event: FormEvent<HTMLFormElement>) => {
-    event.preventDefault()
-    if (!selected) return
-    const form = new FormData(event.currentTarget)
-    const person = String(form.get('name') || '').trim()
-    const email = String(form.get('email') || '').trim()
-    if (!person) return setErr('Please enter your name.')
-    if (!/^\S+@\S+\.\S+$/.test(email)) return setErr('Please enter a valid email.')
-    if (!form.get('consent')) return setErr('Please agree to receive emails.')
-    if (selected.status !== 'Live') return setErr('Set this form to Live before it can collect emails.')
-    const extra: Record<string, string> = {}
-    ;(fields ?? []).forEach((field) => {
-      if (field.type === 'checkbox') {
-        extra[field.name] = form.get(field.name) ? 'true' : 'false'
-      } else {
-        extra[field.name] = String(form.get(field.name) || '').trim()
-      }
-    })
-    for (const field of fields ?? []) {
-      if (field.required) {
-        const val = extra[field.name]
-        if (!val || (field.type === 'checkbox' && val !== 'true')) {
-          return setErr(`Please fill in "${field.label}".`)
-        }
-      }
-    }
-    setErr('')
-    api.forms
-      .submit(selected.slug, { name: person, email, consent: true, fields: extra })
-      .then(async (result) => {
-        setSubmitted(result.message)
-        setItems(await api.forms.list())
-        void loadSubmissions(selected.id)
-      })
-      .catch((error: Error) => setErr(error.message))
-  }
-
-  const preview = selected && (
-    submitted ? (
-      <div className="flex flex-col items-center gap-3 py-8 text-center">
-        <CheckCircle2 className="size-8 text-success" aria-hidden />
-        <p className="text-sm">{submitted}</p>
-        <Button variant="outline" onClick={() => setSubmitted('')}>
-          Reset preview
-        </Button>
-      </div>
-    ) : (
-      <SignupFields form={{ ...selected, fields }} err={err} onSubmit={submitPreview} />
-    )
-  )
-
-  return (
-    <div>
-      <PageHeader
-        title="Forms & Landing Pages"
-        description="Each form has a unique public link and collects responses stored on contacts."
-        actions={
-          <Button
-            onClick={async () => {
-              try {
-                const createdName = `New ${kind.replace(/s$/, '')}`
-                const created = await api.forms.create({
-                  name: createdName,
-                  kind,
-                  tags: [createdName],
-                  title: createdName,
-                  successMessage: 'Thanks for subscribing!',
-                })
-                setItems((rows) => [created, ...rows])
-                load(created)
-                toast.success(`${created.name} created as a draft`)
-              } catch (error) {
-                toast.error(error instanceof Error ? error.message : 'Could not create the form')
-              }
-            }}
-          >
-            <Plus /> Create {kind.replace(/s$/, '')}
-          </Button>
-        }
-      />
-      <FilterBar>
-        <Segmented
-          label="Type"
-          value={kind}
-          onChange={(value) => {
-            setKind(value)
-            setSelectedId(null)
-          }}
-          options={kinds}
-        />
-        <SearchInput value={q} onChange={setQ} placeholder="Search forms" className="sm:ml-auto" />
-      </FilterBar>
-      <p className="mb-4 text-sm text-muted-foreground">{kindNotes[kind]}</p>
-      {loading ? (
-        <TableSkeleton columns={8} rows={5} />
-      ) : (
-        <TableWrap>
-        <table className="w-full">
-          <thead className="border-b border-border bg-muted">
-            <tr>
-              {['Name', 'Unique URL', 'Tags', 'Status', 'Views', 'Signups', 'Conversion', 'Actions'].map((heading) => (
-                <th key={heading} scope="col" className={th}>
-                  {heading}
-                </th>
-              ))}
-            </tr>
-          </thead>
-          <tbody className="divide-y divide-border">
-            {list.map((item) => {
-              const link = visitorLink(item.slug)
-              return (
-                <tr key={item.id} className={cn(item.id === selectedId && 'bg-muted/60')}>
-                  <td className={`${td} font-medium`}>{item.name}</td>
-                  <td className={td}>
-                    <div className="flex items-center gap-2">
-                      <span className="max-w-44 truncate font-mono text-xs text-muted-foreground" title={link}>
-                        {link}
-                      </span>
-                      <Button
-                        variant="outline"
-                        size="sm"
-                        onClick={() => {
-                          void navigator.clipboard.writeText(link).then(() => toast.success('Unique link copied'))
-                        }}
-                      >
-                        <Copy className="size-3 mr-1" /> Copy
-                      </Button>
-                      <Button variant="outline" size="sm" onClick={() => window.open(link, '_blank', 'noopener')}>
-                        <ExternalLink className="size-3 mr-1" /> Open
-                      </Button>
-                    </div>
-                  </td>
-                  <td className={`${td} text-muted-foreground`}>{(item.tags ?? []).join(', ') || '—'}</td>
-                  <td className={td}>
-                    <StatusBadge status={item.status} />
-                  </td>
-                  <td className={`${td} tabular-nums`}>{item.views.toLocaleString()}</td>
-                  <td className={`${td} tabular-nums`}>{item.subs.toLocaleString()}</td>
-                  <td className={`${td} tabular-nums`}>
-                    {item.conversionRate === null ? '—' : `${item.conversionRate}%`}
-                  </td>
-                  <td className={td}>
-                    <div className="flex gap-2">
-                      <Button variant="outline" size="sm" onClick={() => load(item)}>
-                        Manage
-                      </Button>
-                      <Button variant="outline" size="sm" onClick={() => setToDelete(item)}>
-                        Delete
-                      </Button>
-                    </div>
-                  </td>
-                </tr>
-              )
-            })}
-            {list.length === 0 && (
-              <tr>
-                <td colSpan={8} className="px-4 py-8 text-center text-sm text-muted-foreground">
-                  Nothing here yet. Click Create {kind.replace(/s$/, '')} to get started.
-                </td>
-              </tr>
-            )}
-          </tbody>
-        </table>
-      </TableWrap>
-      )}
-
-      {selected ? (
-        <div id="form-editor" className="mt-8 flex flex-col gap-6">
-          {/* Sub-navigation bar for selected form */}
-          <div className="flex flex-wrap items-center justify-between gap-4 rounded-xl border border-border bg-card p-4">
-            <div className="flex flex-wrap items-center gap-2">
-              <Button
-                variant={activeTab === 'editor' ? 'default' : 'outline'}
-                size="sm"
-                onClick={() => setActiveTab('editor')}
-              >
-                Form Builder & Preview
-              </Button>
-              <Button
-                variant={activeTab === 'submissions' ? 'default' : 'outline'}
-                size="sm"
-                onClick={() => {
-                  setActiveTab('submissions')
-                  void loadSubmissions(selected.id)
-                }}
-              >
-                Submissions ({submissions.length})
-              </Button>
-            </div>
-            <div className="flex items-center gap-2">
-              <span className="text-xs text-muted-foreground hidden sm:inline">Unique URL:</span>
-              <span className="max-w-xs truncate font-mono text-xs text-muted-foreground hidden sm:inline">
-                {pageUrl}
-              </span>
-              <Button
-                variant="outline"
-                size="sm"
-                onClick={() => {
-                  void navigator.clipboard.writeText(pageUrl).then(() => toast.success('Public form link copied'))
-                }}
-              >
-                <Copy className="size-3.5 mr-1" /> Copy Link
-              </Button>
-              <Button
-                variant="outline"
-                size="sm"
-                onClick={() => window.open(pageUrl, '_blank', 'noopener')}
-              >
-                <ExternalLink className="size-3.5 mr-1" /> View Live Page
-              </Button>
-            </div>
+    return (
+      <div className="flex flex-col gap-4">
+        {/* Builder Top Toolbar */}
+        <div className="flex flex-wrap items-center justify-between gap-3 rounded-xl border border-border bg-card px-4 py-3">
+          <div className="flex flex-wrap items-center gap-3 min-w-0">
+            <Button type="button" variant="ghost" size="sm" onClick={closeBuilder} className="px-2">
+              <ArrowLeft className="mr-1 size-4" /> Forms
+            </Button>
+            <div className="h-5 w-px bg-border" />
+            <Input
+              aria-label="Form name"
+              value={name}
+              onChange={(e) => setName(e.target.value)}
+              className="h-8 w-48 sm:w-64 font-semibold"
+            />
+            <StatusBadge status={selected.status} />
           </div>
 
-          {activeTab === 'editor' ? (
-            <div className="grid grid-cols-1 gap-6 lg:grid-cols-2">
-              <Panel
-                title={`Configure ${selected.name}`}
-                description="Customise fields, labels, and actions. Signups are stored as contacts."
+          <div className="flex flex-wrap items-center gap-2">
+            <div className="inline-flex rounded-lg border border-border bg-muted p-0.5">
+              <button
+                type="button"
+                onClick={() => setViewMode('builder')}
+                className={cn(
+                  'rounded-md px-2.5 py-1 text-xs font-medium transition-colors',
+                  viewMode === 'builder' ? 'bg-background text-foreground shadow-xs' : 'text-muted-foreground hover:text-foreground',
+                )}
               >
-                <div className="flex flex-col gap-4">
-                  <NativeSelect
-                    label="Form type"
-                    value={formKind}
-                    onChange={(value) => setFormKind(value as FormKind)}
-                    options={[...kinds]}
-                  />
-                  <div className="flex flex-col gap-1.5">
-                    <Label htmlFor="f-name">Internal Form Name</Label>
-                    <Input id="f-name" value={name} onChange={(event) => setName(event.target.value)} />
-                  </div>
-                  <div className="flex flex-col gap-1.5">
-                    <Label htmlFor="f-title">Public Headline / Title</Label>
-                    <Input id="f-title" value={title} onChange={(event) => setTitle(event.target.value)} />
-                  </div>
-                  <div className="flex flex-col gap-1.5">
-                    <Label htmlFor="f-desc">Description</Label>
-                    <Input id="f-desc" value={description} onChange={(event) => setDescription(event.target.value)} />
-                  </div>
+                Builder
+              </button>
+              <button
+                type="button"
+                onClick={() => {
+                  setViewMode('submissions')
+                  void loadSubmissions(selected.id)
+                }}
+                className={cn(
+                  'rounded-md px-2.5 py-1 text-xs font-medium transition-colors',
+                  viewMode === 'submissions' ? 'bg-background text-foreground shadow-xs' : 'text-muted-foreground hover:text-foreground',
+                )}
+              >
+                Submissions ({submissions.length})
+              </button>
+            </div>
 
-                  {/* Form fields with drag-and-drop & arrow reordering */}
-                  <div className="flex flex-col gap-2">
+            <Button
+              type="button"
+              variant="outline"
+              size="sm"
+              onClick={() => window.open(publicLink, '_blank', 'noopener')}
+            >
+              <ExternalLink className="mr-1 size-3.5" /> Preview on site
+            </Button>
+
+            {selected.status === 'Live' ? (
+              <Button type="button" variant="outline" size="sm" disabled={saving} onClick={() => void saveChanges('Paused')}>
+                Pause
+              </Button>
+            ) : (
+              <Button type="button" variant="outline" size="sm" disabled={saving} onClick={() => void saveChanges('Live')}>
+                Publish
+              </Button>
+            )}
+
+            <Button type="button" size="sm" disabled={saving} onClick={() => void saveChanges()}>
+              {saving ? 'Saving…' : 'Save changes'}
+            </Button>
+          </div>
+        </div>
+
+        {viewMode === 'builder' ? (
+          <div className="grid grid-cols-1 gap-4 lg:h-[calc(100vh-12.5rem)] lg:min-h-[600px] lg:grid-cols-[440px_1fr]">
+            {/* Left Settings Panel */}
+            <div className="flex flex-col overflow-hidden rounded-xl border border-border bg-card">
+              <div className="grid grid-cols-4 border-b border-border bg-muted/40 p-1">
+                {builderTabs.map((tab) => {
+                  const Icon = tab.icon
+                  const active = builderTab === tab.id
+                  return (
+                    <button
+                      key={tab.id}
+                      type="button"
+                      onClick={() => setBuilderTab(tab.id)}
+                      className={cn(
+                        'flex items-center justify-center gap-1.5 rounded-lg py-2 text-xs font-medium transition-colors',
+                        active ? 'bg-background text-foreground shadow-xs' : 'text-muted-foreground hover:text-foreground',
+                      )}
+                    >
+                      <Icon className="size-3.5" />
+                      <span>{tab.label}</span>
+                    </button>
+                  )
+                })}
+              </div>
+
+              <div className="flex-1 overflow-y-auto p-4">
+                {builderTab === 'fields' && (
+                  <div className="flex flex-col gap-4">
                     <div className="flex items-center justify-between">
-                      <span className="text-sm font-medium">Fields & Order</span>
-                      <span className="text-xs text-muted-foreground">Drag or use arrows to reorder</span>
+                      <span className="text-xs font-semibold uppercase tracking-wide text-muted-foreground">
+                        Form Fields
+                      </span>
+                      <span className="text-[11px] text-muted-foreground">Drag or click a field to edit</span>
                     </div>
-                    <ul className="flex flex-col gap-2 text-sm">
-                      <li className="flex h-10 items-center rounded-lg border border-border bg-muted/60 px-3 text-muted-foreground">
-                        <span className="font-medium text-foreground">Name</span>
-                        <span className="ml-2 rounded bg-muted px-1.5 py-0.5 text-xs text-muted-foreground">text</span>
-                        <span className="ml-auto text-xs text-muted-foreground">Required (System)</span>
-                      </li>
-                      <li className="flex h-10 items-center rounded-lg border border-border bg-muted/60 px-3 text-muted-foreground">
-                        <span className="font-medium text-foreground">Email</span>
-                        <span className="ml-2 rounded bg-muted px-1.5 py-0.5 text-xs text-muted-foreground">email</span>
-                        <span className="ml-auto text-xs text-muted-foreground">Required (System)</span>
-                      </li>
-                      {fields.map((field, idx) => (
-                        <li
-                          key={field.name}
-                          draggable
-                          onDragStart={() => setDraggedIdx(idx)}
-                          onDragOver={(e) => {
-                            e.preventDefault()
-                            setDragOverIdx(idx)
-                          }}
-                          onDragLeave={() => {
-                            if (dragOverIdx === idx) setDragOverIdx(null)
-                          }}
-                          onDrop={(e) => {
-                            e.preventDefault()
-                            if (draggedIdx !== null && draggedIdx !== idx) {
-                              moveField(draggedIdx, idx)
-                            }
-                            setDraggedIdx(null)
-                            setDragOverIdx(null)
-                          }}
-                          onDragEnd={() => {
-                            setDraggedIdx(null)
-                            setDragOverIdx(null)
-                          }}
-                          className={cn(
-                            'flex items-center gap-2 rounded-lg border border-border bg-card px-3 py-2 transition-colors',
-                            draggedIdx === idx && 'opacity-40 border-dashed border-primary',
-                            dragOverIdx === idx && draggedIdx !== idx && 'border-primary bg-primary/5 ring-1 ring-primary'
-                          )}
-                        >
-                          <span
-                            className="cursor-grab active:cursor-grabbing text-muted-foreground hover:text-foreground"
-                            title="Drag to reorder"
-                          >
-                            <GripVertical className="size-4" />
+
+                    {/* System Name & Email */}
+                    <div className="flex flex-col gap-2">
+                      <div className="flex items-center justify-between rounded-lg border border-border bg-muted/40 px-3 py-2 text-xs">
+                        <div className="flex items-center gap-2">
+                          <Lock className="size-3.5 text-muted-foreground" />
+                          <span className="font-medium">Email</span>
+                          <span className="rounded bg-muted px-1.5 py-0.5 font-mono text-[10px] text-muted-foreground">
+                            email
                           </span>
-                          <div className="flex flex-1 items-center gap-2 min-w-0">
-                            <span className="font-medium truncate">{field.label}</span>
-                            <span className="rounded bg-muted px-1.5 py-0.5 text-[11px] font-mono text-muted-foreground">
-                              {field.type}
-                            </span>
-                            {field.required && (
-                              <span className="rounded bg-destructive/10 px-1.5 py-0.5 text-[11px] font-medium text-destructive">
-                                Required
+                        </div>
+                        <span className="text-[11px] text-muted-foreground">Always required</span>
+                      </div>
+
+                      <div className="flex flex-wrap items-center justify-between gap-2 rounded-lg border border-border bg-muted/40 px-3 py-2 text-xs">
+                        <span className="font-medium">Name</span>
+                        <div className="flex items-center gap-3">
+                          <label className="flex items-center gap-1.5 cursor-pointer">
+                            <input
+                              type="checkbox"
+                              checked={design.showName}
+                              onChange={(e) => patchDesign({ showName: e.target.checked })}
+                              className="size-3.5 accent-[var(--primary)]"
+                            />
+                            Show
+                          </label>
+                          <label className={cn('flex items-center gap-1.5 cursor-pointer', !design.showName && 'opacity-40')}>
+                            <input
+                              type="checkbox"
+                              disabled={!design.showName}
+                              checked={design.nameRequired}
+                              onChange={(e) => patchDesign({ nameRequired: e.target.checked })}
+                              className="size-3.5 accent-[var(--primary)]"
+                            />
+                            Required
+                          </label>
+                        </div>
+                      </div>
+                    </div>
+
+                    {/* Custom Fields */}
+                    <div className="flex flex-col gap-2">
+                      {fields.map((field, idx) => {
+                        const isOpen = expandedField === field.name
+                        return (
+                          <div
+                            key={field.name}
+                            draggable
+                            onDragStart={() => setDraggedIdx(idx)}
+                            onDragOver={(e) => {
+                              e.preventDefault()
+                              setDragOverIdx(idx)
+                            }}
+                            onDragLeave={() => {
+                              if (dragOverIdx === idx) setDragOverIdx(null)
+                            }}
+                            onDrop={(e) => {
+                              e.preventDefault()
+                              if (draggedIdx !== null && draggedIdx !== idx) {
+                                moveField(draggedIdx, idx)
+                              }
+                              setDraggedIdx(null)
+                              setDragOverIdx(null)
+                            }}
+                            onDragEnd={() => {
+                              setDraggedIdx(null)
+                              setDragOverIdx(null)
+                            }}
+                            className={cn(
+                              'rounded-lg border border-border bg-background transition-colors',
+                              draggedIdx === idx && 'opacity-40 border-dashed border-primary',
+                              dragOverIdx === idx && draggedIdx !== idx && 'border-primary ring-1 ring-primary',
+                            )}
+                          >
+                            <div className="flex items-center gap-2 px-2.5 py-2">
+                              <span className="cursor-grab text-muted-foreground hover:text-foreground">
+                                <GripVertical className="size-4" />
                               </span>
+                              <button
+                                type="button"
+                                onClick={() => setExpandedField(isOpen ? null : field.name)}
+                                className="flex flex-1 items-center gap-2 text-left min-w-0"
+                              >
+                                <span className="truncate text-xs font-medium">{field.label}</span>
+                                <span className="rounded bg-muted px-1.5 py-0.5 font-mono text-[10px] text-muted-foreground">
+                                  {field.type}
+                                </span>
+                                {field.required && (
+                                  <span className="rounded bg-destructive/10 px-1.5 py-0.5 text-[10px] font-medium text-destructive">
+                                    Required
+                                  </span>
+                                )}
+                                <ChevronDown className={cn('ml-auto size-3.5 text-muted-foreground transition-transform', isOpen && 'rotate-180')} />
+                              </button>
+                              <div className="flex items-center">
+                                <Button
+                                  type="button"
+                                  variant="ghost"
+                                  size="icon-sm"
+                                  disabled={idx === 0}
+                                  aria-label="Move up"
+                                  onClick={() => moveField(idx, idx - 1)}
+                                >
+                                  <ArrowUp className="size-3.5" />
+                                </Button>
+                                <Button
+                                  type="button"
+                                  variant="ghost"
+                                  size="icon-sm"
+                                  disabled={idx === fields.length - 1}
+                                  aria-label="Move down"
+                                  onClick={() => moveField(idx, idx + 1)}
+                                >
+                                  <ArrowDown className="size-3.5" />
+                                </Button>
+                                <Button
+                                  type="button"
+                                  variant="ghost"
+                                  size="icon-sm"
+                                  aria-label={`Remove ${field.label}`}
+                                  onClick={() => setFields((cur) => cur.filter((_, i) => i !== idx))}
+                                >
+                                  <Trash2 className="size-3.5 text-muted-foreground hover:text-destructive" />
+                                </Button>
+                              </div>
+                            </div>
+
+                            {isOpen && (
+                              <div className="flex flex-col gap-3 border-t border-border bg-muted/20 p-3 text-xs">
+                                <div className="grid grid-cols-2 gap-2">
+                                  <div className="flex flex-col gap-1">
+                                    <Label className="text-[11px]">Label</Label>
+                                    <Input
+                                      value={field.label}
+                                      onChange={(e) => updateFieldAt(idx, { label: e.target.value })}
+                                      className="h-8 text-xs"
+                                    />
+                                  </div>
+                                  <div className="flex flex-col gap-1">
+                                    <Label className="text-[11px]">Field type</Label>
+                                    <select
+                                      value={field.type}
+                                      onChange={(e) => {
+                                        const nextType = e.target.value as FormField['type']
+                                        const needsOpts = nextType === 'select' || nextType === 'radio'
+                                        updateFieldAt(idx, {
+                                          type: nextType,
+                                          options: needsOpts
+                                            ? field.options?.length
+                                              ? field.options
+                                              : ['Option 1', 'Option 2']
+                                            : undefined,
+                                        })
+                                      }}
+                                      className="h-8 rounded-md border border-input bg-background px-2 text-xs"
+                                    >
+                                      {FIELD_TYPES.map((t) => (
+                                        <option key={t.value} value={t.value}>
+                                          {t.label}
+                                        </option>
+                                      ))}
+                                    </select>
+                                  </div>
+                                </div>
+
+                                <div className="grid grid-cols-2 gap-2">
+                                  <div className="flex flex-col gap-1">
+                                    <Label className="text-[11px]">Attribute key</Label>
+                                    <Input
+                                      value={field.name}
+                                      onChange={(e) => {
+                                        const cleaned = e.target.value.replace(/[^A-Za-z0-9_]/g, '')
+                                        if (cleaned) {
+                                          updateFieldAt(idx, { name: cleaned })
+                                          setExpandedField(cleaned)
+                                        }
+                                      }}
+                                      className="h-8 font-mono text-xs"
+                                    />
+                                  </div>
+                                  <div className="flex flex-col gap-1">
+                                    <Label className="text-[11px]">Placeholder</Label>
+                                    <Input
+                                      value={field.placeholder ?? ''}
+                                      onChange={(e) => updateFieldAt(idx, { placeholder: e.target.value })}
+                                      placeholder="Optional hint..."
+                                      className="h-8 text-xs"
+                                    />
+                                  </div>
+                                </div>
+
+                                <div className="flex flex-col gap-1">
+                                  <Label className="text-[11px]">Help text</Label>
+                                  <Input
+                                    value={field.helpText ?? ''}
+                                    onChange={(e) => updateFieldAt(idx, { helpText: e.target.value })}
+                                    placeholder="Shown beneath field"
+                                    className="h-8 text-xs"
+                                  />
+                                </div>
+
+                                {(field.type === 'select' || field.type === 'radio') && (
+                                  <div className="flex flex-col gap-1">
+                                    <Label className="text-[11px]">Options (one per line)</Label>
+                                    <Textarea
+                                      rows={3}
+                                      value={(field.options ?? []).join('\n')}
+                                      onChange={(e) =>
+                                        updateFieldAt(idx, { options: e.target.value.split('\n') })
+                                      }
+                                      placeholder={'Starter\nPro\nEnterprise'}
+                                      className="text-xs"
+                                    />
+                                  </div>
+                                )}
+
+                                <label className="flex items-center gap-2 cursor-pointer">
+                                  <input
+                                    type="checkbox"
+                                    checked={field.required}
+                                    onChange={(e) => updateFieldAt(idx, { required: e.target.checked })}
+                                    className="size-3.5 accent-[var(--primary)]"
+                                  />
+                                  <span>Required field</span>
+                                </label>
+                              </div>
                             )}
                           </div>
-                          <div className="flex items-center gap-1">
-                            <Button
-                              type="button"
-                              variant="ghost"
-                              size="icon-sm"
-                              disabled={idx === 0}
-                              aria-label="Move field up"
-                              title="Move up"
-                              onClick={() => moveField(idx, idx - 1)}
-                            >
-                              <ArrowUp className="size-3.5" />
-                            </Button>
-                            <Button
-                              type="button"
-                              variant="ghost"
-                              size="icon-sm"
-                              disabled={idx === fields.length - 1}
-                              aria-label="Move field down"
-                              title="Move down"
-                              onClick={() => moveField(idx, idx + 1)}
-                            >
-                              <ArrowDown className="size-3.5" />
-                            </Button>
-                            <Button
-                              type="button"
-                              variant="ghost"
-                              size="icon-sm"
-                              aria-label={`Remove ${field.label}`}
-                              title="Remove field"
-                              onClick={() =>
-                                setFields((current) => current.filter((item) => item.name !== field.name))
-                              }
-                            >
-                              <Trash2 className="size-3.5 text-muted-foreground hover:text-destructive" />
-                            </Button>
-                          </div>
-                        </li>
-                      ))}
-                      <li className="flex h-10 items-center rounded-lg border border-border bg-muted/60 px-3 text-muted-foreground">
-                        <span className="font-medium text-foreground">Consent checkbox</span>
-                        <span className="ml-auto text-xs text-muted-foreground">Required (System)</span>
-                      </li>
-                    </ul>
+                        )
+                      })}
+                    </div>
 
-                    {/* Add new custom field section */}
-                    <form
-                      className="mt-2 flex flex-col gap-2 rounded-lg border border-dashed border-border p-3 bg-muted/20"
-                      onSubmit={(event) => {
-                        event.preventDefault()
-                        const label = newField.trim()
-                        const key = fieldKey(label)
-                        if (!label || fields.some((field) => field.name === key)) return
-                        setFields((current) => [
-                          ...current,
-                          { name: key, label, type: newFieldType, required: newFieldRequired },
-                        ])
-                        setNewField('')
-                        setNewFieldRequired(false)
-                      }}
-                    >
-                      <div className="flex flex-col sm:flex-row gap-2">
+                    {/* Add Field Box */}
+                    <form onSubmit={addField} className="flex flex-col gap-2.5 rounded-lg border border-dashed border-border bg-muted/20 p-3">
+                      <p className="text-xs font-medium">Add custom field</p>
+                      <div className="flex gap-2">
                         <Input
-                          aria-label="New field name"
-                          placeholder="Custom field label (e.g. Company, Phone, Notes)"
-                          value={newField}
-                          onChange={(event) => setNewField(event.target.value)}
-                          className="flex-1"
+                          aria-label="New field label"
+                          placeholder="e.g. Company, Plan, Phone"
+                          value={newFieldLabel}
+                          onChange={(e) => setNewFieldLabel(e.target.value)}
+                          className="h-8 flex-1 text-xs"
                         />
                         <select
+                          aria-label="New field type"
                           value={newFieldType}
                           onChange={(e) => setNewFieldType(e.target.value as FormField['type'])}
-                          className="h-9 rounded-md border border-input bg-background px-2.5 text-xs font-medium"
+                          className="h-8 rounded-md border border-input bg-background px-2 text-xs"
                         >
-                          <option value="text">Single Line (Text)</option>
-                          <option value="textarea">Multi-line (Textarea)</option>
-                          <option value="email">Email</option>
-                          <option value="tel">Phone (Tel)</option>
-                          <option value="number">Number</option>
-                          <option value="checkbox">Checkbox</option>
+                          {FIELD_TYPES.map((t) => (
+                            <option key={t.value} value={t.value}>
+                              {t.label}
+                            </option>
+                          ))}
                         </select>
                       </div>
                       <div className="flex items-center justify-between">
@@ -665,244 +729,530 @@ export default function FormsPage() {
                             type="checkbox"
                             checked={newFieldRequired}
                             onChange={(e) => setNewFieldRequired(e.target.checked)}
-                            className="size-3.5 rounded border-input accent-[var(--primary)]"
+                            className="size-3.5 accent-[var(--primary)]"
                           />
-                          Make field required
+                          Required
                         </label>
-                        <Button type="submit" size="sm" variant="outline" disabled={!newField.trim()}>
-                          <Plus className="size-3.5 mr-1" /> Add Field
+                        <Button type="submit" size="sm" variant="outline" disabled={!newFieldLabel.trim()} className="h-7 text-xs">
+                          <Plus className="mr-1 size-3.5" /> Add field
                         </Button>
                       </div>
                     </form>
                   </div>
+                )}
 
-                  <div className="flex flex-col gap-1.5">
-                    <Label htmlFor="f-tags">Tags (applied to signups)</Label>
-                    <Input
-                      id="f-tags"
-                      value={tags}
-                      onChange={(event) => setTags(event.target.value)}
-                      placeholder="newsletter, launch"
-                    />
-                  </div>
-                  <label className="flex items-center gap-2 text-sm cursor-pointer">
-                    <input
-                      type="checkbox"
-                      checked={doubleOptIn}
-                      onChange={(event) => setDoubleOptIn(event.target.checked)}
-                      className="size-4 accent-[var(--primary)]"
-                    />
-                    Ask subscribers to confirm by email (Double opt-in)
-                  </label>
-                  <div className="flex flex-col gap-1.5">
-                    <Label htmlFor="f-success">Success message</Label>
-                    <Input
-                      id="f-success"
-                      value={success}
-                      onChange={(event) => setSuccess(event.target.value)}
-                    />
-                  </div>
-                  <div className="flex flex-wrap gap-2 pt-2">
-                    <Button disabled={saving} onClick={() => { void updateForm() }}>
-                      Save Changes
-                    </Button>
-                    {selected.status === 'Live' ? (
-                      <Button variant="outline" onClick={() => { void setStatus('Paused') }}>
-                        Pause Form
-                      </Button>
-                    ) : (
-                      <Button variant="outline" onClick={() => { void setStatus('Live') }}>
-                        Set Form Live
-                      </Button>
-                    )}
-                    <Button variant="outline" onClick={() => setToDelete(selected)}>
-                      Delete Form
-                    </Button>
-                  </div>
+                {builderTab === 'design' && (
+                  <div className="flex flex-col gap-4">
+                    <div className="flex flex-col gap-1.5">
+                      <Label htmlFor="f-title" className="text-xs">Headline</Label>
+                      <Input id="f-title" value={title} onChange={(e) => setTitle(e.target.value)} className="h-9 text-sm" />
+                    </div>
+                    <div className="flex flex-col gap-1.5">
+                      <Label htmlFor="f-desc" className="text-xs">Description</Label>
+                      <Textarea id="f-desc" rows={2} value={description} onChange={(e) => setDescription(e.target.value)} className="text-sm" />
+                    </div>
+                    <div className="flex flex-col gap-1.5">
+                      <Label htmlFor="f-btn-text" className="text-xs">Submit button label</Label>
+                      <Input
+                        id="f-btn-text"
+                        value={design.buttonText}
+                        onChange={(e) => patchDesign({ buttonText: e.target.value })}
+                        className="h-9 text-sm"
+                      />
+                    </div>
 
-                  {pageUrl && (
-                    <div className="flex flex-col gap-2 pt-2 border-t border-border">
-                      <Label htmlFor="public-page">
-                        {selected.kind === 'Embedded Forms' ? 'Embed Code' : 'Unique Public URL'}
-                      </Label>
-                      {selected.kind === 'Embedded Forms' ? (
-                        <textarea
-                          id="public-page"
-                          readOnly
-                          className="min-h-20 rounded-lg border border-input bg-muted/40 p-2 font-mono text-xs"
-                          value={embedCode(pageUrl, selected.title || selected.name)}
-                        />
-                      ) : (
-                        <div className="flex items-center gap-2">
-                          <Input
-                            id="public-page"
-                            readOnly
-                            aria-label="Public page"
-                            value={pageUrl}
-                            className="font-mono text-xs"
-                          />
-                          <Button
-                            type="button"
-                            variant="outline"
-                            onClick={() => {
-                              void navigator.clipboard.writeText(pageUrl).then(() => toast.success('Link copied'))
-                            }}
-                          >
-                            <Copy className="size-3.5 mr-1" /> Copy
-                          </Button>
-                        </div>
-                      )}
-                      {selected.kind === 'Embedded Forms' && (
+                    <div className="flex flex-col gap-2 pt-1">
+                      <div className="flex items-center justify-between">
+                        <span className="text-xs font-medium">Colors</span>
                         <Button
                           type="button"
-                          variant="outline"
-                          onClick={() => {
-                            void navigator
-                              .clipboard.writeText(embedCode(pageUrl, selected.title || selected.name))
-                              .then(() => toast.success('Embed copied'))
-                          }}
+                          variant="ghost"
+                          size="sm"
+                          className="h-7 px-2 text-xs text-muted-foreground"
+                          onClick={() =>
+                            patchDesign({
+                              buttonColor: DEFAULT_FORM_DESIGN.buttonColor,
+                              textColor: DEFAULT_FORM_DESIGN.textColor,
+                              backgroundColor: DEFAULT_FORM_DESIGN.backgroundColor,
+                            })
+                          }
                         >
-                          <Copy className="size-3.5 mr-1" /> Copy embed snippet
+                          <RotateCcw className="mr-1 size-3" /> Reset brand
                         </Button>
+                      </div>
+                      <div className="grid grid-cols-3 gap-2">
+                        <label className="flex flex-col gap-1 rounded-lg border border-border p-2 text-[11px]">
+                          <span className="text-muted-foreground">Button</span>
+                          <div className="flex items-center gap-1.5">
+                            <input
+                              type="color"
+                              value={design.buttonColor}
+                              onChange={(e) => patchDesign({ buttonColor: e.target.value })}
+                              className="h-6 w-8 cursor-pointer rounded border border-border bg-transparent p-0"
+                            />
+                            <span className="font-mono text-[10px]">{design.buttonColor}</span>
+                          </div>
+                        </label>
+                        <label className="flex flex-col gap-1 rounded-lg border border-border p-2 text-[11px]">
+                          <span className="text-muted-foreground">Text</span>
+                          <div className="flex items-center gap-1.5">
+                            <input
+                              type="color"
+                              value={design.textColor}
+                              onChange={(e) => patchDesign({ textColor: e.target.value })}
+                              className="h-6 w-8 cursor-pointer rounded border border-border bg-transparent p-0"
+                            />
+                            <span className="font-mono text-[10px]">{design.textColor}</span>
+                          </div>
+                        </label>
+                        <label className="flex flex-col gap-1 rounded-lg border border-border p-2 text-[11px]">
+                          <span className="text-muted-foreground">Surface</span>
+                          <div className="flex items-center gap-1.5">
+                            <input
+                              type="color"
+                              value={design.backgroundColor}
+                              onChange={(e) => patchDesign({ backgroundColor: e.target.value })}
+                              className="h-6 w-8 cursor-pointer rounded border border-border bg-transparent p-0"
+                            />
+                            <span className="font-mono text-[10px]">{design.backgroundColor}</span>
+                          </div>
+                        </label>
+                      </div>
+                    </div>
+
+                    <div className="grid grid-cols-2 gap-3">
+                      <div className="flex flex-col gap-1.5">
+                        <Label className="text-xs">Corner radius</Label>
+                        <select
+                          value={design.radius}
+                          onChange={(e) => patchDesign({ radius: e.target.value as FormDesign['radius'] })}
+                          className="h-9 rounded-md border border-input bg-background px-2.5 text-xs"
+                        >
+                          <option value="none">Square (0px)</option>
+                          <option value="sm">Subtle (4px)</option>
+                          <option value="md">Rounded (8px)</option>
+                          <option value="lg">Pill card (14px)</option>
+                        </select>
+                      </div>
+                      <div className="flex flex-col gap-1.5">
+                        <Label className="text-xs">Layout</Label>
+                        <select
+                          value={design.layout}
+                          onChange={(e) => patchDesign({ layout: e.target.value as FormDesign['layout'] })}
+                          className="h-9 rounded-md border border-input bg-background px-2.5 text-xs"
+                        >
+                          <option value="stacked">Stacked (vertical)</option>
+                          <option value="inline">Inline (footer / bar)</option>
+                        </select>
+                      </div>
+                    </div>
+
+                    <div className="flex flex-col gap-2 border-t border-border pt-3">
+                      <label className="flex items-center gap-2 text-xs font-medium cursor-pointer">
+                        <input
+                          type="checkbox"
+                          checked={design.showConsent}
+                          onChange={(e) => patchDesign({ showConsent: e.target.checked })}
+                          className="size-3.5 accent-[var(--primary)]"
+                        />
+                        Show marketing consent checkbox
+                      </label>
+                      {design.showConsent && (
+                        <Textarea
+                          rows={2}
+                          value={design.consentText}
+                          onChange={(e) => patchDesign({ consentText: e.target.value })}
+                          className="text-xs"
+                        />
                       )}
                     </div>
-                  )}
-                </div>
-              </Panel>
-
-              <Panel
-                title={`${selected.kind.replace(/s$/, '')} Live Preview`}
-                description={
-                  selected.status === 'Live'
-                    ? 'Previewing live mode: submissions here create contacts and appear in Submissions.'
-                    : 'Set this form to Live before it can collect emails.'
-                }
-              >
-                {selected.kind === 'Landing Pages' && (
-                  <div className="rounded-xl border border-border bg-muted/40 p-8">{preview}</div>
-                )}
-                {selected.kind === 'Popup Forms' && (
-                  <div className="rounded-xl bg-foreground/40 p-6">
-                    <div className="mx-auto max-w-sm rounded-xl bg-card p-6 shadow-lg">{preview}</div>
                   </div>
                 )}
-                {selected.kind === 'Embedded Forms' && (
-                  <div className="rounded-xl border border-dashed border-border p-4">{preview}</div>
+
+                {builderTab === 'settings' && (
+                  <div className="flex flex-col gap-4">
+                    <NativeSelect
+                      label="Form type"
+                      value={formKind}
+                      onChange={(value) => setFormKind(value as 'Signup Forms' | 'Embedded Forms' | 'Popup Forms')}
+                      options={[...formTypes]}
+                    />
+
+                    {formKind === 'Popup Forms' && (
+                      <div className="grid grid-cols-2 gap-3 rounded-lg border border-border bg-muted/30 p-3">
+                        <div className="flex flex-col gap-1">
+                          <Label className="text-xs">Delay (seconds)</Label>
+                          <Input
+                            type="number"
+                            min={0}
+                            max={120}
+                            value={design.popupDelaySeconds}
+                            onChange={(e) => patchDesign({ popupDelaySeconds: Math.max(0, Number(e.target.value) || 0) })}
+                            className="h-8 text-xs"
+                          />
+                        </div>
+                        <div className="flex flex-col gap-1">
+                          <Label className="text-xs">Frequency</Label>
+                          <select
+                            value={design.popupFrequency}
+                            onChange={(e) => patchDesign({ popupFrequency: e.target.value as FormDesign['popupFrequency'] })}
+                            className="h-8 rounded-md border border-input bg-background px-2 text-xs"
+                          >
+                            <option value="once">Once per visitor</option>
+                            <option value="session">Once per session</option>
+                            <option value="always">Every page view</option>
+                          </select>
+                        </div>
+                      </div>
+                    )}
+
+                    <div className="flex flex-col gap-1.5">
+                      <Label htmlFor="f-success" className="text-xs">Success message</Label>
+                      <Input
+                        id="f-success"
+                        value={successMessage}
+                        onChange={(e) => setSuccessMessage(e.target.value)}
+                      />
+                    </div>
+
+                    <div className="flex flex-col gap-1.5">
+                      <Label htmlFor="f-redirect" className="text-xs">Redirect URL after submit (optional)</Label>
+                      <Input
+                        id="f-redirect"
+                        type="url"
+                        value={redirectUrl}
+                        onChange={(e) => setRedirectUrl(e.target.value)}
+                        placeholder="https://yoursite.com/thank-you"
+                      />
+                    </div>
+
+                    <div className="flex flex-col gap-1.5">
+                      <Label htmlFor="f-tags" className="text-xs">Tags applied to contacts (comma separated)</Label>
+                      <Input
+                        id="f-tags"
+                        value={tags}
+                        onChange={(e) => setTags(e.target.value)}
+                        placeholder="newsletter, wordpress"
+                      />
+                    </div>
+
+                    <label className="flex items-center gap-2 text-xs cursor-pointer">
+                      <input
+                        type="checkbox"
+                        checked={doubleOptIn}
+                        onChange={(e) => setDoubleOptIn(e.target.checked)}
+                        className="size-4 accent-[var(--primary)]"
+                      />
+                      Require email confirmation (Double opt-in)
+                    </label>
+
+                    <div className="flex flex-col gap-1.5 border-t border-border pt-3">
+                      <Label htmlFor="f-domains" className="text-xs">Allowed website domains (optional)</Label>
+                      <Textarea
+                        id="f-domains"
+                        rows={3}
+                        value={allowedDomainsText}
+                        onChange={(e) => setAllowedDomainsText(e.target.value)}
+                        placeholder={'Leave empty to allow any website.\nExample:\nmyblog.com\nshop.myblog.com'}
+                        className="font-mono text-xs"
+                      />
+                      <p className="text-[11px] text-muted-foreground">
+                        When set, submissions from other domains are rejected (403). Subdomains match automatically.
+                      </p>
+                    </div>
+
+                    <div className="border-t border-border pt-3">
+                      <Button
+                        type="button"
+                        variant="outline"
+                        size="sm"
+                        className="text-destructive hover:text-destructive"
+                        onClick={() => setToDelete(selected)}
+                      >
+                        <Trash2 className="mr-1 size-3.5" /> Delete form
+                      </Button>
+                    </div>
+                  </div>
                 )}
-                {selected.kind === 'Signup Forms' && (
-                  <div className="rounded-xl border border-border p-6">{preview}</div>
+
+                {builderTab === 'embed' && (
+                  <EmbedOptions
+                    form={selected}
+                    fields={fields}
+                    design={design}
+                    title={title}
+                    kind={formKind}
+                    onPublish={() => void saveChanges('Live')}
+                  />
                 )}
-              </Panel>
+              </div>
             </div>
-          ) : (
-            /* Submissions and Responses Tab */
-            <div className="flex flex-col gap-4">
-              <div className="flex flex-wrap items-center justify-between gap-4">
-                <div>
-                  <h3 className="text-lg font-semibold">Submissions for &ldquo;{selected.name}&rdquo;</h3>
-                  <p className="text-sm text-muted-foreground">
-                    All form response data captured from public submissions.
-                  </p>
-                </div>
+
+            {/* Right Live Preview Pane */}
+            <div className="flex flex-col overflow-hidden rounded-xl border border-border bg-muted/30">
+              <div className="flex items-center justify-between border-b border-border bg-card px-4 py-2.5">
                 <div className="flex items-center gap-2">
-                  <Button
-                    variant="outline"
-                    size="sm"
-                    disabled={loadingSubmissions}
-                    onClick={() => void loadSubmissions(selected.id)}
+                  <span className="text-xs font-semibold">Live Renderer Preview</span>
+                  <span className="rounded-full bg-muted px-2 py-0.5 text-[11px] text-muted-foreground">
+                    Preview submits don&apos;t save contacts
+                  </span>
+                </div>
+                <div className="inline-flex rounded-lg border border-border bg-muted p-0.5">
+                  <button
+                    type="button"
+                    aria-label="Desktop preview"
+                    onClick={() => setPreviewDevice('desktop')}
+                    className={cn(
+                      'rounded-md p-1.5 text-xs',
+                      previewDevice === 'desktop' ? 'bg-background text-foreground shadow-xs' : 'text-muted-foreground',
+                    )}
                   >
-                    <RefreshCw className={cn('size-3.5 mr-1', loadingSubmissions && 'animate-spin')} /> Refresh
-                  </Button>
-                  <Button
-                    variant="default"
-                    size="sm"
-                    disabled={submissions.length === 0}
-                    onClick={() => void exportSubmissions()}
+                    <Laptop className="size-3.5" />
+                  </button>
+                  <button
+                    type="button"
+                    aria-label="Mobile preview"
+                    onClick={() => setPreviewDevice('mobile')}
+                    className={cn(
+                      'rounded-md p-1.5 text-xs',
+                      previewDevice === 'mobile' ? 'bg-background text-foreground shadow-xs' : 'text-muted-foreground',
+                    )}
                   >
-                    <Download className="size-3.5 mr-1" /> Export to CSV
-                  </Button>
+                    <Smartphone className="size-3.5" />
+                  </button>
                 </div>
               </div>
 
-              <TableWrap>
-                <table className="w-full">
-                  <thead className="border-b border-border bg-muted">
-                    <tr>
-                      {['Submitted At', 'Name', 'Email', 'Form Responses', 'IP Address'].map((heading) => (
-                        <th key={heading} scope="col" className={th}>
-                          {heading}
-                        </th>
-                      ))}
-                    </tr>
-                  </thead>
-                  <tbody className="divide-y divide-border">
-                    {submissions.map((sub) => {
-                      const customEntries = Object.entries(sub.data || {}).filter(([k]) => k !== 'website')
-                      return (
-                        <tr key={sub.id}>
-                          <td className={`${td} text-xs text-muted-foreground whitespace-nowrap`}>
-                            {new Date(sub.createdAt).toLocaleString(undefined, {
-                              month: 'short',
-                              day: 'numeric',
-                              year: 'numeric',
-                              hour: '2-digit',
-                              minute: '2-digit',
-                            })}
-                          </td>
-                          <td className={`${td} font-medium`}>{sub.name || '—'}</td>
-                          <td className={td}>
-                            <span className="font-mono text-xs">{sub.email}</span>
-                          </td>
-                          <td className={td}>
-                            {customEntries.length > 0 ? (
-                              <div className="flex flex-wrap gap-1.5">
-                                {customEntries.map(([key, val]) => (
-                                  <span
-                                    key={key}
-                                    className="inline-flex items-center gap-1 rounded bg-muted px-2 py-0.5 text-xs"
-                                  >
-                                    <span className="font-medium text-foreground">{key}:</span>
-                                    <span className="text-muted-foreground">{String(val)}</span>
-                                  </span>
-                                ))}
-                              </div>
-                            ) : (
-                              <span className="text-xs text-muted-foreground">Standard signup</span>
-                            )}
-                          </td>
-                          <td className={`${td} text-xs font-mono text-muted-foreground`}>
-                            {sub.ipAddress || '—'}
-                          </td>
-                        </tr>
-                      )
-                    })}
-                    {submissions.length === 0 && (
-                      <tr>
-                        <td colSpan={5} className="px-4 py-12 text-center text-sm text-muted-foreground">
-                          {loadingSubmissions ? (
-                            <span>Loading submissions...</span>
-                          ) : (
-                            <div className="flex flex-col items-center gap-2">
-                              <FileText className="size-8 text-muted-foreground/50" />
-                              <p className="font-medium">No submissions recorded yet for this form.</p>
-                              <p className="text-xs">
-                                Share your public link <span className="font-mono text-foreground">{pageUrl}</span> to start collecting responses!
-                              </p>
+              <div
+                className={cn(
+                  'flex flex-1 items-center justify-center overflow-y-auto p-6 sm:p-10',
+                  formKind === 'Popup Forms' && 'bg-slate-900/45',
+                )}
+              >
+                <div
+                  className={cn(
+                    'flex w-full justify-center transition-all',
+                    previewDevice === 'mobile' && 'max-w-[375px]',
+                    formKind === 'Embedded Forms' && 'rounded-xl border-2 border-dashed border-border/80 bg-background/60 p-4',
+                  )}
+                >
+                  <FormRenderer
+                    mode="preview"
+                    form={{
+                      slug: selected.slug,
+                      kind: formKind,
+                      title,
+                      description,
+                      fields,
+                      design,
+                      successMessage,
+                    }}
+                  />
+                </div>
+              </div>
+            </div>
+          </div>
+        ) : (
+          /* Submissions View */
+          <div className="flex flex-col gap-4">
+            <div className="flex flex-wrap items-center justify-between gap-4">
+              <div>
+                <h3 className="text-lg font-semibold">Submissions for &ldquo;{selected.name}&rdquo;</h3>
+                <p className="text-sm text-muted-foreground">
+                  Responses collected from your website embeds and hosted form link.
+                </p>
+              </div>
+              <div className="flex items-center gap-2">
+                <Button
+                  variant="outline"
+                  size="sm"
+                  disabled={loadingSubmissions}
+                  onClick={() => void loadSubmissions(selected.id)}
+                >
+                  <RefreshCw className={cn('mr-1 size-3.5', loadingSubmissions && 'animate-spin')} /> Refresh
+                </Button>
+                <Button
+                  variant="default"
+                  size="sm"
+                  disabled={submissions.length === 0}
+                  onClick={() => void exportSubmissions()}
+                >
+                  <Download className="mr-1 size-3.5" /> Export CSV
+                </Button>
+              </div>
+            </div>
+
+            <TableWrap>
+              <table className="w-full">
+                <thead className="border-b border-border bg-muted/60">
+                  <tr>
+                    {['Submitted At', 'Name', 'Email', 'Form Responses', 'IP Address'].map((heading) => (
+                      <th key={heading} scope="col" className={th}>
+                        {heading}
+                      </th>
+                    ))}
+                  </tr>
+                </thead>
+                <tbody className="divide-y divide-border">
+                  {submissions.map((sub) => {
+                    const customEntries = Object.entries(sub.data || {}).filter(([k]) => k !== 'website')
+                    return (
+                      <tr key={sub.id}>
+                        <td className={`${td} whitespace-nowrap text-xs text-muted-foreground`}>
+                          {new Date(sub.createdAt).toLocaleString(undefined, {
+                            month: 'short',
+                            day: 'numeric',
+                            year: 'numeric',
+                            hour: '2-digit',
+                            minute: '2-digit',
+                          })}
+                        </td>
+                        <td className={`${td} font-medium`}>{sub.name || '—'}</td>
+                        <td className={td}>
+                          <span className="font-mono text-xs">{sub.email}</span>
+                        </td>
+                        <td className={td}>
+                          {customEntries.length > 0 ? (
+                            <div className="flex flex-wrap gap-1.5">
+                              {customEntries.map(([key, val]) => (
+                                <span
+                                  key={key}
+                                  className="inline-flex items-center gap-1 rounded bg-muted px-2 py-0.5 text-xs"
+                                >
+                                  <span className="font-medium text-foreground">{labelMap.get(key) ?? key}:</span>
+                                  <span className="text-muted-foreground">{String(val)}</span>
+                                </span>
+                              ))}
                             </div>
+                          ) : (
+                            <span className="text-xs text-muted-foreground">Standard signup</span>
                           )}
                         </td>
+                        <td className={`${td} font-mono text-xs text-muted-foreground`}>
+                          {sub.ipAddress || '—'}
+                        </td>
                       </tr>
-                    )}
-                  </tbody>
-                </table>
-              </TableWrap>
-            </div>
-          )}
-        </div>
+                    )
+                  })}
+                  {submissions.length === 0 && (
+                    <tr>
+                      <td colSpan={5} className="px-4 py-12 text-center text-sm text-muted-foreground">
+                        {loadingSubmissions ? (
+                          <span>Loading submissions...</span>
+                        ) : (
+                          <div className="flex flex-col items-center gap-2">
+                            <FileText className="size-8 text-muted-foreground/50" />
+                            <p className="font-medium">No submissions recorded yet.</p>
+                            <p className="text-xs">
+                              Open <span className="font-mono text-foreground">{publicLink}</span> or embed the snippet on your website.
+                            </p>
+                          </div>
+                        )}
+                      </td>
+                    </tr>
+                  )}
+                </tbody>
+              </table>
+            </TableWrap>
+          </div>
+        )}
+
+        <ConfirmDialog
+          open={!!toDelete}
+          onOpenChange={(open) => {
+            if (!open) setToDelete(null)
+          }}
+          title={`Delete ${toDelete?.name ?? 'form'}?`}
+          description="The form stops collecting signups. Contacts already stored stay in Contacts."
+          onConfirm={() => {
+            void removeForm()
+          }}
+        />
+      </div>
+    )
+  }
+
+  return (
+    <div>
+      <PageHeader
+        title="Forms & Landing Pages"
+        description="Build embeddable signup forms for WordPress and any website. Signups save directly to Contacts."
+        actions={
+          <Button onClick={() => void createNewForm()}>
+            <Plus /> Create Form
+          </Button>
+        }
+      />
+
+      <FilterBar>
+        <Segmented label="Type" value={kindFilter} onChange={setKindFilter} options={kindFilters} />
+        <SearchInput value={q} onChange={setQ} placeholder="Search forms" className="sm:ml-auto" />
+      </FilterBar>
+
+      {loading ? (
+        <TableSkeleton columns={7} rows={5} />
       ) : (
-        <p className="mt-8 text-sm text-muted-foreground">
-          Choose Manage on a {kind.replace(/s$/, '').toLowerCase()} to edit fields or view responses.
-        </p>
+        <TableWrap>
+          <table className="w-full">
+            <thead className="border-b border-border bg-muted/60">
+              <tr>
+                <th scope="col" className={th}>Name</th>
+                <th scope="col" className={th}>Type</th>
+                <th scope="col" className={th}>Status</th>
+                <th scope="col" className={thRight}>Views</th>
+                <th scope="col" className={thRight}>Signups</th>
+                <th scope="col" className={thRight}>Conversion</th>
+                <th scope="col" className={thRight}>Actions</th>
+              </tr>
+            </thead>
+            <tbody className="divide-y divide-border">
+              {filteredList.map((item) => {
+                const link = visitorLink(item.slug)
+                return (
+                  <tr key={item.id} className="transition-colors hover:bg-muted/40">
+                    <td className={`${td} font-medium`}>
+                      <div>{item.name}</div>
+                      <div className="font-mono text-[11px] text-muted-foreground">/f/{item.slug}</div>
+                    </td>
+                    <td className={`${td} text-muted-foreground`}>{item.kind === 'Landing Pages' ? 'Signup Forms' : item.kind}</td>
+                    <td className={td}>
+                      <StatusBadge status={item.status} />
+                    </td>
+                    <td className={tdRight}>{item.views.toLocaleString()}</td>
+                    <td className={tdRight}>{item.subs.toLocaleString()}</td>
+                    <td className={tdRight}>
+                      {item.conversionRate === null ? '—' : `${item.conversionRate}%`}
+                    </td>
+                    <td className={tdRight}>
+                      <div className="inline-flex gap-2">
+                        <Button
+                          variant="outline"
+                          size="sm"
+                          onClick={() => void navigator.clipboard.writeText(link).then(() => toast.success('Public link copied'))}
+                        >
+                          <Copy className="mr-1 size-3" /> Copy link
+                        </Button>
+                        <Button variant="outline" size="sm" onClick={() => openForm(item)}>
+                          Manage
+                        </Button>
+                        <Button variant="outline" size="sm" onClick={() => setToDelete(item)}>
+                          Delete
+                        </Button>
+                      </div>
+                    </td>
+                  </tr>
+                )
+              })}
+            </tbody>
+          </table>
+          {filteredList.length === 0 && (
+            <EmptyState
+              icon={FileText}
+              title={`No ${kindFilter.toLowerCase()} yet`}
+              description="Create a form to embed on WordPress, Webflow, or share as a hosted signup page."
+            />
+          )}
+        </TableWrap>
       )}
 
       <ConfirmDialog
@@ -917,5 +1267,13 @@ export default function FormsPage() {
         }}
       />
     </div>
+  )
+}
+
+export default function FormsPage() {
+  return (
+    <Suspense fallback={<div className="p-6 text-sm text-muted-foreground">Loading forms…</div>}>
+      <FormsPageContent />
+    </Suspense>
   )
 }

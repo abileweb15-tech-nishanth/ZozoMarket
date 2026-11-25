@@ -9,7 +9,7 @@ import { Button } from '@/components/ui/button'
 import { DropdownMenu, DropdownMenuContent, DropdownMenuItem, DropdownMenuSeparator, DropdownMenuTrigger } from '@/components/ui/dropdown-menu'
 import { Dialog, DialogContent, DialogDescription, DialogFooter, DialogHeader, DialogTitle } from '@/components/ui/dialog'
 import { Input } from '@/components/ui/input'
-import { ConfirmDialog, EmptyState, FilterBar, NativeSelect, PageHeader, SearchInput, StatusBadge, TableSkeleton, TableWrap, td, th } from '@/components/app/shared'
+import { ConfirmDialog, EmptyState, FilterBar, NativeSelect, PageHeader, SearchInput, StatusBadge, TableSkeleton, TableWrap, td, th, thRight, tdRight } from '@/components/app/shared'
 import { api, type Automation } from '@/lib/api'
 import { fmtDate } from '@/lib/format'
 
@@ -88,22 +88,27 @@ export default function AutomationsPage() {
       ) : (
       <TableWrap>
         <table className="w-full">
-          <thead className="border-b border-border bg-muted">
+          <thead className="border-b border-border bg-muted/60">
             <tr>
-              {['Name', 'Trigger', 'Status', 'Enrolled', 'Completed', 'Updated'].map((heading) => <th key={heading} scope="col" className={th}>{heading}</th>)}
-              <th scope="col" className={th}><span className="sr-only">Actions</span></th>
+              <th scope="col" className={th}>Name</th>
+              <th scope="col" className={th}>Trigger</th>
+              <th scope="col" className={th}>Status</th>
+              <th scope="col" className={thRight}>Enrolled</th>
+              <th scope="col" className={thRight}>Completed</th>
+              <th scope="col" className={th}>Updated</th>
+              <th scope="col" className={thRight}><span className="sr-only">Actions</span></th>
             </tr>
           </thead>
           <tbody className="divide-y divide-border">
             {filtered.map((row) => (
-              <tr key={row.id} className="hover:bg-muted/50">
-                <td className={`${td} font-medium`}><Link href={`/email/automations/${row.id}`} className="hover:underline">{row.name}</Link></td>
+              <tr key={row.id} className="transition-colors hover:bg-muted/40">
+                <td className={`${td} font-medium`}><Link href={`/email/automations/${row.id}`} className="hover:text-primary hover:underline">{row.name}</Link></td>
                 <td className={`${td} text-muted-foreground`}>{row.trigger || '—'}</td>
                 <td className={td}><StatusBadge status={row.status} /></td>
-                <td className={`${td} tabular-nums`}>{row.enrolledCount}</td>
-                <td className={`${td} tabular-nums`}>{row.completedCount}</td>
+                <td className={tdRight}>{row.enrolledCount}</td>
+                <td className={tdRight}>{row.completedCount}</td>
                 <td className={`${td} text-muted-foreground`}>{fmtDate(row.updated)}</td>
-                <td className={td}>
+                <td className={tdRight}>
                   <DropdownMenu>
                     <DropdownMenuTrigger render={<Button variant="ghost" size="icon" aria-label={`Actions for ${row.name}`} />}><MoreHorizontal /></DropdownMenuTrigger>
                     <DropdownMenuContent align="end">

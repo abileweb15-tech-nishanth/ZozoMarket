@@ -7,7 +7,7 @@ import { Input } from '@/components/ui/input'
 import { Label } from '@/components/ui/label'
 import { Switch } from '@/components/ui/switch'
 import { Textarea } from '@/components/ui/textarea'
-import { PageHeader, NativeSelect, StatusBadge } from '@/components/app/shared'
+import { PageHeader, NativeSelect } from '@/components/app/shared'
 import { Skeleton } from '@/components/ui/skeleton'
 import { api, type WorkspaceSettings } from '@/lib/api'
 import { loadUser, saveSession } from '@/lib/session'
@@ -16,7 +16,6 @@ import { cn } from '@/lib/utils'
 const sections = [
   'Workspace Profile',
   'Brand Settings',
-  'Team',
   'Email Sending Defaults',
   'AWS Settings',
 ] as const
@@ -91,6 +90,15 @@ export default function SettingsPage() {
   const [awsSecretKey, setAwsSecretKey] = useState('')
   const [replacingAccessKey, setReplacingAccessKey] = useState(false)
   const [replacingSecretKey, setReplacingSecretKey] = useState(false)
+
+  useEffect(() => {
+    const params = new URLSearchParams(window.location.search)
+    const param = (params.get('section') || params.get('tab') || '').toLowerCase()
+    if (param === 'aws') setSection('AWS Settings')
+    else if (param === 'brand') setSection('Brand Settings')
+    else if (param === 'sending') setSection('Email Sending Defaults')
+    else if (param === 'profile') setSection('Workspace Profile')
+  }, [])
 
   useEffect(() => {
     api.workspace
@@ -241,7 +249,6 @@ export default function SettingsPage() {
                     <Field id="ws-name" label="Workspace Name">
                       <Input
                         id="ws-name"
-                        className="h-10"
                         value={workspace.name}
                         required
                         onChange={(e) => patch({ name: e.target.value })}
@@ -253,7 +260,7 @@ export default function SettingsPage() {
                         value={workspace.timezone}
                         onChange={(value) => patch({ timezone: value })}
                         options={timezones}
-                        className="h-10 w-full"
+                        className="w-full"
                       />
                     </Field>
                   </div>
@@ -261,7 +268,6 @@ export default function SettingsPage() {
                     <Input
                       id="ws-url"
                       type="url"
-                      className="h-10"
                       placeholder="https://example.com"
                       value={workspace.website ?? ''}
                       onChange={(e) => patch({ website: e.target.value })}
@@ -299,14 +305,14 @@ export default function SettingsPage() {
                           id="b-color"
                           type="color"
                           value={workspace.brandColor}
-                          className="h-10 w-16 cursor-pointer p-1"
+                          className="w-16 cursor-pointer p-1"
                           onChange={(e) => patch({ brandColor: e.target.value })}
                         />
                         <Input
                           type="text"
                           value={workspace.brandColor}
                           onChange={(e) => patch({ brandColor: e.target.value })}
-                          className="h-10 font-mono text-sm"
+                          className="font-mono text-sm"
                           aria-label="Brand color hex"
                         />
                       </div>
@@ -317,7 +323,7 @@ export default function SettingsPage() {
                         value={workspace.font}
                         onChange={(value) => patch({ font: value })}
                         options={fonts}
-                        className="h-10 w-full"
+                        className="w-full"
                       />
                     </Field>
                   </div>
@@ -338,7 +344,6 @@ export default function SettingsPage() {
                     <Input
                       id="b-logo"
                       type="file"
-                      className="h-10"
                       accept="image/png,image/jpeg,image/gif,image/webp"
                       onChange={async (e) => {
                         const file = e.target.files?.[0]
@@ -397,36 +402,6 @@ export default function SettingsPage() {
               </div>
             )}
 
-            {section === 'Team' && (
-              <div className="rounded-xl border border-border bg-card p-6 shadow-2xs">
-                <div className="mb-6 border-b border-border pb-4">
-                  <h2 className="text-base font-semibold text-foreground">Team Members</h2>
-                  <p className="mt-1 text-xs text-muted-foreground">
-                    People with access to manage campaigns and settings in this workspace.
-                  </p>
-                </div>
-                <ul className="divide-y divide-border rounded-lg border border-border">
-                  <li className="flex items-center gap-3.5 p-4 text-sm">
-                    <span
-                      className="flex size-9 items-center justify-center rounded-full bg-accent text-xs font-semibold text-accent-foreground"
-                      aria-hidden
-                    >
-                      {workspace.ownerName
-                        .split(' ')
-                        .map((part) => part[0])
-                        .slice(0, 2)
-                        .join('')}
-                    </span>
-                    <div className="flex-1">
-                      <p className="font-medium text-foreground">{workspace.ownerName}</p>
-                      <p className="text-xs text-muted-foreground">{workspace.ownerEmail}</p>
-                    </div>
-                    <StatusBadge status="Owner" />
-                  </li>
-                </ul>
-              </div>
-            )}
-
             {section === 'Email Sending Defaults' && (
               <div className="rounded-xl border border-border bg-card p-6 shadow-2xs">
                 <div className="mb-6 border-b border-border pb-4">
@@ -445,7 +420,6 @@ export default function SettingsPage() {
                       <Input
                         id="from-email"
                         type="email"
-                        className="h-10"
                         placeholder="info@yourdomain.com"
                         value={workspace.fromEmail ?? ''}
                         onChange={(e) => patch({ fromEmail: e.target.value })}
@@ -458,7 +432,6 @@ export default function SettingsPage() {
                     >
                       <Input
                         id="from-name"
-                        className="h-10"
                         placeholder="ZozoMarket"
                         value={workspace.fromName}
                         onChange={(e) => patch({ fromName: e.target.value })}
@@ -473,7 +446,6 @@ export default function SettingsPage() {
                     <Input
                       id="reply"
                       type="email"
-                      className="h-10"
                       placeholder="support@yourdomain.com"
                       value={workspace.replyTo ?? ''}
                       onChange={(e) => patch({ replyTo: e.target.value })}
@@ -560,7 +532,6 @@ export default function SettingsPage() {
                       <Input
                         id="aws-from-email"
                         type="email"
-                        className="h-10"
                         placeholder="info@zozothemes.com"
                         value={workspace.fromEmail ?? ''}
                         onChange={(e) => patch({ fromEmail: e.target.value })}
@@ -574,7 +545,6 @@ export default function SettingsPage() {
                       <Input
                         id="aws-from-name"
                         type="text"
-                        className="h-10"
                         placeholder="zozo_user"
                         value={workspace.fromName}
                         onChange={(e) => patch({ fromName: e.target.value })}
@@ -615,7 +585,7 @@ export default function SettingsPage() {
                             <Input
                               id="aws-access-key"
                               type="password"
-                              className="h-10 flex-1 bg-muted/40 font-mono tracking-widest"
+                              className="flex-1 bg-muted/40 font-mono tracking-widest"
                               value="••••••••••••••••••••"
                               disabled
                               readOnly
@@ -624,7 +594,7 @@ export default function SettingsPage() {
                             <Button
                               type="button"
                               variant="outline"
-                              className="h-10 shrink-0 px-4"
+                              className="shrink-0 px-4"
                               onClick={() => {
                                 setReplacingAccessKey(true)
                                 setAwsAccessKey('')
@@ -638,7 +608,7 @@ export default function SettingsPage() {
                             <Input
                               id="aws-access-key"
                               type="text"
-                              className="h-10 flex-1 font-mono"
+                              className="flex-1 font-mono"
                               placeholder="Enter AWS Access Key ID"
                               value={awsAccessKey}
                               onChange={(e) => setAwsAccessKey(e.target.value)}
@@ -648,7 +618,7 @@ export default function SettingsPage() {
                               <Button
                                 type="button"
                                 variant="outline"
-                                className="h-10 shrink-0 px-3.5"
+                                className="shrink-0 px-3.5"
                                 onClick={() => {
                                   setReplacingAccessKey(false)
                                   setAwsAccessKey('')
@@ -675,7 +645,7 @@ export default function SettingsPage() {
                             <Input
                               id="aws-secret-key"
                               type="password"
-                              className="h-10 flex-1 bg-muted/40 font-mono tracking-widest"
+                              className="flex-1 bg-muted/40 font-mono tracking-widest"
                               value="••••••••••••••••••••"
                               disabled
                               readOnly
@@ -684,7 +654,7 @@ export default function SettingsPage() {
                             <Button
                               type="button"
                               variant="outline"
-                              className="h-10 shrink-0 px-4"
+                              className="shrink-0 px-4"
                               onClick={() => {
                                 setReplacingSecretKey(true)
                                 setAwsSecretKey('')
@@ -698,7 +668,7 @@ export default function SettingsPage() {
                             <Input
                               id="aws-secret-key"
                               type="password"
-                              className="h-10 flex-1 font-mono"
+                              className="flex-1 font-mono"
                               placeholder="Enter AWS Secret Access Key"
                               value={awsSecretKey}
                               onChange={(e) => setAwsSecretKey(e.target.value)}
@@ -708,7 +678,7 @@ export default function SettingsPage() {
                               <Button
                                 type="button"
                                 variant="outline"
-                                className="h-10 shrink-0 px-3.5"
+                                className="shrink-0 px-3.5"
                                 onClick={() => {
                                   setReplacingSecretKey(false)
                                   setAwsSecretKey('')
@@ -763,7 +733,7 @@ export default function SettingsPage() {
                         aria-label="AWS Region"
                         value={workspace.awsRegion}
                         onChange={(e) => patch({ awsRegion: e.target.value })}
-                        className="h-10 w-full rounded-lg border border-input bg-background px-3.5 text-sm text-foreground focus-visible:outline-2 focus-visible:outline-ring"
+                        className="h-9 w-full rounded-lg border border-input bg-background px-3 text-sm text-foreground focus-visible:outline-2 focus-visible:outline-ring"
                       >
                         {awsRegions.map((r) => (
                           <option key={r.value} value={r.value}>
@@ -838,17 +808,15 @@ export default function SettingsPage() {
               </div>
             )}
 
-            {section !== 'Team' && (
-              <div className="flex items-center justify-start">
-                <Button type="submit" size="lg" className="h-10 px-6 font-medium" disabled={pending}>
-                  {pending
-                    ? 'Saving…'
-                    : section === 'AWS Settings'
-                      ? 'Save Connection Settings'
-                      : 'Save Changes'}
-                </Button>
-              </div>
-            )}
+            <div className="flex items-center justify-start">
+              <Button type="submit" className="px-6 font-medium" disabled={pending}>
+                {pending
+                  ? 'Saving…'
+                  : section === 'AWS Settings'
+                    ? 'Save Connection Settings'
+                    : 'Save Changes'}
+              </Button>
+            </div>
           </form>
         </div>
       )}

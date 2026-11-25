@@ -5,7 +5,7 @@ from collections.abc import AsyncIterator
 from contextlib import asynccontextmanager
 from pathlib import Path
 
-from fastapi import FastAPI, Request
+from fastapi import FastAPI, Request, Response
 from fastapi.middleware.cors import CORSMiddleware
 from fastapi.middleware.gzip import GZipMiddleware
 from fastapi.staticfiles import StaticFiles
@@ -46,6 +46,9 @@ async def _ensure_workspace_aws_columns() -> None:
         "ALTER TABLE campaigns ADD COLUMN global_style JSON NOT NULL DEFAULT '{}'",
         "ALTER TABLE tags ADD COLUMN color VARCHAR(32) NOT NULL DEFAULT '#4f46e5'",
         "ALTER TABLE tags ADD COLUMN description VARCHAR(300) NOT NULL DEFAULT ''",
+        "ALTER TABLE users ADD COLUMN avatar_url VARCHAR(1000)",
+        "ALTER TABLE forms ADD COLUMN design JSON NOT NULL DEFAULT '{}'",
+        "ALTER TABLE forms ADD COLUMN allowed_domains JSON NOT NULL DEFAULT '[]'",
     ]
     for sql in statements:
         try:
@@ -130,7 +133,7 @@ def create_app() -> FastAPI:
         response.headers.setdefault(
             "Permissions-Policy", "geolocation=(), microphone=(), camera=()"
         )
-        if request.url.path.startswith("/static/social-icons/"):
+        if request.url.path.startswith(("/static/social-icons/", "/static/template-assets/")):
             response.headers.setdefault("Cache-Control", "public, max-age=31536000, immutable")
         if not request.url.path.startswith(f"{settings.API_V1_PREFIX}/t/"):
             logger.info(
@@ -152,6 +155,27 @@ def create_app() -> FastAPI:
         allow_headers=["Authorization", "Content-Type", "X-Request-ID", "X-API-Key"],
         expose_headers=["X-Request-ID", "Content-Disposition"],
     )
+
+    public_form_prefix = f"{settings.API_V1_PREFIX}/public/forms/"
+
+    @app.middleware("http")
+    async def public_form_cors(request: Request, call_next):
+        if not request.url.path.startswith(public_form_prefix):
+            return await call_next(request)
+        origin = request.headers.get("origin")
+        cors_headers = {
+            "Access-Control-Allow-Origin": origin or "*",
+            "Vary": "Origin",
+            "Access-Control-Allow-Methods": "GET, POST, OPTIONS",
+            "Access-Control-Allow-Headers": "Content-Type",
+            "Access-Control-Max-Age": "86400",
+        }
+        if request.method == "OPTIONS":
+            return Response(status_code=204, headers=cors_headers)
+        response = await call_next(request)
+        for key, value in cors_headers.items():
+            response.headers[key] = value
+        return response
     register_exception_handlers(app)
     app.include_router(api_router, prefix=settings.API_V1_PREFIX)
 
@@ -165,6 +189,14 @@ def create_app() -> FastAPI:
             StaticFiles(directory=social_icons_dir),
             name="social-icons",
         )
+
+    template_assets_dir = Path(__file__).resolve().parent / "static" / "template-assets"
+    template_assets_dir.mkdir(parents=True, exist_ok=True)
+    app.mount(
+        "/static/template-assets",
+        StaticFiles(directory=template_assets_dir),
+        name="template-assets",
+    )
 
     @app.get("/health", tags=["Health"])
     async def health() -> dict:

@@ -12,7 +12,7 @@ import {
   SocialBrandIcon,
 } from '@/components/email-builder/social-icons'
 import type { EmailBlock, SocialItem, TemplateGlobalStyle } from '@/lib/api'
-import { applySampleTags, blockPaddingCss } from '@/lib/email-design'
+import { applySampleTags, blockPaddingCss, resolveEmailFontStack } from '@/lib/email-design'
 import { sanitizeRichHtml } from '@/lib/sanitize-html'
 import { cn } from '@/lib/utils'
 
@@ -161,6 +161,12 @@ export function BlockView({
     }
   }
 
+  const bodyFont =
+    resolveEmailFontStack(globalStyle?.fontFamily) || 'Inter, Arial, Helvetica, sans-serif'
+  const headingFont = resolveEmailFontStack(globalStyle?.headingFont) || bodyFont
+  const blockFont = resolveEmailFontStack(block.font)
+  const resolvedFont = blockFont || (block.type === 'heading' ? headingFont : bodyFont)
+
   const style = {
     textAlign: block.align,
     color:
@@ -173,11 +179,7 @@ export function BlockView({
       : block.bg || globalStyle?.contentBg || '#ffffff',
     padding: blockPaddingCss(block),
     fontSize: block.size || globalStyle?.fontSize || 15,
-    fontFamily:
-      block.font ||
-      (block.type === 'heading' ? globalStyle?.headingFont : undefined) ||
-      globalStyle?.fontFamily ||
-      'Inter',
+    fontFamily: resolvedFont,
     lineHeight: block.lineHeight ?? globalStyle?.lineHeight ?? 1.5,
     letterSpacing: block.letterSpacing ? `${block.letterSpacing}px` : undefined,
     fontWeight: block.fontWeight,
@@ -261,9 +263,13 @@ export function BlockView({
       )
 
     case 'button': {
-      const fill = ['#fff', '#ffffff'].includes((block.bg || '').toLowerCase())
-        ? globalStyle?.buttonBg || linkColor
-        : block.bg
+      const hasBorder = (block.borderWidth ?? 0) > 0
+      const fill =
+        hasBorder && block.bg
+          ? block.bg
+          : ['#fff', '#ffffff'].includes((block.bg || '').toLowerCase())
+            ? globalStyle?.buttonBg || linkColor
+            : block.bg
       const btnCls = `zm-canvas-btn-${block.id.replace(/[^a-zA-Z0-9_-]/g, '')}`
       const hasHover = Boolean(block.hoverBg || block.hoverColor)
       return (
@@ -272,7 +278,7 @@ export function BlockView({
             textAlign: block.align,
             padding: blockPaddingCss(block),
             backgroundColor: block.bgTransparent ? 'transparent' : globalStyle?.contentBg || '#ffffff',
-            fontFamily: block.font || globalStyle?.fontFamily,
+            fontFamily: resolvedFont,
           }}
         >
           {hasHover && (
@@ -287,6 +293,7 @@ export function BlockView({
             style={{
               backgroundColor: fill,
               color: block.color || globalStyle?.buttonColor || '#ffffff',
+              fontFamily: resolvedFont,
               fontSize: block.size,
               fontWeight: block.fontWeight ?? '700',
               borderRadius: block.borderRadius ?? globalStyle?.buttonRadius ?? 6,
@@ -321,7 +328,15 @@ export function BlockView({
     }
 
     case 'spacer':
-      return <div style={{ height: block.padding }} aria-hidden />
+      return (
+        <div
+          style={{
+            height: block.padding,
+            backgroundColor: block.bgTransparent ? 'transparent' : block.bg || undefined,
+          }}
+          aria-hidden
+        />
+      )
 
     case 'columns': {
       const cols = block.columns ?? []
@@ -526,14 +541,26 @@ export function BlockView({
         )
       }
       const isVertical = meta.layout === 'vertical'
+      const surfaceBg = block.bgTransparent ? 'transparent' : block.bg || globalStyle?.contentBg || '#ffffff'
+      const rawHex = surfaceBg.replace('#', '')
+      const fullHex = rawHex.length === 3 ? rawHex.split('').map((c) => c + c).join('') : rawHex
+      const isDarkSurface =
+        fullHex.length === 6 &&
+        !Number.isNaN(parseInt(fullHex, 16)) &&
+        (0.299 * parseInt(fullHex.slice(0, 2), 16) +
+          0.587 * parseInt(fullHex.slice(2, 4), 16) +
+          0.114 * parseInt(fullHex.slice(4, 6), 16)) /
+          255 <
+          0.45
+      const descColor = isDarkSurface ? '#d1d5db' : '#4b5563'
       return (
-        <div style={{ padding: block.padding, backgroundColor: block.bg, fontFamily: style.fontFamily }}>
+        <div style={{ padding: blockPaddingCss(block), backgroundColor: surfaceBg, fontFamily: style.fontFamily }}>
           <div
             className={cn(
               'overflow-hidden rounded-lg border p-4',
               isVertical ? 'flex flex-col gap-3' : 'flex flex-col gap-4 sm:flex-row sm:items-start',
             )}
-            style={{ borderColor: meta.borderColor || '#e5e7eb' }}
+            style={{ borderColor: meta.borderColor || '#e5e7eb', backgroundColor: surfaceBg }}
           >
             <div className={cn(isVertical ? 'w-full text-center' : 'shrink-0')}>
               <Picture
@@ -545,33 +572,41 @@ export function BlockView({
             </div>
             <div
               className="flex flex-1 flex-col gap-1.5"
-              style={{ textAlign: isVertical ? block.align : 'left' }}
+              style={{ textAlign: isVertical ? block.align : 'left', color: style.color }}
             >
               {meta.badge && (
                 <span
-                  className="inline-block w-fit rounded-full px-2 py-0.5 text-[10px] font-bold tracking-wide uppercase"
+                  className="inline-block w-fit rounded-full px-2.5 py-0.5 text-[10px] font-bold tracking-wider uppercase"
                   style={{
-                    backgroundColor: `${meta.buttonColor || linkColor}1a`,
-                    color: meta.buttonColor || linkColor,
+                    backgroundColor: meta.buttonColor || linkColor,
+                    color: meta.buttonTextColor || '#ffffff',
                     marginInline: isVertical && block.align === 'center' ? 'auto' : undefined,
                   }}
                 >
                   {display(meta.badge)}
                 </span>
               )}
-              <h3 className="text-base font-bold text-foreground">{display(meta.title)}</h3>
+              <h3
+                className="text-base font-bold"
+                style={{ color: style.color, fontFamily: blockFont || headingFont }}
+              >
+                {display(meta.title)}
+              </h3>
               {meta.description && (
                 <p
-                  className="text-xs leading-relaxed text-muted-foreground"
+                  className="text-xs leading-relaxed"
+                  style={{ color: descColor }}
                   onClick={suppressNavClick}
                   dangerouslySetInnerHTML={{ __html: renderHtml(meta.description) }}
                 />
               )}
               {(meta.price || meta.compareAtPrice) && (
                 <div className="flex items-baseline gap-2 pt-0.5">
-                  <span className="text-sm font-bold text-foreground">{display(meta.price)}</span>
+                  <span className="text-sm font-bold" style={{ color: style.color }}>
+                    {display(meta.price)}
+                  </span>
                   {meta.compareAtPrice && (
-                    <span className="text-xs text-muted-foreground line-through">
+                    <span className="text-xs line-through" style={{ color: '#9ca3af' }}>
                       {display(meta.compareAtPrice)}
                     </span>
                   )}
@@ -608,23 +643,45 @@ export function BlockView({
           />
         )
       }
+      const bannerActionJustify =
+        block.align === 'left'
+          ? 'justify-start'
+          : block.align === 'right'
+            ? 'justify-end'
+            : 'justify-center'
+      const bannerRadius = block.borderRadius ?? 8
       return (
-        <div style={{ padding: block.padding, backgroundColor: globalStyle?.contentBg || '#ffffff', fontFamily: style.fontFamily }}>
+        <div
+          style={{
+            padding: blockPaddingCss(block),
+            backgroundColor: block.bgTransparent ? 'transparent' : block.bg || globalStyle?.contentBg || '#ffffff',
+            fontFamily: style.fontFamily,
+          }}
+        >
           <div
-            className="rounded-lg p-6"
             style={{
               backgroundColor: meta.accentColor || linkColor,
               color: block.color || '#ffffff',
               textAlign: block.align,
+              borderRadius: bannerRadius,
+              padding: `${block.paddingY ?? 28}px ${block.paddingX ?? 28}px`,
             }}
           >
             {meta.eyebrow && (
-              <p className="mb-1 text-[11px] font-bold tracking-wider uppercase opacity-90">
+              <p className="mb-2 text-[11px] font-bold tracking-widest uppercase opacity-90">
                 {display(meta.eyebrow)}
               </p>
             )}
             {meta.headline && (
-              <h3 className="text-xl font-bold leading-snug">{display(meta.headline)}</h3>
+              <h3
+                className="font-bold leading-tight"
+                style={{
+                  fontSize: Math.max(22, block.size || 24),
+                  fontFamily: blockFont || headingFont,
+                }}
+              >
+                {display(meta.headline)}
+              </h3>
             )}
             {meta.subtext && (
               <p
@@ -633,27 +690,29 @@ export function BlockView({
                 dangerouslySetInnerHTML={{ __html: renderHtml(meta.subtext, meta.ctaColor || '#ffffff') }}
               />
             )}
-            <div className="mt-4 flex flex-wrap items-center justify-center gap-2">
-              {meta.showCoupon && meta.couponCode && (
-                <span
-                  className="inline-block rounded border border-dashed px-3 py-1 font-mono text-xs font-bold tracking-wider"
-                  style={{ borderColor: meta.ctaColor || '#ffffff', color: meta.ctaColor || '#ffffff' }}
-                >
-                  CODE: {display(meta.couponCode)}
-                </span>
-              )}
-              {meta.ctaLabel && (
-                <span
-                  className="inline-block rounded-md px-4 py-2 text-xs font-bold"
-                  style={{
-                    backgroundColor: meta.ctaColor || '#ffffff',
-                    color: meta.accentColor || linkColor,
-                  }}
-                >
-                  {display(meta.ctaLabel)}
-                </span>
-              )}
-            </div>
+            {(meta.ctaLabel || (meta.showCoupon && meta.couponCode)) && (
+              <div className={cn('mt-4 flex flex-wrap items-center gap-2', bannerActionJustify)}>
+                {meta.showCoupon && meta.couponCode && (
+                  <span
+                    className="inline-block rounded border border-dashed px-3 py-1 font-mono text-xs font-bold tracking-wider"
+                    style={{ borderColor: meta.ctaColor || '#ffffff', color: meta.ctaColor || '#ffffff' }}
+                  >
+                    CODE: {display(meta.couponCode)}
+                  </span>
+                )}
+                {meta.ctaLabel && (
+                  <span
+                    className="inline-block rounded-md px-5 py-2.5 text-xs font-bold"
+                    style={{
+                      backgroundColor: meta.ctaColor || '#ffffff',
+                      color: meta.accentColor || linkColor,
+                    }}
+                  >
+                    {display(meta.ctaLabel)}
+                  </span>
+                )}
+              </div>
+            )}
           </div>
         </div>
       )
@@ -664,12 +723,13 @@ export function BlockView({
       const showUnsub = block.showUnsubscribe !== false
       const rawFooter = block.text || ''
       const hasInlineTag = rawFooter.includes('unsubscribe_url')
+      const footerLinkColor = block.color || '#6b7280'
       const resolvedHtml = renderHtml(
         rawFooter.replace(
           /\{\{\s*unsubscribe_url\s*\}\}/g,
           `<a href="#unsubscribe">${unsubLabel}</a>`,
         ),
-        '#6b7280',
+        footerLinkColor,
       )
       return (
         <div
@@ -681,7 +741,7 @@ export function BlockView({
           {!hasInlineTag && showUnsub && (
             <>
               {rawFooter.trim() ? <br /> : null}
-              <a href="#unsubscribe" style={{ color: '#6b7280' }}>
+              <a href="#unsubscribe" style={{ color: footerLinkColor }}>
                 {unsubLabel}
               </a>
             </>

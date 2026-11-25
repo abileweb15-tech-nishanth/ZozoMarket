@@ -477,11 +477,26 @@ def _social_html(block: Mapping[str, Any], align: str, padding: int, bg: str, fa
     )
 
 
+def _is_dark_hex(value: str) -> bool:
+    raw = str(value or "").strip().lstrip("#")
+    if len(raw) == 3:
+        raw = "".join(ch * 2 for ch in raw)
+    if len(raw) != 6:
+        return False
+    try:
+        r, g, b = int(raw[0:2], 16), int(raw[2:4], 16), int(raw[4:6], 16)
+    except ValueError:
+        return False
+    luminance = (0.299 * r + 0.587 * g + 0.114 * b) / 255.0
+    return luminance < 0.45
+
+
 def _product_html(
     block: Mapping[str, Any],
     *,
     align: str,
     padding: int,
+    pad_css: str | None = None,
     bg: str,
     color: str,
     size: int,
@@ -491,10 +506,11 @@ def _product_html(
     meta = _get(block, "product_meta", "productMeta")
     src = _url(block.get("image"))
     width = _px(block.get("width"), 140, 40, 600)
+    cell_pad = pad_css or f"{padding}px"
     if not isinstance(meta, Mapping):
         text = _text(block.get("text"))
         return (
-            f'<tr><td style="padding:{padding}px;text-align:left;color:{color};background-color:{bg};'
+            f'<tr><td style="padding:{cell_pad};text-align:left;color:{color};background-color:{bg};'
             f'font-size:{size}px;font-family:{family};line-height:1.5;">'
             f'<table role="presentation" cellpadding="0" cellspacing="0"><tr>'
             f'<td style="padding-right:16px;"><img src="{src}" alt="" width="{width}" '
@@ -513,10 +529,14 @@ def _product_html(
     border_color = _color(_get(meta, "border_color", "borderColor"), "#e5e7eb")
     btn_color = _color(_get(meta, "button_color", "buttonColor"), link_color)
     btn_text = _color(_get(meta, "button_text_color", "buttonTextColor"), "#ffffff")
+    dark_surface = _is_dark_hex(bg)
+    desc_color = "#d1d5db" if dark_surface else "#4b5563"
+    compare_color = "#9ca3af"
 
     badge_html = (
-        f'<span style="display:inline-block;padding:2px 8px;margin-bottom:6px;border-radius:999px;'
-        f'background-color:{btn_color}1a;color:{btn_color};font-size:11px;font-weight:700;">'
+        f'<span style="display:inline-block;padding:3px 9px;margin-bottom:8px;border-radius:999px;'
+        f'background-color:{btn_color};color:{btn_text};font-size:10px;font-weight:700;'
+        f'letter-spacing:0.06em;text-transform:uppercase;">'
         f"{badge}</span><br>"
         if badge
         else ""
@@ -524,7 +544,7 @@ def _product_html(
     price_html = ""
     if price or compare_at:
         old = (
-            f'<span style="color:#9ca3af;text-decoration:line-through;font-weight:400;margin-left:8px;'
+            f'<span style="color:{compare_color};text-decoration:line-through;font-weight:400;margin-left:8px;'
             f'font-size:13px;">{compare_at}</span>'
             if compare_at
             else ""
@@ -542,7 +562,7 @@ def _product_html(
     info_html = (
         f"{badge_html}"
         f'<div style="font-size:{max(15, size)}px;font-weight:700;color:{color};margin-bottom:4px;">{title}</div>'
-        + (f'<div style="font-size:14px;color:#4b5563;line-height:1.5;margin-bottom:6px;">{desc}</div>' if desc else "")
+        + (f'<div style="font-size:14px;color:{desc_color};line-height:1.5;margin-bottom:6px;">{desc}</div>' if desc else "")
         + price_html
         + cta_html
     )
@@ -552,17 +572,18 @@ def _product_html(
         if block.get("image")
         else ""
     )
+    card_bg_css = f"background-color:{bg};" if bg and bg != "transparent" else ""
     if layout == "vertical":
         inner = (
             f'<table role="presentation" width="100%" cellpadding="0" cellspacing="0" '
-            f'style="border:1px solid {border_color};border-radius:8px;overflow:hidden;">'
+            f'style="{card_bg_css}border:1px solid {border_color};border-radius:8px;overflow:hidden;">'
             + (f'<tr><td style="padding:16px 16px 0;text-align:{align};">{img_html}</td></tr>' if img_html else "")
             + f'<tr><td style="padding:16px;text-align:{align};font-family:{family};">{info_html}</td></tr></table>'
         )
     else:
         inner = (
             f'<table role="presentation" width="100%" cellpadding="0" cellspacing="0" '
-            f'style="border:1px solid {border_color};border-radius:8px;overflow:hidden;"><tr>'
+            f'style="{card_bg_css}border:1px solid {border_color};border-radius:8px;overflow:hidden;"><tr>'
             + (
                 f'<td class="zm-col-stack" width="38%" valign="top" style="padding:16px;">{img_html}</td>'
                 if img_html
@@ -571,7 +592,7 @@ def _product_html(
             + f'<td class="zm-col-stack" valign="top" style="padding:16px;text-align:left;font-family:{family};">{info_html}</td>'
             "</tr></table>"
         )
-    return f'<tr><td style="padding:{padding}px;background-color:{bg};">{inner}</td></tr>'
+    return f'<tr><td style="padding:{cell_pad};background-color:{bg};">{inner}</td></tr>'
 
 
 def _banner_html(
@@ -579,6 +600,7 @@ def _banner_html(
     *,
     align: str,
     padding: int,
+    pad_css: str | None = None,
     bg: str,
     color: str,
     size: int,
@@ -586,10 +608,11 @@ def _banner_html(
     link_color: str,
 ) -> str:
     meta = _get(block, "banner_meta", "bannerMeta")
+    cell_pad = pad_css or f"{padding}px"
     if not isinstance(meta, Mapping):
         text = sanitize_rich_html(block.get("text"), link_color=link_color)
         return (
-            f'<tr><td style="padding:{padding}px;text-align:{align};color:{color};'
+            f'<tr><td style="padding:{cell_pad};text-align:{align};color:{color};'
             f'background-color:{bg};font-size:{size}px;font-family:{family};'
             f'line-height:1.5;font-weight:bold;">{text}</td></tr>'
         )
@@ -602,48 +625,53 @@ def _banner_html(
     cta_url = _url(_get(meta, "cta_url", "ctaUrl", "#"))
     accent = _color(_get(meta, "accent_color", "accentColor"), bg if bg != "#ffffff" else "#4f46e5")
     cta_color = _color(_get(meta, "cta_color", "ctaColor"), "#ffffff")
+    raw_br = _get(block, "border_radius", "borderRadius")
+    banner_radius = _px(raw_br, 8, 0, 64) if raw_br is not None else 8
+    inner_py = _px(_get(block, "padding_y", "paddingY"), 28, 12, 56)
+    inner_px = _px(_get(block, "padding_x", "paddingX"), 28, 12, 64)
 
     eyebrow_html = (
-        f'<div style="font-size:11px;font-weight:700;letter-spacing:0.08em;text-transform:uppercase;'
-        f'color:{color};opacity:0.9;margin-bottom:6px;">{eyebrow}</div>'
+        f'<div style="font-size:11px;font-weight:700;letter-spacing:0.1em;text-transform:uppercase;'
+        f'color:{color};opacity:0.9;margin-bottom:8px;">{eyebrow}</div>'
         if eyebrow
         else ""
     )
     headline_html = (
-        f'<div style="font-size:{max(20, size)}px;font-weight:700;color:{color};line-height:1.25;'
-        f'margin-bottom:8px;">{headline}</div>'
+        f'<div style="font-size:{max(22, size)}px;font-weight:700;color:{color};line-height:1.2;'
+        f'margin-bottom:10px;">{headline}</div>'
         if headline
         else ""
     )
     sub_html = (
-        f'<div style="font-size:14px;color:{color};opacity:0.95;line-height:1.5;margin-bottom:14px;">'
+        f'<div style="font-size:14px;color:{color};opacity:0.95;line-height:1.55;margin-bottom:16px;">'
         f"{subtext}</div>"
         if subtext
         else ""
     )
     coupon_html = (
-        f'<div style="display:inline-block;padding:6px 14px;margin:0 8px 10px 0;'
-        f'border:1px dashed {cta_color};border-radius:6px;font-family:monospace;font-size:14px;'
-        f'font-weight:700;color:{cta_color};letter-spacing:0.06em;">CODE: {coupon}</div>'
+        f'<div style="display:inline-block;padding:7px 14px;margin:0 8px 8px 0;'
+        f'border:1px dashed {cta_color};border-radius:6px;font-family:\'Courier New\',Courier,monospace;font-size:13px;'
+        f'font-weight:700;color:{cta_color};letter-spacing:0.08em;">CODE: {coupon}</div>'
         if (show_coupon and coupon)
         else ""
     )
     btn_html = (
         f'<a href="{cta_url}" target="_blank" rel="noopener noreferrer" '
-        f'style="display:inline-block;padding:10px 20px;border-radius:6px;'
+        f'style="display:inline-block;padding:11px 22px;border-radius:6px;'
         f'background-color:{cta_color};color:{accent};font-size:14px;font-weight:700;'
         f'text-decoration:none;font-family:{family};">{cta_label}</a>'
         if cta_label
         else ""
     )
+    actions_html = f'<div style="text-align:{align};">{coupon_html}{btn_html}</div>' if (coupon_html or btn_html) else ""
+    radius_css = f"border-radius:{banner_radius}px;" if banner_radius > 0 else ""
     return (
-        f'<tr><td style="padding:{padding}px;background-color:{bg};text-align:{align};'
+        f'<tr><td style="padding:{cell_pad};background-color:{bg};text-align:{align};'
         f'font-family:{family};">'
         f'<table role="presentation" width="100%" cellpadding="0" cellspacing="0" '
-        f'style="background-color:{accent};border-radius:8px;">'
-        f'<tr><td style="padding:24px;text-align:{align};color:{color};font-family:{family};">'
-        f"{eyebrow_html}{headline_html}{sub_html}"
-        f"<div>{coupon_html}{btn_html}</div>"
+        f'style="background-color:{accent};{radius_css}">'
+        f'<tr><td style="padding:{inner_py}px {inner_px}px;text-align:{align};color:{color};font-family:{family};">'
+        f"{eyebrow_html}{headline_html}{sub_html}{actions_html}"
         "</td></tr></table></td></tr>"
     )
 
@@ -698,7 +726,8 @@ def _block_html(
     )
 
     if kind == "spacer":
-        return f'<tr><td style="height:{padding}px;line-height:{padding}px;">&nbsp;</td></tr>'
+        spacer_bg = f"background-color:{bg};" if bg and bg != "transparent" else ""
+        return f'<tr><td style="height:{padding}px;line-height:{padding}px;{spacer_bg}">&nbsp;</td></tr>'
     if kind == "image":
         src = _url(block.get("image"))
         width = _px(block.get("width"), 600, 40, 760)
@@ -723,7 +752,14 @@ def _block_html(
             "</td></tr>"
         )
     if kind == "button":
-        btn_bg = bg if bg.lower() not in {"#fff", "#ffffff", "transparent"} else str(style.get("button_bg") or link_color)
+        bw = _px(_get(block, "border_width", "borderWidth"), 0, 0, 12)
+        raw_btn_bg = _color(block.get("bg"), "") if block.get("bg") else ""
+        if bw > 0 and raw_btn_bg:
+            btn_bg = raw_btn_bg
+        elif raw_btn_bg and raw_btn_bg.lower() not in {"#fff", "#ffffff", "transparent"}:
+            btn_bg = raw_btn_bg
+        else:
+            btn_bg = str(style.get("button_bg") or link_color)
         href = _button_href(block)
         target = _get(block, "target", "target", "_blank")
         target_attr = (
@@ -734,7 +770,6 @@ def _block_html(
         radius = _px(_get(block, "border_radius", "borderRadius"), int(style.get("button_radius", 6)), 0, 64)
         px = _px(_get(block, "padding_x", "paddingX"), 22, 4, 80)
         py = _px(_get(block, "padding_y", "paddingY"), 12, 2, 48)
-        bw = _px(_get(block, "border_width", "borderWidth"), 0, 0, 12)
         bc = _color(_get(block, "border_color", "borderColor"), btn_bg)
         border_css = f"border:{bw}px solid {bc};" if bw > 0 else "border:0;"
         full_width = bool(_get(block, "full_width", "fullWidth", False))
@@ -841,6 +876,7 @@ def _block_html(
             block,
             align=align,
             padding=padding,
+            pad_css=pad_css,
             bg=bg,
             color=color,
             size=size,
@@ -852,6 +888,7 @@ def _block_html(
             block,
             align=align,
             padding=padding,
+            pad_css=pad_css,
             bg=bg,
             color=color,
             size=size,
@@ -876,9 +913,10 @@ def _block_html(
         unsub_label = html_lib.escape(
             str(_get(block, "unsubscribe_text", "unsubscribeText", "Unsubscribe") or "Unsubscribe")
         )
-        safe_footer = sanitize_rich_html(raw_text, link_color="#6b7280")
+        footer_link_color = _color(block.get("color"), "#6b7280") if block.get("color") else "#6b7280"
+        safe_footer = sanitize_rich_html(raw_text, link_color=footer_link_color)
         link_html = (
-            f'<a href="{{{{unsubscribe_url}}}}" style="color:#6b7280;text-decoration:underline;">'
+            f'<a href="{{{{unsubscribe_url}}}}" style="color:{footer_link_color};text-decoration:underline;">'
             f"{unsub_label}</a>"
         )
         if "unsubscribe_url" in raw_text:
@@ -962,6 +1000,9 @@ def render_blocks(
 ) -> str:
     style = _resolve_global_style(global_style, workspace)
     css_rules: list[str] = [
+        "body,table,td,a{-webkit-text-size-adjust:100%;-ms-text-size-adjust:100%;}"
+        "table,td{mso-table-lspace:0pt;mso-table-rspace:0pt;}"
+        "img{-ms-interpolation-mode:bicubic;border:0;outline:none;text-decoration:none;}"
         "@media only screen and (max-width:600px){"
         ".zm-col-stack{display:block !important;width:100% !important;"
         "padding-left:0 !important;padding-right:0 !important;box-sizing:border-box !important;}"
@@ -986,9 +1027,12 @@ def render_blocks(
         f'<body style="margin:0;padding:0;background-color:{outer_bg};">{hidden}'
         '<table role="presentation" width="100%" cellpadding="0" cellspacing="0" '
         f'style="background-color:{outer_bg};"><tr><td align="center" style="padding:24px 12px;">'
+        f'<!--[if mso]><table role="presentation" width="{width}" align="center" cellpadding="0" cellspacing="0" border="0"><tr><td><![endif]-->'
         f'<table role="presentation" width="{width}" cellpadding="0" cellspacing="0" '
         f'style="max-width:{width}px;width:100%;background-color:{content_bg};padding:{content_pad}px;{radius_css}">'
-        f"{rows}</table></td></tr></table></body></html>"
+        f"{rows}</table>"
+        "<!--[if mso]></td></tr></table><![endif]-->"
+        "</td></tr></table></body></html>"
     )
 
 

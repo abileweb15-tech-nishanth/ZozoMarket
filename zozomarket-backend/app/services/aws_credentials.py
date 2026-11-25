@@ -1,8 +1,8 @@
-"""Database-backed AWS credentials, encryption, and thread-safe runtime cache.
+"""Database-backed AWS credentials, encryption, and thread-safe per-workspace runtime cache.
 
 AWS_ACCESS_KEY_ID, AWS_SECRET_ACCESS_KEY, AWS_REGION, SES configuration set,
-CloudWatch dimensions, and SQS queue URL are resolved from the workspace in the
-database and never read from `.env`.
+CloudWatch dimensions, and SQS queue URL are resolved strictly per workspace from
+the database and never shared across workspaces or read from `.env`.
 """
 
 from __future__ import annotations
@@ -18,13 +18,15 @@ from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.core.config import settings
+from app.core.tenancy import current_workspace_id
 from app.models.account import Workspace
 
 logger = logging.getLogger(__name__)
 
 _ENC_PREFIX = "enc:v1:"
 _LOCK = threading.RLock()
-_CACHED_CREDENTIALS: AwsCredentials | None = None
+_DEFAULT_UNIT_KEY = "__unscoped__"
+_CREDENTIALS_BY_WORKSPACE: dict[str, AwsCredentials | None] = {}
 
 
 @dataclass(frozen=True, slots=True)
@@ -73,27 +75,49 @@ def decrypt_credential(stored: str | None) -> str:
         return ""
 
 
-def get_aws_credentials() -> AwsCredentials | None:
-    """Return the active AWS credentials and configuration from the runtime cache."""
+def is_workspace_credentials_loaded(workspace_id: str) -> bool:
+    """Return True if credentials (or explicit None) are cached for `workspace_id`."""
     with _LOCK:
-        return _CACHED_CREDENTIALS
+        return workspace_id in _CREDENTIALS_BY_WORKSPACE
 
 
-def set_aws_credentials_cache(creds: AwsCredentials | None) -> None:
-    """Update the in-memory AWS credentials snapshot."""
+def get_aws_credentials(workspace_id: str | None = None) -> AwsCredentials | None:
+    """Return the active AWS credentials strictly for `workspace_id` or the current request workspace.
+
+    Never falls back to another workspace's credentials.
+    """
+    wid = workspace_id or current_workspace_id.get()
     with _LOCK:
-        global _CACHED_CREDENTIALS
-        _CACHED_CREDENTIALS = creds
+        if wid:
+            return _CREDENTIALS_BY_WORKSPACE.get(wid)
+        return _CREDENTIALS_BY_WORKSPACE.get(_DEFAULT_UNIT_KEY)
 
 
-def clear_aws_caches() -> None:
-    """Clear cached CloudWatch/SES and dashboard analytics responses after credential or region updates."""
+def set_aws_credentials_cache(
+    creds: AwsCredentials | None, workspace_id: str | None = None
+) -> None:
+    """Update the in-memory AWS credentials snapshot for a single workspace."""
+    wid = workspace_id or current_workspace_id.get() or _DEFAULT_UNIT_KEY
+    with _LOCK:
+        _CREDENTIALS_BY_WORKSPACE[wid] = creds
+
+
+def evict_workspace_credentials(workspace_id: str | None = None) -> None:
+    """Drop cached AWS credentials for one workspace (or all workspaces if None)."""
+    with _LOCK:
+        if workspace_id is None:
+            _CREDENTIALS_BY_WORKSPACE.clear()
+        else:
+            _CREDENTIALS_BY_WORKSPACE.pop(workspace_id, None)
+
+
+def clear_aws_caches(workspace_id: str | None = None) -> None:
+    """Clear cached CloudWatch/SES and dashboard analytics responses for one workspace (or all)."""
     from app.services import analytics_service, ses_analytics_service, ses_stats
 
-    analytics_service.invalidate_cache()
-    ses_analytics_service._CACHE.clear()
-    ses_analytics_service._ACTIVE_CAMPAIGNS_CACHE = (0.0, "", [])
-    ses_stats._CACHE.clear()
+    analytics_service.invalidate_cache(workspace_id)
+    ses_analytics_service.invalidate_cache(workspace_id)
+    ses_stats.invalidate_cache(workspace_id)
 
 
 def credentials_from_workspace(workspace: Workspace) -> AwsCredentials | None:
@@ -127,23 +151,21 @@ def credentials_from_workspace(workspace: Workspace) -> AwsCredentials | None:
 async def load_aws_credentials(
     session: AsyncSession, workspace_id: str | None = None
 ) -> AwsCredentials | None:
-    """Load AWS credentials from the database and refresh the runtime cache."""
+    """Load AWS credentials from the database into the per-workspace runtime cache.
+
+    When `workspace_id` is supplied, refreshes only that workspace.
+    When omitted (startup preload), preloads every workspace into its own isolated slot.
+    """
     if workspace_id is not None:
         workspace = await session.get(Workspace, workspace_id)
-    else:
-        result = await session.execute(
-            select(Workspace)
-            .where(Workspace.aws_access_key_id.is_not(None))
-            .order_by(Workspace.updated_at.desc())
-            .limit(1)
-        )
-        workspace = result.scalar_one_or_none()
-        if workspace is None:
-            fallback = await session.execute(
-                select(Workspace).order_by(Workspace.created_at.asc()).limit(1)
-            )
-            workspace = fallback.scalar_one_or_none()
+        creds = credentials_from_workspace(workspace) if workspace is not None else None
+        set_aws_credentials_cache(creds, workspace_id)
+        return creds
 
-    creds = credentials_from_workspace(workspace) if workspace is not None else None
-    set_aws_credentials_cache(creds)
-    return creds
+    result = await session.execute(select(Workspace))
+    workspaces = list(result.scalars().all())
+    with _LOCK:
+        for ws in workspaces:
+            _CREDENTIALS_BY_WORKSPACE[ws.id] = credentials_from_workspace(ws)
+    wid = current_workspace_id.get()
+    return get_aws_credentials(wid) if wid else None

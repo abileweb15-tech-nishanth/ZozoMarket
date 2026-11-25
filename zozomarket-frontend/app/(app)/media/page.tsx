@@ -19,6 +19,8 @@ import {
   TableWrap,
   th,
   td,
+  thRight,
+  tdRight,
 } from '@/components/app/shared'
 import { api, type MediaAsset } from '@/lib/api'
 import { cn } from '@/lib/utils'
@@ -238,38 +240,41 @@ export default function MediaLibraryPage() {
                     ;(e.target as HTMLImageElement).style.display = 'none'
                   }}
                 />
-                <div className="absolute inset-x-2 bottom-2 flex justify-center gap-1">
+                <div className="absolute inset-x-2 bottom-2 flex justify-center opacity-0 transition-opacity duration-150 group-hover:opacity-100 group-focus-within:opacity-100">
+                  <div className="flex items-center gap-1 rounded-lg border border-border/80 bg-background/90 p-1 shadow-sm backdrop-blur-xs">
                     <Button
-                      variant="secondary"
-                      size="icon"
-                      className="size-8"
+                      variant="ghost"
+                      size="icon-sm"
                       onClick={() => {
                         setRenameTarget(asset)
                         setRenameName(asset.name)
                       }}
                       aria-label={`Rename ${asset.name}`}
+                      title="Rename"
                     >
                       <Pencil className="size-3.5" />
                     </Button>
                     <Button
-                      variant="secondary"
-                      size="icon"
-                      className="size-8"
+                      variant="ghost"
+                      size="icon-sm"
                       onClick={() => toast.success('Download started (simulated)')}
                       aria-label={`Download ${asset.name}`}
+                      title="Download"
                     >
                       <Download className="size-3.5" />
                     </Button>
                     <Button
-                      variant="destructive"
-                      size="icon"
-                      className="size-8"
+                      variant="ghost"
+                      size="icon-sm"
+                      className="text-destructive hover:bg-destructive/10 hover:text-destructive"
                       onClick={() => setDeleteTarget(asset.id)}
                       aria-label={`Delete ${asset.name}`}
+                      title="Delete"
                     >
                       <Trash2 className="size-3.5" />
                     </Button>
                   </div>
+                </div>
                 </div>
               <div className="px-3 py-2.5">
                 <p className="truncate text-sm font-medium">{asset.name}</p>
@@ -284,28 +289,27 @@ export default function MediaLibraryPage() {
       ) : (
         <TableWrap>
           <table className="w-full">
-            <thead className="border-b border-border bg-muted">
+            <thead className="border-b border-border bg-muted/60">
               <tr>
-                {['Name', 'Type', 'Size', 'Actions'].map((h) => (
-                  <th key={h} scope="col" className={th}>
-                    {h}
-                  </th>
-                ))}
+                <th scope="col" className={th}>Name</th>
+                <th scope="col" className={th}>Type</th>
+                <th scope="col" className={th}>Size</th>
+                <th scope="col" className={thRight}>Actions</th>
               </tr>
             </thead>
             <tbody className="divide-y divide-border">
               {filtered.map((asset) => (
-                <tr key={asset.id}>
+                <tr key={asset.id} className="transition-colors hover:bg-muted/40">
                   <td className={`${td} font-medium`}>
                     <span className="flex items-center gap-2">
                       <TypeIcon type={asset.type} />
                       {asset.name}
                     </span>
                   </td>
-                  <td className={td}>{asset.type}</td>
-                  <td className={td}>{asset.size}</td>
-                  <td className={td}>
-                    <div className="flex gap-1">
+                  <td className={`${td} text-muted-foreground`}>{asset.type}</td>
+                  <td className={`${td} text-muted-foreground tabular-nums`}>{asset.size}</td>
+                  <td className={tdRight}>
+                    <div className="inline-flex gap-1">
                       <Button
                         variant="ghost"
                         size="icon"

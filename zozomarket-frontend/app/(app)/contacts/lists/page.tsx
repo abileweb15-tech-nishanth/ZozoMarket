@@ -2,7 +2,7 @@
 
 import { useEffect, useMemo, useState } from 'react'
 import Link from 'next/link'
-import { ExternalLink, Layers, Pencil, Plus, Sparkles, Trash2, Users } from 'lucide-react'
+import { ExternalLink, Layers, Pencil, Plus, Tag, Trash2, Users } from 'lucide-react'
 import { toast } from 'sonner'
 import { Button } from '@/components/ui/button'
 import { Input } from '@/components/ui/input'
@@ -21,10 +21,12 @@ import {
   EmptyState,
   FilterBar,
   KpiCard,
+  KpiCardSkeleton,
   NativeSelect,
   PageHeader,
   SearchInput,
   StatusBadge,
+  TableSkeleton,
   TableWrap,
   td,
   th,
@@ -223,11 +225,19 @@ export default function ListsSegmentsPage() {
         }
       />
 
-      <div className="mb-6 grid gap-4 sm:grid-cols-3">
-        <KpiCard label="Total lists & segments" value={String(segments.length)} icon={Layers} />
-        <KpiCard label="Largest list audience" value={String(largestAudience)} icon={Users} />
-        <KpiCard label="Available workspace tags" value={String(tags.length)} icon={Sparkles} />
-      </div>
+      {loading ? (
+        <div className="mb-6 grid gap-4 sm:grid-cols-3">
+          <KpiCardSkeleton />
+          <KpiCardSkeleton />
+          <KpiCardSkeleton />
+        </div>
+      ) : (
+        <div className="mb-6 grid gap-4 sm:grid-cols-3">
+          <KpiCard label="Total lists & segments" value={String(segments.length)} icon={Layers} />
+          <KpiCard label="Largest list audience" value={String(largestAudience)} icon={Users} />
+          <KpiCard label="Available workspace tags" value={String(tags.length)} icon={Tag} />
+        </div>
+      )}
 
       <FilterBar>
         <SearchInput value={q} onChange={setQ} placeholder="Search lists by name or tag…" />
@@ -236,10 +246,11 @@ export default function ListsSegmentsPage() {
         </span>
       </FilterBar>
 
+      {loading ? (
+        <TableSkeleton columns={4} rows={5} />
+      ) : (
       <TableWrap>
-        {loading ? (
-          <div className="p-8 text-center text-sm text-muted-foreground">Loading lists…</div>
-        ) : filtered.length === 0 ? (
+        {filtered.length === 0 ? (
           <EmptyState
             icon={Layers}
             title={q ? 'No matching lists' : 'No lists or segments yet'}
@@ -258,7 +269,7 @@ export default function ListsSegmentsPage() {
           />
         ) : (
           <table className="w-full border-collapse">
-            <thead className="border-b border-border bg-muted/40">
+            <thead className="border-b border-border bg-muted/60">
               <tr>
                 <th className={th}>List / Segment</th>
                 <th className={th}>Rules</th>
@@ -268,7 +279,7 @@ export default function ListsSegmentsPage() {
             </thead>
             <tbody className="divide-y divide-border">
               {filtered.map((seg) => (
-                <tr key={seg.id} className="hover:bg-muted/30">
+                <tr key={seg.id} className="transition-colors hover:bg-muted/40">
                   <td className={`${td} whitespace-normal`}>
                     <div className="font-medium">{seg.name}</div>
                     {seg.description && (
@@ -351,6 +362,7 @@ export default function ListsSegmentsPage() {
           </table>
         )}
       </TableWrap>
+      )}
 
       <Dialog open={dialogMode !== null} onOpenChange={(o) => !o && setDialogMode(null)}>
         <DialogContent className="sm:max-w-lg">

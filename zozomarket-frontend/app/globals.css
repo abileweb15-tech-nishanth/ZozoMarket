@@ -7,6 +7,13 @@
 @theme inline {
   --font-sans: "Inter", "Inter Fallback", ui-sans-serif, system-ui;
   --color-primary-hover: var(--primary-hover);
+  --color-primary-active: var(--primary-active);
+  --color-brand-pine: var(--brand-pine);
+  --color-brand-pine-foreground: var(--brand-pine-foreground);
+  --color-brand-peach: var(--brand-peach);
+  --color-brand-peach-border: var(--brand-peach-border);
+  --color-surface-elevated: var(--surface-elevated);
+  --color-info: var(--info);
   --color-success: var(--success);
   --color-warning: var(--warning);
   --color-sidebar-ring: var(--sidebar-ring);
@@ -59,7 +66,13 @@
   --popover-foreground: #1f2937;
   --primary: #f59e0b;
   --primary-hover: #d97706;
+  --primary-active: #b45309;
   --primary-foreground: #1f2937;
+  --brand-pine: #0d5c4d;
+  --brand-pine-foreground: #ffffff;
+  --brand-peach: #fff7ed;
+  --brand-peach-border: #fed7aa;
+  --surface-elevated: #ffffff;
   --secondary: #f9fafb;
   --secondary-foreground: #1f2937;
   --muted: #f9fafb;
@@ -69,6 +82,7 @@
   --destructive: #dc2626;
   --success: #15803d;
   --warning: #b45309;
+  --info: #0284c7;
   --border: #e5e7eb;
   --input: #e5e7eb;
   --ring: #f59e0b;
@@ -98,7 +112,13 @@
   --popover-foreground: #e5e7eb;
   --primary: #f59e0b;
   --primary-hover: #fbbf24;
+  --primary-active: #d97706;
   --primary-foreground: #1f2937;
+  --brand-pine: #2dd4bf;
+  --brand-pine-foreground: #042f2e;
+  --brand-peach: #271a12;
+  --brand-peach-border: #7c2d12;
+  --surface-elevated: #1c2029;
   --secondary: #1f232c;
   --secondary-foreground: #e5e7eb;
   --muted: #1f232c;
@@ -108,6 +128,7 @@
   --destructive: #f87171;
   --success: #4ade80;
   --warning: #fbbf24;
+  --info: #38bdf8;
   --border: #2a2f3a;
   --input: #2a2f3a;
   --ring: #f59e0b;

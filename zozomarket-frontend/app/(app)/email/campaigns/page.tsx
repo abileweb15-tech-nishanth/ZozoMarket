@@ -9,7 +9,7 @@ import { Button } from '@/components/ui/button'
 import { DropdownMenu, DropdownMenuContent, DropdownMenuItem, DropdownMenuSeparator, DropdownMenuTrigger } from '@/components/ui/dropdown-menu'
 import { Dialog, DialogContent, DialogFooter, DialogHeader, DialogTitle, DialogDescription } from '@/components/ui/dialog'
 import { Input } from '@/components/ui/input'
-import { PageHeader, SearchInput, NativeSelect, FilterBar, StatusBadge, TableSkeleton, TableWrap, ConfirmDialog, EmptyState, th, td } from '@/components/app/shared'
+import { PageHeader, SearchInput, NativeSelect, FilterBar, StatusBadge, TableSkeleton, TableWrap, ConfirmDialog, EmptyState, th, td, thRight, tdRight } from '@/components/app/shared'
 import { api, type EmailCampaign } from '@/lib/api'
 import { fmt, fmtDate } from '@/lib/format'
 
@@ -44,10 +44,24 @@ export default function CampaignsPage() {
     }
   }, [])
 
-  const filtered = useMemo(() => rows.filter((r) =>
-    r.name.toLowerCase().includes(q.toLowerCase()) &&
-    (status === 'All statuses' || r.status === status) &&
-    (period === 'All time' || r.date.startsWith('2026-10'))), [rows, q, status, period])
+  const filtered = useMemo(() => {
+    const now = Date.now()
+    const startOfYear = new Date(new Date().getFullYear(), 0, 1).getTime()
+    return rows.filter((r) => {
+      const matchesQuery = r.name.toLowerCase().includes(q.toLowerCase()) || (r.subject || '').toLowerCase().includes(q.toLowerCase())
+      const matchesStatus = status === 'All statuses' || r.status === status
+      let matchesPeriod = true
+      if (period !== 'All time' && r.date) {
+        const ts = new Date(r.date).getTime()
+        if (!Number.isNaN(ts)) {
+          if (period === 'Last 30 days') matchesPeriod = now - ts <= 30 * 86400_000
+          else if (period === 'Last 90 days') matchesPeriod = now - ts <= 90 * 86400_000
+          else if (period === 'This year') matchesPeriod = ts >= startOfYear
+        }
+      }
+      return matchesQuery && matchesStatus && matchesPeriod
+    })
+  }, [rows, q, status, period])
 
   return (
     <div>
@@ -59,42 +73,46 @@ export default function CampaignsPage() {
       <FilterBar>
         <SearchInput value={q} onChange={setQ} placeholder="Search campaigns" />
         <NativeSelect label="Status" value={status} onChange={setStatus} options={['All statuses', 'Draft', 'Scheduled', 'Sending', 'Sent', 'Failed']} />
-        <NativeSelect label="Date" value={period} onChange={setPeriod} options={['All time', 'October 2026']} />
+        <NativeSelect label="Date" value={period} onChange={setPeriod} options={['All time', 'Last 30 days', 'Last 90 days', 'This year']} />
       </FilterBar>
       {loading ? (
         <TableSkeleton columns={8} rows={6} />
       ) : (
       <TableWrap>
         <table className="w-full">
-          <thead className="border-b border-border bg-muted">
+          <thead className="border-b border-border bg-muted/60">
             <tr>
-              {['Campaign', 'Subject', 'Audience', 'Status', 'Date', 'Recipients', 'Open'].map((h) => <th key={h} scope="col" className={th}>{h}</th>)}
-              <th scope="col" className={th}><span className="sr-only">Actions</span></th>
+              <th scope="col" className={th}>Campaign</th>
+              <th scope="col" className={th}>Subject</th>
+              <th scope="col" className={th}>Audience</th>
+              <th scope="col" className={th}>Status</th>
+              <th scope="col" className={th}>Date</th>
+              <th scope="col" className={thRight}>Recipients</th>
+              <th scope="col" className={thRight}>Open</th>
+              <th scope="col" className={thRight}><span className="sr-only">Actions</span></th>
             </tr>
           </thead>
           <tbody className="divide-y divide-border">
             {filtered.map((c) => (
-              <tr key={c.id} className="hover:bg-muted/50">
-                <td className={`${td} font-medium`}><Link href={`/email/builder?campaign=${c.id}`} className="hover:underline">{c.name}</Link></td>
-                <td className={`${td} text-muted-foreground`}>{c.subject || '—'}</td>
+              <tr key={c.id} className="transition-colors hover:bg-muted/40">
+                <td className={`${td} font-medium`}><Link href={`/email/builder?campaign=${c.id}`} className="hover:text-primary hover:underline">{c.name}</Link></td>
+                <td className={`${td} max-w-52 truncate text-muted-foreground`}>{c.subject || '—'}</td>
                 <td className={`${td} text-muted-foreground`}>{c.audience || 'All subscribers'}</td>
-                <td className={td}>
-                  <div className="flex flex-col items-start gap-1">
-                    <StatusBadge status={c.status} />
-                    {(c.status === 'Draft' || c.status === 'Scheduled') && (
-                      <button type="button" className="text-xs font-medium text-primary underline" onClick={() => { setStatusEdit(c); setNextStatus(c.status === 'Scheduled' ? 'Scheduled' : 'Draft') }}>Change status</button>
-                    )}
-                  </div>
-                </td>
+                <td className={td}><StatusBadge status={c.status} /></td>
                 <td className={`${td} text-muted-foreground`}>{fmtDate(c.date)}</td>
-                <td className={`${td} tabular-nums`}>{fmt(c.recipients)}</td>
-                <td className={`${td} tabular-nums`}>{pct(c.open)}</td>
-                <td className={td}>
+                <td className={tdRight}>{fmt(c.recipients)}</td>
+                <td className={tdRight}>{pct(c.open)}</td>
+                <td className={tdRight}>
                   <DropdownMenu>
                     <DropdownMenuTrigger render={<Button variant="ghost" size="icon" aria-label={`Actions for ${c.name}`} />}><MoreHorizontal /></DropdownMenuTrigger>
                     <DropdownMenuContent align="end">
                       <DropdownMenuItem onClick={() => setViewing(c)}>View</DropdownMenuItem>
                       <DropdownMenuItem onClick={() => router.push(`/email/builder?campaign=${c.id}`)}>Edit</DropdownMenuItem>
+                      {(c.status === 'Draft' || c.status === 'Scheduled') && (
+                        <DropdownMenuItem onClick={() => { setStatusEdit(c); setNextStatus(c.status === 'Scheduled' ? 'Scheduled' : 'Draft') }}>
+                          Change status
+                        </DropdownMenuItem>
+                      )}
                       <DropdownMenuItem onClick={() => setTesting(c)}>Send test</DropdownMenuItem>
                       {c.status === 'Scheduled' && <DropdownMenuItem onClick={async () => {
                         try {

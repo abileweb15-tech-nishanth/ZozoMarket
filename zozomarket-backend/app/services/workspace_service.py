@@ -43,7 +43,7 @@ async def update_workspace(session: AsyncSession, user: User, data: WorkspaceUpd
         setattr(workspace, key, value)
     await session.commit()
     await session.refresh(workspace)
-    set_aws_credentials_cache(credentials_from_workspace(workspace))
+    set_aws_credentials_cache(credentials_from_workspace(workspace), workspace.id)
     return workspace
 
 
@@ -132,6 +132,6 @@ async def update_aws_settings(
     await session.commit()
     await session.refresh(workspace)
 
-    set_aws_credentials_cache(credentials_from_workspace(workspace))
-    clear_aws_caches()
+    set_aws_credentials_cache(credentials_from_workspace(workspace), workspace.id)
+    clear_aws_caches(workspace.id)
     return workspace, warnings

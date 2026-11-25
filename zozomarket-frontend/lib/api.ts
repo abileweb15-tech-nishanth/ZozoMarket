@@ -64,6 +64,7 @@ export type Segment = {
 
 export type CalendarEvent = {
   id: string
+  campaignId?: string
   title: string
   date: string
   time: string
@@ -446,8 +447,41 @@ export type ExecutionFlow = {
 export type FormField = {
   name: string
   label: string
-  type: 'text' | 'email' | 'tel' | 'number' | 'textarea' | 'checkbox' | 'select'
+  type: 'text' | 'email' | 'tel' | 'number' | 'textarea' | 'checkbox' | 'select' | 'radio' | 'date'
   required: boolean
+  placeholder?: string | null
+  helpText?: string | null
+  options?: string[] | null
+}
+
+export type FormDesign = {
+  buttonText: string
+  buttonColor: string
+  textColor: string
+  backgroundColor: string
+  radius: 'none' | 'sm' | 'md' | 'lg'
+  layout: 'stacked' | 'inline'
+  showName: boolean
+  nameRequired: boolean
+  showConsent: boolean
+  consentText: string
+  popupDelaySeconds: number
+  popupFrequency: 'once' | 'session' | 'always'
+}
+
+export const DEFAULT_FORM_DESIGN: FormDesign = {
+  buttonText: 'Subscribe',
+  buttonColor: '#0d5c4d',
+  textColor: '#1f2937',
+  backgroundColor: '#ffffff',
+  radius: 'md',
+  layout: 'stacked',
+  showName: true,
+  nameRequired: false,
+  showConsent: true,
+  consentText: 'I agree to receive marketing emails. Unsubscribe anytime.',
+  popupDelaySeconds: 3,
+  popupFrequency: 'once',
 }
 
 export type LeadForm = {
@@ -459,7 +493,10 @@ export type LeadForm = {
   title: string
   description: string
   successMessage: string
+  redirectUrl?: string | null
   fields: FormField[]
+  design: FormDesign
+  allowedDomains: string[]
   tags: string[]
   doubleOptIn: boolean
   views: number
@@ -474,6 +511,9 @@ export type PublicForm = {
   title: string
   description: string
   fields: FormField[]
+  design: FormDesign
+  successMessage: string
+  redirectUrl?: string | null
   doubleOptIn: boolean
 }
 
@@ -521,7 +561,7 @@ const resolveApiBase = (): string => {
   return trimmed.endsWith('/api/v1') ? trimmed : `${trimmed}/api/v1`
 }
 
-const API_BASE = resolveApiBase()
+export const API_BASE = resolveApiBase()
 
 /** Single-object response envelope: { success, data: T } */
 type Envelope<T> = { success: boolean; data?: T; error?: string }
@@ -631,16 +671,19 @@ function asForm(row: LeadForm): LeadForm {
     title: row.title ?? '',
     description: row.description ?? '',
     successMessage: row.successMessage ?? '',
+    redirectUrl: row.redirectUrl ?? null,
     fields: row.fields ?? [],
+    design: { ...DEFAULT_FORM_DESIGN, ...(row.design ?? {}) },
+    allowedDomains: row.allowedDomains ?? [],
     tags: row.tags ?? [],
     doubleOptIn: row.doubleOptIn ?? false,
     publicUrl: row.publicUrl ?? '',
   }
 }
 
-/** Dynamic current-year calendar range so the dashboard always shows current data. */
-function calendarYearRange() {
-  const year = new Date().getFullYear()
+/** Dynamic year calendar range (defaults to current year) within backend MAX_RANGE_DAYS. */
+function calendarYearRange(targetYear?: number) {
+  const year = targetYear ?? new Date().getFullYear()
   return `start=${year}-01-01&end=${year}-12-31`
 }
 
@@ -666,6 +709,12 @@ export const api = {
     me: () => request<SessionUser>('/auth/me'),
     updateProfile: (data: { name?: string; workspaceName?: string; currentPassword?: string; newPassword?: string }) =>
       request<SessionUser>('/auth/me', { method: 'PATCH', body: JSON.stringify(data) }),
+    uploadAvatar: (file: File) => {
+      const form = new FormData()
+      form.append('file', file)
+      return request<SessionUser>('/auth/me/avatar', { method: 'POST', body: form })
+    },
+    removeAvatar: () => request<SessionUser>('/auth/me/avatar', { method: 'DELETE' }),
     deleteAccount: (password: string) =>
       request<unknown>('/auth/me', { method: 'DELETE', body: JSON.stringify({ password }) }).then(() => ({ success: true })),
   },
@@ -888,8 +937,8 @@ export const api = {
   },
 
   calendar: {
-    /** Uses dynamic current year so the dashboard always shows the right data. */
-    list: () => listRequest<CalendarEvent>(`/calendar?${calendarYearRange()}`),
+    /** Uses the requested year (or current year by default) so multi-year navigation works cleanly. */
+    list: (year?: number) => listRequest<CalendarEvent>(`/calendar?${calendarYearRange(year)}`),
   },
 
   analytics: {
@@ -971,12 +1020,42 @@ export const api = {
   forms: {
     /** Returns all forms (up to 200). Uses listRequest to unwrap the ListResponse envelope. */
     list: () => listRequest<LeadForm>(`/forms?${page}`).then((rows) => (rows ?? []).map(asForm)),
-    create: (data: { name: string; kind: LeadForm['kind']; tags?: string[]; title?: string; successMessage?: string }) =>
-      request<LeadForm>('/forms', { method: 'POST', body: JSON.stringify(data) }).then(asForm),
-    update: (id: string, data: Partial<Pick<LeadForm, 'name' | 'kind' | 'title' | 'description' | 'successMessage' | 'tags' | 'fields' | 'status' | 'doubleOptIn'>>) =>
-      request<LeadForm>(`/forms/${id}`, { method: 'PATCH', body: JSON.stringify(data) }).then(asForm),
+    create: (data: {
+      name: string
+      kind: LeadForm['kind']
+      tags?: string[]
+      title?: string
+      successMessage?: string
+      design?: Partial<FormDesign>
+      allowedDomains?: string[]
+    }) => request<LeadForm>('/forms', { method: 'POST', body: JSON.stringify(data) }).then(asForm),
+    update: (
+      id: string,
+      data: Partial<
+        Pick<
+          LeadForm,
+          | 'name'
+          | 'slug'
+          | 'kind'
+          | 'title'
+          | 'description'
+          | 'successMessage'
+          | 'redirectUrl'
+          | 'tags'
+          | 'fields'
+          | 'design'
+          | 'allowedDomains'
+          | 'status'
+          | 'doubleOptIn'
+        >
+      >
+    ) => request<LeadForm>(`/forms/${id}`, { method: 'PATCH', body: JSON.stringify(data) }).then(asForm),
     delete: (id: string) => request<unknown>(`/forms/${id}`, { method: 'DELETE' }).then(() => ({ success: true })),
-    public: (slug: string) => publicRequest<PublicForm>(`/public/forms/${slug}`),
+    public: (slug: string) =>
+      publicRequest<PublicForm>(`/public/forms/${slug}`).then((f) => ({
+        ...f,
+        design: { ...DEFAULT_FORM_DESIGN, ...(f.design ?? {}) },
+      })),
     view: (slug: string) => publicRequest<unknown>(`/public/forms/${slug}/view`, { method: 'POST', body: '{}' }),
     submit: (slug: string, data: { name: string; email: string; consent: boolean; fields?: Record<string, string> }) =>
       publicRequest<{ message: string; redirectUrl: string | null; requiresConfirmation: boolean }>(`/public/forms/${slug}/submit`, { method: 'POST', body: JSON.stringify(data) }),

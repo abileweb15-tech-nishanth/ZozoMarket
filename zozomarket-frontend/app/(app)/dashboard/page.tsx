@@ -24,13 +24,17 @@ import {
   Panel,
   PanelChartSkeleton,
   StatusBadge,
+  EmptyState,
   TableSkeleton,
   TableWrap,
   th,
   td,
+  thRight,
+  tdRight,
 } from '@/components/app/shared'
 import { Skeleton } from '@/components/ui/skeleton'
 import { TrendChart, BarsChart, C } from '@/components/app/charts'
+import { NewUserOnboarding } from '@/components/app/new-user-onboarding'
 import {
   api,
   type EmailCampaign,
@@ -38,8 +42,10 @@ import {
   type EmailPerformancePoint,
   type DashboardKPIs,
   type MailSource,
+  type WorkspaceSettings,
 } from '@/lib/api'
 import { cachedFetch, invalidateCache, peekCache } from '@/lib/query-cache'
+import { loadUser, type SessionUser } from '@/lib/session'
 
 const SOURCE_LABELS = ['All mail', 'Campaigns only', 'Automations only'] as const
 const LABEL_TO_SOURCE: Record<(typeof SOURCE_LABELS)[number], MailSource> = {
@@ -101,8 +107,16 @@ export default function DashboardPage() {
         `dashboard:perf:day:${initialRange.start}:${initialRange.end}:all:all`,
       ) ?? [],
   )
+  const [workspace, setWorkspace] = useState<WorkspaceSettings | null>(() =>
+    peekCache<WorkspaceSettings>('dashboard:workspace'),
+  )
+  const [sessionUser, setSessionUser] = useState<SessionUser | null>(null)
+  const [onboardingDismissed, setOnboardingDismissed] = useState(false)
 
   // Independent per-section loading states (skip skeleton flash when warm cache exists)
+  const [loadingWorkspace, setLoadingWorkspace] = useState(
+    () => !peekCache<WorkspaceSettings>('dashboard:workspace'),
+  )
   const [loadingKpis, setLoadingKpis] = useState(
     () => !peekCache<DashboardKPIs>(`dashboard:kpis:${initialRange.windowDays}:all`),
   )
@@ -183,10 +197,34 @@ export default function DashboardPage() {
         if (active) setLoadingComparison(false)
       })
 
+    if (!peekCache<WorkspaceSettings>('dashboard:workspace')) setLoadingWorkspace(true)
+    cachedFetch('dashboard:workspace', () => api.workspace.get(), { force })
+      .then((ws) => {
+        if (!active) return
+        setWorkspace(ws)
+      })
+      .catch(() => undefined)
+      .finally(() => {
+        if (active) setLoadingWorkspace(false)
+      })
+
     return () => {
       active = false
     }
   }, [refreshNonce])
+
+  useEffect(() => {
+    const user = loadUser()
+    setSessionUser(user)
+    if (!user?.workspaceId) return
+    try {
+      setOnboardingDismissed(
+        window.localStorage.getItem(`zozo.onboarding.dismissed.${user.workspaceId}`) === '1',
+      )
+    } catch {
+      setOnboardingDismissed(false)
+    }
+  }, [])
 
   // 2. KPIs — instant from SWR cache if warm, refreshes in background or on Refresh button
   useEffect(() => {
@@ -303,6 +341,53 @@ export default function DashboardPage() {
       : []),
   ]
 
+  const awsConfigured = Boolean(workspace?.hasAwsAccessKey && workspace?.hasAwsSecretKey)
+  const totalContacts = kpis?.totalSubscribers.raw ?? 0
+  const isFreshWorkspace =
+    !loadingWorkspace &&
+    !loadingCampaigns &&
+    !loadingKpis &&
+    workspace !== null &&
+    !awsConfigured &&
+    campaigns.length === 0 &&
+    totalContacts === 0
+
+  const dismissOnboarding = () => {
+    setOnboardingDismissed(true)
+    const wid = workspace?.id || sessionUser?.workspaceId
+    if (wid) {
+      try {
+        window.localStorage.setItem(`zozo.onboarding.dismissed.${wid}`, '1')
+      } catch {
+        // ignore storage restrictions
+      }
+    }
+  }
+
+  const reopenOnboarding = () => {
+    setOnboardingDismissed(false)
+    const wid = workspace?.id || sessionUser?.workspaceId
+    if (wid) {
+      try {
+        window.localStorage.removeItem(`zozo.onboarding.dismissed.${wid}`)
+      } catch {
+        // ignore storage restrictions
+      }
+    }
+  }
+
+  if (isFreshWorkspace && !onboardingDismissed && workspace) {
+    return (
+      <NewUserOnboarding
+        user={sessionUser}
+        workspace={workspace}
+        totalContacts={totalContacts}
+        totalCampaigns={campaigns.length}
+        onSkipToDashboard={dismissOnboarding}
+      />
+    )
+  }
+
   return (
     <div>
       <PageHeader
@@ -334,6 +419,27 @@ export default function DashboardPage() {
         }
       />
 
+      {!loadingWorkspace && workspace && !awsConfigured && (
+        <div className="mb-6 flex flex-wrap items-center justify-between gap-3 rounded-xl border border-amber-500/30 bg-amber-500/10 px-4 py-3 text-sm">
+          <div className="flex items-center gap-2.5 text-amber-900 dark:text-amber-200">
+            <AlertCircle className="size-4 shrink-0" />
+            <span>
+              <strong>Finish setting up {workspace.name}:</strong> Connect your Amazon SES keys in Settings to send live campaigns.
+            </span>
+          </div>
+          <div className="flex items-center gap-2">
+            {campaigns.length === 0 && totalContacts === 0 && (
+              <Button size="sm" variant="outline" onClick={reopenOnboarding}>
+                Setup guide
+              </Button>
+            )}
+            <Button size="sm" nativeButton={false} render={<Link href="/settings?section=aws" />}>
+              Connect Amazon SES
+            </Button>
+          </div>
+        </div>
+      )}
+
       {loadError && (
         <div className="mb-6 flex items-center justify-between gap-3 rounded-lg border border-destructive/30 bg-destructive/10 px-4 py-2.5 text-sm text-destructive">
           <span className="flex items-center gap-2">
@@ -346,28 +452,15 @@ export default function DashboardPage() {
         </div>
       )}
 
-      <div className="mb-6 grid grid-cols-3 gap-3">
-        {(['Draft', 'Scheduled', 'Sent'] as const).map((label) => (
-          <Link key={label} href="/email/campaigns" className="rounded-xl border border-border bg-card px-4 py-3">
-            <p className="text-xs text-muted-foreground">{label}</p>
-            {loadingCampaigns ? (
-              <Skeleton className="mt-1 h-8 w-12" />
-            ) : (
-              <p className="text-2xl font-semibold tabular-nums">{counts[label]}</p>
-            )}
-          </Link>
-        ))}
-      </div>
-
       {/* KPI cards */}
       {loadingKpis ? (
-        <div className="mb-8 grid grid-cols-1 gap-4 sm:grid-cols-2 lg:grid-cols-4">
+        <div className="mb-6 grid grid-cols-1 gap-4 sm:grid-cols-2 lg:grid-cols-3 xl:grid-cols-6">
           {Array.from({ length: 6 }).map((_, idx) => (
             <KpiCardSkeleton key={idx} withDetail={idx <= 3} />
           ))}
         </div>
       ) : kpis ? (
-        <div className="mb-8 grid grid-cols-1 gap-4 sm:grid-cols-2 lg:grid-cols-4">
+        <div className="mb-6 grid grid-cols-1 gap-4 sm:grid-cols-2 lg:grid-cols-3 xl:grid-cols-6">
           <KpiCard
             label="Emails delivered"
             value={kpis.emailsDelivered.value}
@@ -412,7 +505,7 @@ export default function DashboardPage() {
       ) : null}
 
       {/* Performance charts */}
-      <div className="mb-8 grid grid-cols-1 gap-6 xl:grid-cols-2">
+      <div className="mb-6 grid grid-cols-1 gap-6 xl:grid-cols-2">
         {loadingTrend ? (
           <PanelChartSkeleton
             title="Email trend"
@@ -423,8 +516,9 @@ export default function DashboardPage() {
             title="Email trend"
             description={`${dateRange} · ${trendMetric}`}
             actions={
-              <div className="flex flex-wrap items-center gap-2">
+              <div className="flex flex-wrap items-center gap-1.5">
                 <NativeSelect
+                  size="sm"
                   label="Filter email trend interval"
                   value={trendInterval}
                   onChange={(v) => setTrendInterval(v as 'day' | 'week' | 'month')}
@@ -435,6 +529,7 @@ export default function DashboardPage() {
                   ]}
                 />
                 <NativeSelect
+                  size="sm"
                   label="Filter email trend campaign"
                   value={trendCampaignId}
                   onChange={setTrendCampaignId}
@@ -444,6 +539,7 @@ export default function DashboardPage() {
                   ]}
                 />
                 <NativeSelect
+                  size="sm"
                   label="Filter email trend metric"
                   value={trendMetric}
                   onChange={setTrendMetric}
@@ -471,8 +567,9 @@ export default function DashboardPage() {
             title="Campaign comparison"
             description="Open vs click rate (%)"
             actions={
-              <div className="flex flex-wrap items-center gap-2">
+              <div className="flex flex-wrap items-center gap-1.5">
                 <NativeSelect
+                  size="sm"
                   label="Filter bar chart campaign"
                   value={barCampaignId}
                   onChange={setBarCampaignId}
@@ -482,12 +579,14 @@ export default function DashboardPage() {
                   ]}
                 />
                 <NativeSelect
+                  size="sm"
                   label="Filter campaign type"
                   value={barTypeFilter}
                   onChange={setBarTypeFilter}
                   options={['All Types', 'Newsletter', 'Promotional', 'Automated', 'Announcement']}
                 />
                 <NativeSelect
+                  size="sm"
                   label="Filter campaign metric"
                   value={barMetricFilter}
                   onChange={setBarMetricFilter}
@@ -515,43 +614,73 @@ export default function DashboardPage() {
           title="Recent campaigns"
           description="Latest broadcasts and newsletters"
           actions={
-            <Link href="/email/campaigns">
-              <Button variant="ghost" size="sm">
-                View all <ArrowRight className="ml-1 size-3.5" />
-              </Button>
-            </Link>
+            <div className="flex flex-wrap items-center gap-2">
+              {!loadingCampaigns && (
+                <div className="hidden items-center gap-1.5 sm:flex">
+                  {(['Draft', 'Scheduled', 'Sent'] as const).map((label) => (
+                    <Link
+                      key={label}
+                      href="/email/campaigns"
+                      className="inline-flex items-center gap-1.5 rounded-md border border-border bg-muted/50 px-2 py-0.5 text-xs text-muted-foreground transition-colors hover:bg-muted hover:text-foreground"
+                    >
+                      <span>{label}</span>
+                      <span className="font-semibold text-foreground tabular-nums">{counts[label]}</span>
+                    </Link>
+                  ))}
+                </div>
+              )}
+              <Link href="/email/campaigns">
+                <Button variant="ghost" size="sm">
+                  View all <ArrowRight className="ml-1 size-3.5" />
+                </Button>
+              </Link>
+            </div>
           }
           bodyClassName="p-0"
         >
           {loadingCampaigns ? (
             <TableSkeleton columns={5} rows={4} />
+          ) : campaigns.length === 0 ? (
+            <EmptyState
+              icon={Mail}
+              title="No campaigns yet"
+              description="Create your first email campaign to track delivery and engagement."
+              action={
+                <Button size="sm" nativeButton={false} render={<Link href="/email/builder" />}>
+                  Create campaign
+                </Button>
+              }
+            />
           ) : (
             <TableWrap>
               <table className="w-full">
-                <thead className="border-b border-border bg-muted">
+                <thead className="border-b border-border bg-muted/60">
                   <tr>
-                    {['Campaign', 'Subject', 'Status', 'Open Rate', 'Click Rate'].map((h) => (
-                      <th key={h} scope="col" className={th}>
-                        {h}
-                      </th>
-                    ))}
+                    <th scope="col" className={th}>Campaign</th>
+                    <th scope="col" className={th}>Subject</th>
+                    <th scope="col" className={th}>Status</th>
+                    <th scope="col" className={thRight}>Open Rate</th>
+                    <th scope="col" className={thRight}>Click Rate</th>
                   </tr>
                 </thead>
                 <tbody className="divide-y divide-border">
                   {campaigns.slice(0, 5).map((c) => (
-                    <tr key={c.id}>
-                      <td className={`${td} font-medium`}>{c.name}</td>
-                      <td className={td}>{c.subject || '—'}</td>
+                    <tr key={c.id} className="transition-colors hover:bg-muted/40">
+                      <td className={`${td} font-medium`}>
+                        <Link href={`/email/builder?campaign=${c.id}`} className="hover:text-primary hover:underline">
+                          {c.name}
+                        </Link>
+                      </td>
+                      <td className={`${td} max-w-44 truncate text-muted-foreground`}>{c.subject || '—'}</td>
                       <td className={td}>
                         <StatusBadge status={c.status} />
                       </td>
-                      <td className={td}>{c.open !== null ? `${c.open}%` : '—'}</td>
-                      <td className={td}>{c.click !== null ? `${c.click}%` : '—'}</td>
+                      <td className={tdRight}>{c.open !== null ? `${c.open}%` : '—'}</td>
+                      <td className={tdRight}>{c.click !== null ? `${c.click}%` : '—'}</td>
                     </tr>
                   ))}
                 </tbody>
               </table>
-              {campaigns.length === 0 && <p className="px-4 py-6 text-sm text-muted-foreground">No campaigns in this workspace yet.</p>}
             </TableWrap>
           )}
         </Panel>
@@ -570,10 +699,16 @@ export default function DashboardPage() {
         >
           {loadingCalendar ? (
             <TableSkeleton columns={4} rows={4} />
+          ) : upcomingEvents.length === 0 ? (
+            <EmptyState
+              icon={CalendarDays}
+              title="No upcoming scheduled emails"
+              description="Schedule a campaign or automation to see upcoming send dates here."
+            />
           ) : (
             <TableWrap>
               <table className="w-full">
-                <thead className="border-b border-border bg-muted">
+                <thead className="border-b border-border bg-muted/60">
                   <tr>
                     {['Campaign', 'Send Date', 'Type', 'Status'].map((h) => (
                       <th key={h} scope="col" className={th}>
@@ -584,9 +719,16 @@ export default function DashboardPage() {
                 </thead>
                 <tbody className="divide-y divide-border">
                   {upcomingEvents.map((e) => (
-                    <tr key={e.id}>
-                      <td className={`${td} max-w-xs truncate font-medium`}>{e.title}</td>
-                      <td className={td}>
+                    <tr key={e.id} className="transition-colors hover:bg-muted/40">
+                      <td className={`${td} max-w-xs truncate font-medium`}>
+                        <Link
+                          href={`/email/builder?campaign=${encodeURIComponent(e.campaignId || e.id)}`}
+                          className="hover:text-primary hover:underline"
+                        >
+                          {e.title}
+                        </Link>
+                      </td>
+                      <td className={`${td} text-muted-foreground`}>
                         {new Date(`${e.date}T${e.time}`).toLocaleDateString('en-US', {
                           month: 'short',
                           day: 'numeric',
@@ -594,7 +736,7 @@ export default function DashboardPage() {
                         at {e.time}
                       </td>
                       <td className={td}>
-                        <span className="rounded bg-muted px-2 py-0.5 text-xs font-medium text-foreground">
+                        <span className="rounded-md bg-muted px-2 py-0.5 text-xs font-medium text-foreground">
                           {e.type}
                         </span>
                       </td>
@@ -605,7 +747,6 @@ export default function DashboardPage() {
                   ))}
                 </tbody>
               </table>
-              {upcomingEvents.length === 0 && <p className="px-4 py-6 text-sm text-muted-foreground">No upcoming scheduled emails.</p>}
             </TableWrap>
           )}
         </Panel>

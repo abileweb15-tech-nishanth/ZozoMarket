@@ -5,41 +5,145 @@
   <meta name="viewport" content="width=device-width,initial-scale=1">
   <title>$title</title>
   <style>
-    body { font-family: system-ui, sans-serif; max-width: 480px; margin: 48px auto; padding: 0 16px; color: #111; }
-    label { display: block; margin: 12px 0; font-size: 14px; }
-    input { display: block; width: 100%; padding: 10px; margin-top: 4px; border: 1px solid #d4d4d8;
-            border-radius: 8px; box-sizing: border-box; }
-    input[type=checkbox] { display: inline; width: auto; }
-    button { padding: 12px 20px; border: 0; border-radius: 8px; background: #4f46e5; color: #fff;
-             font-weight: 600; cursor: pointer; }
-    .hp { position: absolute; left: -9999px; }
+    :root {
+      --zm-bg: $bg_color;
+      --zm-fg: $text_color;
+      --zm-btn: $button_color;
+      --zm-radius: $radius_px;
+    }
+    * { box-sizing: border-box; }
+    body {
+      margin: 0;
+      min-height: 100vh;
+      font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif;
+      background: #f4f4f5;
+      color: var(--zm-fg);
+      display: flex;
+      align-items: center;
+      justify-content: center;
+      padding: 24px 16px;
+    }
+    .zm-card {
+      width: 100%;
+      max-width: $max_width;
+      background: var(--zm-bg);
+      color: var(--zm-fg);
+      border: 1px solid rgba(17, 24, 39, 0.1);
+      border-radius: var(--zm-radius);
+      padding: 28px;
+      box-shadow: 0 2px 10px rgba(0, 0, 0, 0.05);
+    }
+    h1 { margin: 0 0 8px; font-size: 22px; font-weight: 600; line-height: 1.3; }
+    .zm-desc { margin: 0 0 18px; font-size: 14px; line-height: 1.5; opacity: 0.8; }
+    form { display: flex; flex-direction: column; gap: 14px; }
+    .zm-row { display: flex; flex-direction: $row_direction; gap: 12px; flex-wrap: wrap; align-items: $row_align; }
+    .zm-field { display: flex; flex-direction: column; gap: 5px; flex: 1 1 180px; }
+    label.zm-label { font-size: 13px; font-weight: 500; display: block; }
+    .zm-req { color: #dc2626; margin-left: 2px; }
+    input:not([type=checkbox]):not([type=radio]), select, textarea {
+      width: 100%;
+      padding: 10px 12px;
+      border: 1px solid #d4d4d8;
+      border-radius: var(--zm-radius);
+      font-size: 14px;
+      font-family: inherit;
+      background: #ffffff;
+      color: #111827;
+    }
+    input:focus, select:focus, textarea:focus {
+      outline: none;
+      border-color: var(--zm-btn);
+      box-shadow: 0 0 0 2px rgba(13, 92, 77, 0.15);
+    }
+    textarea { min-height: 84px; resize: vertical; }
+    .zm-check, .zm-radio-opt { display: flex; align-items: flex-start; gap: 8px; font-size: 13px; line-height: 1.45; cursor: pointer; }
+    .zm-check input, .zm-radio-opt input { margin-top: 2px; accent-color: var(--zm-btn); }
+    .zm-radio-group { display: flex; flex-direction: column; gap: 6px; }
+    .zm-help { margin: 0; font-size: 12px; opacity: 0.72; }
+    button[type=submit] {
+      padding: 11px 20px;
+      border: 0;
+      border-radius: var(--zm-radius);
+      background: var(--zm-btn);
+      color: #ffffff;
+      font-size: 14px;
+      font-weight: 600;
+      font-family: inherit;
+      cursor: pointer;
+    }
+    button[type=submit]:hover { opacity: 0.92; }
+    .zm-banner { padding: 12px 14px; border-radius: var(--zm-radius); font-size: 14px; margin-bottom: 14px; }
+    .zm-banner.ok { background: #ecfdf5; color: #065f46; border: 1px solid #a7f3d0; }
+    .zm-banner.err { background: #fef2f2; color: #991b1b; border: 1px solid #fecaca; }
+    #msg { margin: 12px 0 0; font-size: 14px; }
+    .hp { position: absolute; left: -9999px; width: 1px; height: 1px; overflow: hidden; }
+    @media (max-width: 520px) { .zm-row { flex-direction: column; align-items: stretch; } }
   </style>
 </head>
 <body>
-  <h1>$title</h1>
-  <p>$description</p>
-  <form id="f">
-    <label>Name<input name="name" autocomplete="name"></label>
-    <label>Email<input name="email" type="email" autocomplete="email" required></label>
-    $extra_fields
-    <label class="hp" aria-hidden="true">Website<input name="website" tabindex="-1" autocomplete="off"></label>
-    <label><input type="checkbox" name="consent" required> I agree to receive emails</label>
-    <button type="submit">Subscribe</button>
-  </form>
-  <p id="msg" role="status"></p>
+  <main class="zm-card">
+    <h1>$title</h1>
+    $description_block
+    $status_banner
+    <form id="f" method="post" action=$submit_url_attr $form_hidden_attr>
+      <div class="$row_class">
+        $name_field
+        <div class="zm-field">
+          <label class="zm-label" for="zm-email">Email<span class="zm-req">*</span></label>
+          <input id="zm-email" name="email" type="email" autocomplete="email" placeholder="you@example.com" required>
+        </div>
+        $inline_submit
+      </div>
+      $extra_fields
+      <div class="hp" aria-hidden="true"><label>Website<input name="website" tabindex="-1" autocomplete="off"></label></div>
+      $consent_field
+      $stacked_submit
+    </form>
+    <p id="msg" role="status"></p>
+  </main>
   <script>
-    document.getElementById('f').addEventListener('submit', async (e) => {
-      e.preventDefault();
-      const { name, email, website, consent, ...fields } = Object.fromEntries(new FormData(e.target));
-      const r = await fetch($submit_url_json, {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ name, email, website, consent: consent === 'on', fields }),
+    (function () {
+      const form = document.getElementById('f');
+      if (!form || form.hidden) return;
+      form.addEventListener('submit', async (e) => {
+        e.preventDefault();
+        const fd = new FormData(form);
+        const name = String(fd.get('name') || '').trim();
+        const email = String(fd.get('email') || '').trim();
+        const website = String(fd.get('website') || '');
+        const hasConsentInput = Boolean(form.querySelector('input[name="consent"]'));
+        const consent = hasConsentInput ? Boolean(fd.get('consent')) : true;
+        const fields = {};
+        for (const [k, v] of fd.entries()) {
+          if (k === 'name' || k === 'email' || k === 'website' || k === 'consent') continue;
+          fields[k] = typeof v === 'string' ? v : '';
+        }
+        form.querySelectorAll('input[type="checkbox"]').forEach((cb) => {
+          if (cb.name && cb.name !== 'consent') fields[cb.name] = cb.checked ? 'true' : 'false';
+        });
+        const msg = document.getElementById('msg');
+        msg.className = '';
+        msg.textContent = '';
+        const r = await fetch($submit_url_json, {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({ name, email, website, consent, fields }),
+        });
+        const j = await r.json();
+        if (j.success) {
+          if (j.data.redirectUrl) {
+            location.href = j.data.redirectUrl;
+            return;
+          }
+          form.hidden = true;
+          msg.className = 'zm-banner ok';
+          msg.textContent = j.data.message;
+        } else {
+          msg.className = 'zm-banner err';
+          msg.textContent = j.error || 'Something went wrong';
+        }
       });
-      const j = await r.json();
-      document.getElementById('msg').textContent = j.success ? j.data.message : (j.error || 'Something went wrong');
-      if (j.success && j.data.redirectUrl) location.href = j.data.redirectUrl;
-    });
+    })();
   </script>
 </body>
 </html>

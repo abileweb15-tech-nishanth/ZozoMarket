@@ -302,16 +302,16 @@ export default function AutomationBuilder({ id }: { id: string }) {
       </div>
 
       {(status === 'Active' || (flow && (flow.activeCount > 0 || flow.completedCount > 0 || flow.enrolledCount > 0))) && (
-        <div className="flex flex-wrap items-center justify-between gap-3 border-b border-border bg-sky-50/70 px-4 py-2 text-sm text-sky-900 dark:bg-sky-950/60 dark:text-sky-200">
-          <div className="flex flex-wrap items-center gap-2">
-            <span className={cn('size-2 rounded-full', status === 'Active' ? 'bg-emerald-500 animate-pulse' : 'bg-amber-500')} />
-            <span>{status === 'Active' ? 'This automation is live.' : `Automation is ${status.toLowerCase()}.`}</span>
+        <div className="flex flex-wrap items-center justify-between gap-3 border-b border-border bg-card px-4 py-2 text-xs text-foreground">
+          <div className="flex flex-wrap items-center gap-2.5">
+            <span className={cn('size-2 rounded-full', status === 'Active' ? 'bg-success' : 'bg-warning')} />
+            <span className="font-medium">{status === 'Active' ? 'This automation is live.' : `Automation is ${status.toLowerCase()}.`}</span>
             {flow?.latestMessage && (
               <span className={cn(
-                'inline-flex items-center gap-1 rounded-full px-2.5 py-0.5 text-xs font-medium',
+                'inline-flex items-center gap-1.5 rounded-md border px-2 py-0.5 text-xs font-medium',
                 flow.latestMessage.isOpened
-                  ? 'bg-emerald-100 text-emerald-800 dark:bg-emerald-950 dark:text-emerald-300 border border-emerald-300 dark:border-emerald-800'
-                  : 'bg-amber-100 text-amber-800 dark:bg-amber-950 dark:text-amber-300 border border-amber-300 dark:border-amber-800'
+                  ? 'border-success/30 bg-success/10 text-success'
+                  : 'border-warning/30 bg-warning/10 text-warning'
               )}>
                 {flow.latestMessage.isOpened ? (
                   <>
@@ -320,47 +320,47 @@ export default function AutomationBuilder({ id }: { id: string }) {
                   </>
                 ) : flow.latestMessage.isBotSuspected ? (
                   <>
-                    <AlertTriangle className="size-3 text-amber-600" />
+                    <AlertTriangle className="size-3" />
                     <span>Bot Scan Filtered (&lt; 5s) &middot; Waiting for Human</span>
                   </>
                 ) : (
                   <>
-                    <Radio className="size-3 animate-pulse" />
+                    <Radio className="size-3" />
                     <span>SES: Waiting for open ({flow.latestMessage.toEmail})</span>
                   </>
                 )}
               </span>
             )}
           </div>
-          <div className="flex flex-wrap items-center gap-2">
-            <Button size="sm" variant="outline" className="h-7 text-xs gap-1 border-sky-300 bg-background/80" onClick={() => void refreshFlow()}>
+          <div className="flex flex-wrap items-center gap-1.5">
+            <Button size="sm" variant="outline" className="h-8 gap-1.5 text-xs" onClick={() => void refreshFlow()}>
               <RefreshCw className="size-3" /> Refresh flow
             </Button>
-            <Button size="sm" variant="outline" className="h-7 text-xs gap-1 border-sky-300 bg-background/80" onClick={() => void syncSes()}>
-              <CloudDownload className="size-3 text-sky-600" /> Sync AWS SES
+            <Button size="sm" variant="outline" className="h-8 gap-1.5 text-xs" onClick={() => void syncSes()}>
+              <CloudDownload className="size-3" /> Sync AWS SES
             </Button>
-            <Button size="sm" variant="outline" className="h-7 text-xs gap-1 border-sky-300 bg-background/80" onClick={() => void simulateOpen()}>
-              <Sparkles className="size-3 text-amber-500" /> Simulate email open
+            <Button size="sm" variant="outline" className="h-8 gap-1.5 text-xs" onClick={() => void simulateOpen()}>
+              <Sparkles className="size-3" /> Simulate email open
             </Button>
             {flow && Object.values(flow.nodeStates).some((s) => s.isCurrent) && (
-              <Button size="sm" className="h-7 text-xs gap-1 bg-amber-600 hover:bg-amber-700 text-white animate-pulse" onClick={() => void skipDelay()}>
-                <FastForward className="size-3" /> Skip delay & advance
+              <Button size="sm" variant="default" className="h-8 gap-1.5 text-xs" onClick={() => void skipDelay()}>
+                <FastForward className="size-3" /> Skip delay &amp; advance
               </Button>
             )}
-            <Button size="sm" variant="outline" className="h-7 text-xs gap-1 border-sky-300 bg-background/80" onClick={() => void reRunAutomation()}>
-              <Play className="size-3 text-emerald-500" /> Re-run flow
+            <Button size="sm" variant="outline" className="h-8 gap-1.5 text-xs" onClick={() => void reRunAutomation()}>
+              <Play className="size-3" /> Re-run flow
             </Button>
           </div>
         </div>
       )}
       {problemCount > 0 && (
-        <div className="border-b border-border bg-red-50 px-4 py-2 text-sm text-red-800 dark:bg-red-950 dark:text-red-200">
+        <div className="border-b border-destructive/20 bg-destructive/10 px-4 py-2 text-sm text-destructive">
           <p className="flex items-center gap-1.5 font-medium"><AlertTriangle className="size-4" aria-hidden /> {problemCount} thing{problemCount === 1 ? '' : 's'} to fix before this can go live</p>
-          {problems.general.map((message) => <p key={message} className="ml-5">{message}</p>)}
+          {problems.general.map((message) => <p key={message} className="ml-5 text-xs">{message}</p>)}
         </div>
       )}
       {moving && (
-        <p className="flex items-center gap-3 border-b border-border bg-amber-50 px-4 py-2 text-sm text-amber-900 dark:bg-amber-950 dark:text-amber-200">
+        <p className="flex items-center gap-3 border-b border-warning/30 bg-warning/10 px-4 py-2 text-sm text-warning">
           Click a + to place this step.
           <Button size="sm" variant="outline" onClick={() => setMoving(null)}>Cancel</Button>
         </p>
@@ -410,7 +410,7 @@ export default function AutomationBuilder({ id }: { id: string }) {
               </SheetHeader>
               <div className="flex flex-col gap-4 px-4 pb-6">
                 {(problems.byNode[selectedNode.id] ?? []).map((message) => (
-                  <p key={message} className="rounded-md bg-red-50 px-3 py-2 text-sm text-red-800 dark:bg-red-950 dark:text-red-200">{message}</p>
+                  <p key={message} className="rounded-lg border border-destructive/30 bg-destructive/10 px-3 py-2 text-sm text-destructive">{message}</p>
                 ))}
                 {selectedNode.kind !== 'Trigger' && selectedNode.kind !== 'End' && (
                   <Field label="Step name">
@@ -593,60 +593,50 @@ function StepCard({
       onClick={onClick}
       data-step={node.id}
       className={cn(
-        'relative flex w-72 items-start gap-3 rounded-xl border bg-card p-3 text-left shadow-sm transition focus-visible:outline-2 focus-visible:outline-ring',
+        'relative flex w-72 items-start gap-3 rounded-xl border bg-card p-3.5 text-left shadow-xs transition-colors focus-visible:outline-2 focus-visible:outline-ring',
         isCurrent
-          ? 'border-amber-500 ring-2 ring-amber-400 shadow-[0_0_22px_rgba(245,158,11,0.55)] animate-pulse'
+          ? 'border-primary ring-2 ring-primary/25'
           : active
-          ? 'border-primary ring-2 ring-primary/30'
+          ? 'border-primary ring-2 ring-primary/20'
           : isCompleted
-          ? 'border-emerald-500/60 dark:border-emerald-500/40'
+          ? 'border-success/50'
           : 'border-border hover:border-foreground/30',
-        problems?.length && 'border-red-400',
+        problems?.length && 'border-destructive',
       )}
     >
       <span className={cn('flex size-9 shrink-0 items-center justify-center rounded-lg', meta.tone)}>
         <Icon className="size-4" aria-hidden />
       </span>
       <span className="min-w-0 flex-1">
-        <span className="flex items-center justify-between text-[11px] font-semibold tracking-wide text-muted-foreground uppercase">
+        <span className="flex items-center justify-between gap-2 text-[11px] font-semibold tracking-wide text-muted-foreground uppercase">
           <span>{meta.title}</span>
           {isCurrent && (
-            <span className="flex items-center gap-1 font-bold text-amber-600 dark:text-amber-400">
-              <Radio className="size-3 animate-ping" /> Active
+            <span className="inline-flex items-center gap-1 rounded-md bg-primary/15 px-1.5 py-0.5 text-[10px] font-semibold text-primary normal-case">
+              <span className="size-1.5 rounded-full bg-primary" /> Active
             </span>
           )}
           {isCompleted && (
-            <span className="flex items-center gap-1 font-medium text-emerald-600 dark:text-emerald-400">
-              <CheckCircle2 className="size-3" /> Done
+            <span className="inline-flex items-center gap-1 rounded-md bg-success/10 px-1.5 py-0.5 text-[10px] font-semibold text-success normal-case">
+              <CheckCircle2 className="size-3" /> Done{flowState.completedCount > 1 ? ` (${flowState.completedCount})` : ''}
             </span>
           )}
         </span>
-        <span className="block truncate text-sm font-medium">{title}</span>
+        <span className="mt-0.5 block truncate text-sm font-medium text-foreground">{title}</span>
         <span className="block truncate text-xs text-muted-foreground">{text}</span>
         {flowState?.conditionOutcome && (
-          <span className={cn('mt-0.5 block text-[11px] font-bold', flowState.conditionOutcome === 'true' ? 'text-emerald-600 dark:text-emerald-400' : 'text-rose-600 dark:text-rose-400')}>
-            Outcome: {flowState.conditionOutcome === 'true' ? 'Yes ✓' : 'No ✗'}
+          <span className={cn('mt-1 block text-[11px] font-semibold', flowState.conditionOutcome === 'true' ? 'text-success' : 'text-destructive')}>
+            Outcome: {flowState.conditionOutcome === 'true' ? 'Yes' : 'No'}
           </span>
         )}
         {isCurrent && flowState?.nextRunAt && (
-          <span className="mt-0.5 block text-[11px] font-semibold text-amber-600 dark:text-amber-400">
+          <span className="mt-1 block text-[11px] font-medium text-warning">
             Waiting until {new Date(flowState.nextRunAt).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit', second: '2-digit' })}
           </span>
         )}
       </span>
-      {isCurrent && (
-        <span className="absolute -top-2.5 -right-2 flex items-center gap-1 rounded-full bg-amber-500 px-2 py-0.5 text-[10px] font-bold text-white shadow-md animate-pulse">
-          <Radio className="size-2.5 animate-ping" /> Current
-        </span>
-      )}
-      {isCompleted && (
-        <span className="absolute -top-2.5 -right-2 flex items-center gap-1 rounded-full bg-emerald-600 px-2 py-0.5 text-[10px] font-semibold text-white shadow-md">
-          <CheckCircle2 className="size-2.5" /> Done {flowState.completedCount > 1 ? `(${flowState.completedCount})` : ''}
-        </span>
-      )}
       {!!problems?.length && (
         <span
-          className="absolute -top-2 -right-2 flex size-5 items-center justify-center rounded-full bg-red-600 text-[11px] font-bold text-white"
+          className="absolute -top-2 -right-2 flex size-5 items-center justify-center rounded-full bg-destructive text-[11px] font-bold text-white shadow-xs"
           title={problems.join(' ')}
         >
           {problems.length}
@@ -659,7 +649,7 @@ function StepCard({
 function AddButton({ canEnd, moving, onAdd, onMove }: { canEnd: boolean; moving: boolean; onAdd: (kind: StepKind) => void; onMove: () => void }) {
   if (moving) {
     return (
-      <button type="button" onClick={onMove} className="flex h-8 items-center gap-1 rounded-full border-2 border-dashed border-amber-500 bg-background px-3 text-xs font-medium text-amber-700">
+      <button type="button" onClick={onMove} className="flex h-8 items-center gap-1 rounded-full border-2 border-dashed border-primary bg-background px-3 text-xs font-medium text-primary">
         <Plus className="size-3.5" aria-hidden /> Move here
       </button>
     )
@@ -703,7 +693,7 @@ function Field({ label, children }: { label: string; children: React.ReactNode }
   return <label className="flex flex-col gap-1.5 text-sm font-medium">{label}{children}</label>
 }
 
-const selectClass = 'h-10 rounded-lg border border-input bg-background px-3 text-sm'
+const selectClass = 'h-9 rounded-lg border border-input bg-background px-3 text-sm'
 
 function StepSettings({ automationId, node, triggerType, triggerConfig, templates, forms, tags, segments, workspace, onTagsChanged, onTriggerType, onTriggerConfig, onConfig, onTemplateCreated, saveDraft }: {
   automationId: string

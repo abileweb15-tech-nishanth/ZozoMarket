@@ -15,17 +15,13 @@ import {
   SocialBrandIcon,
 } from '@/components/email-builder/social-icons'
 import type { ColumnStyle, EmailBlock, MediaAsset, SocialPlatform } from '@/lib/api'
-import { defaultColumnStyle } from '@/lib/email-design'
+import {
+  defaultColumnStyle,
+  EMAIL_FONT_OPTIONS,
+  resolveEmailFontStack,
+  withDynamicFontOption,
+} from '@/lib/email-design'
 import { cn } from '@/lib/utils'
-
-const INSPECTOR_FONTS = [
-  { value: '', label: 'Inherit Global Font' },
-  { value: 'Inter', label: 'Inter' },
-  { value: 'Arial,Helvetica,sans-serif', label: 'Arial / Helvetica' },
-  { value: 'Georgia,serif', label: 'Georgia (Serif)' },
-  { value: 'Verdana,sans-serif', label: 'Verdana' },
-  { value: 'Tahoma,sans-serif', label: 'Tahoma' },
-]
 
 const COLUMN_LAYOUTS: { value: NonNullable<EmailBlock['columnLayout']>; label: string }[] = [
   { value: '50-50', label: '50 / 50' },
@@ -936,11 +932,14 @@ export function BlockInspector({
             <select
               id="b-font"
               disabled={readOnly}
-              value={selected.font ?? ''}
+              value={resolveEmailFontStack(selected.font)}
               onChange={(e) => onUpdate({ font: e.target.value || undefined })}
               className="h-8 rounded-md border border-input bg-background px-2 text-xs"
             >
-              {INSPECTOR_FONTS.map((f) => (
+              {[
+                { value: '', label: 'Inherit Global Font' },
+                ...withDynamicFontOption(EMAIL_FONT_OPTIONS, selected.font),
+              ].map((f) => (
                 <option key={f.value || 'inherit'} value={f.value}>
                   {f.label}
                 </option>
