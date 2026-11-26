@@ -607,7 +607,7 @@ async function request<T>(path: string, init?: RequestInit, retry = true): Promi
   }
   const body = (await response.json().catch(() => null)) as Envelope<T> | null
   if (!response.ok || !body?.success) {
-    throw new Error(body?.error || 'Something went wrong. Please try again.')
+    throw new Error(body?.error || `Request failed (HTTP ${response.status}). Please try again.`)
   }
   return body.data as T
 }
@@ -657,14 +657,17 @@ async function publicRequest<T>(path: string, init?: RequestInit): Promise<T> {
   }
   const body = (await response.json().catch(() => null)) as Envelope<T> | null
   if (!response.ok || !body?.success) {
-    throw new Error(body?.error || 'Something went wrong. Please try again.')
+    throw new Error(body?.error || `Request failed (HTTP ${response.status}). Please try again.`)
   }
   return body.data as T
 }
 
 const page = 'pageSize=200'
 
-function asForm(row: LeadForm): LeadForm {
+function asForm(row: LeadForm | null | undefined): LeadForm {
+  if (!row || typeof row !== 'object' || !row.id) {
+    throw new Error('Invalid form payload received from API.')
+  }
   return {
     ...row,
     slug: row.slug ?? '',
@@ -1019,7 +1022,10 @@ export const api = {
 
   forms: {
     /** Returns all forms (up to 200). Uses listRequest to unwrap the ListResponse envelope. */
-    list: () => listRequest<LeadForm>(`/forms?${page}`).then((rows) => (rows ?? []).map(asForm)),
+    list: () =>
+      listRequest<LeadForm>(`/forms?${page}`).then((rows) =>
+        (rows ?? []).filter((r): r is LeadForm => Boolean(r && typeof r === 'object' && r.id)).map(asForm),
+      ),
     create: (data: {
       name: string
       kind: LeadForm['kind']

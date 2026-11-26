@@ -97,6 +97,7 @@ async def create_form(session: AsyncSession, data: FormCreate) -> Form:
     form = Form(**values, slug=slug, status=FormStatus.DRAFT)
     session.add(form)
     await session.commit()
+    await session.refresh(form)
     return form
 
 
@@ -119,6 +120,7 @@ async def update_form(session: AsyncSession, form_id: str, data: FormUpdate) -> 
             setattr(form, key, value)
     form.updated_at = utcnow()
     await session.commit()
+    await session.refresh(form)
     return form
 
 

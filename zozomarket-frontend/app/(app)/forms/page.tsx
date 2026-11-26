@@ -124,6 +124,7 @@ function FormsPageContent() {
   const [builderTab, setBuilderTab] = useState<BuilderTab>('fields')
   const [previewDevice, setPreviewDevice] = useState<'desktop' | 'mobile'>('desktop')
   const [saving, setSaving] = useState(false)
+  const [creating, setCreating] = useState(false)
 
   const [name, setName] = useState('')
   const [formKind, setFormKind] = useState<'Signup Forms' | 'Embedded Forms' | 'Popup Forms'>('Signup Forms')
@@ -150,6 +151,7 @@ function FormsPageContent() {
   const [loadingSubmissions, setLoadingSubmissions] = useState(false)
 
   const hydrateBuilder = (form: LeadForm) => {
+    if (!form?.id) return
     setSelectedId(form.id)
     setName(form.name)
     setFormKind(form.kind === 'Landing Pages' ? 'Signup Forms' : form.kind)
@@ -167,11 +169,13 @@ function FormsPageContent() {
   }
 
   const loadSubmissions = async (formId: string) => {
+    if (!formId) return
     setLoadingSubmissions(true)
     try {
       const list = await api.forms.submissions(formId)
-      setSubmissions(list)
+      setSubmissions((list ?? []).filter((sub): sub is FormSubmission => Boolean(sub && sub.id)))
     } catch (error) {
+      console.error('[Forms] loadSubmissions failed:', error)
       toast.error(error instanceof Error ? error.message : 'Could not load submissions')
     } finally {
       setLoadingSubmissions(false)
@@ -179,6 +183,7 @@ function FormsPageContent() {
   }
 
   const openForm = (form: LeadForm, syncUrl = true) => {
+    if (!form?.id) return
     hydrateBuilder(form)
     void loadSubmissions(form.id)
     if (syncUrl) {
@@ -195,23 +200,28 @@ function FormsPageContent() {
     api.forms
       .list()
       .then((rows) => {
-        setItems(rows)
+        const validRows = (rows ?? []).filter((item): item is LeadForm => Boolean(item && item.id))
+        setItems(validRows)
         if (urlFormId) {
-          const match = rows.find((item) => item.id === urlFormId)
+          const match = validRows.find((item) => item.id === urlFormId)
           if (match) {
             hydrateBuilder(match)
             void loadSubmissions(match.id)
           }
         }
       })
-      .catch((error: Error) => toast.error(error.message))
+      .catch((error: Error) => {
+        console.error('[Forms] list failed:', error)
+        toast.error(error.message)
+      })
       .finally(() => setLoading(false))
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [])
 
-  const selected = items.find((item) => item.id === selectedId) ?? null
+  const selected = (selectedId ? items.find((item) => item?.id === selectedId) : null) ?? null
   const filteredList = items.filter(
-    (item) => sameKind(item.kind, kindFilter) && item.name.toLowerCase().includes(q.toLowerCase()),
+    (item): item is LeadForm =>
+      Boolean(item && item.id) && sameKind(item.kind, kindFilter) && item.name.toLowerCase().includes(q.toLowerCase()),
   )
 
   const patchDesign = (patch: Partial<FormDesign>) => {
@@ -304,12 +314,13 @@ function FormsPageContent() {
         doubleOptIn,
         ...(nextStatus ? { status: nextStatus } : {}),
       })
-      setItems((rows) => rows.map((row) => (row.id === saved.id ? saved : row)))
+      setItems((rows) => rows.filter(Boolean).map((row) => (row.id === saved.id ? saved : row)))
       hydrateBuilder(saved)
       toast.success(
         nextStatus === 'Live' ? 'Form published and live' : nextStatus === 'Paused' ? 'Form paused' : 'Form saved',
       )
     } catch (error) {
+      console.error('[Forms] saveChanges failed:', error)
       toast.error(error instanceof Error ? error.message : 'Could not save the form')
     } finally {
       setSaving(false)
@@ -317,29 +328,33 @@ function FormsPageContent() {
   }
 
   const removeForm = async () => {
-    if (!toDelete) return
+    if (!toDelete?.id) return
     try {
       await api.forms.delete(toDelete.id)
-      setItems((rows) => rows.filter((row) => row.id !== toDelete.id))
+      setItems((rows) => rows.filter((row) => Boolean(row?.id) && row.id !== toDelete.id))
       if (selectedId === toDelete.id) closeBuilder()
       toast.success(`${toDelete.name} deleted`)
     } catch (error) {
+      console.error('[Forms] removeForm failed:', error)
       toast.error(error instanceof Error ? error.message : 'Could not delete the form')
     }
   }
 
   const exportSubmissions = async () => {
-    if (!selected) return
+    if (!selected?.id) return
     try {
       toast.info('Exporting submissions...')
       await api.forms.exportCsv(selected.id, selected.name)
       toast.success('Submissions downloaded')
     } catch (error) {
+      console.error('[Forms] exportSubmissions failed:', error)
       toast.error(error instanceof Error ? error.message : 'Could not export submissions')
     }
   }
 
   const createNewForm = async () => {
+    if (creating) return
+    setCreating(true)
     try {
       const targetKind = kindFilter === 'All Forms' ? 'Signup Forms' : kindFilter
       const createdName = `New ${targetKind.replace(/s$/, '')}`
@@ -351,11 +366,17 @@ function FormsPageContent() {
         successMessage: 'Thanks for subscribing!',
         design: DEFAULT_FORM_DESIGN,
       })
-      setItems((rows) => [created, ...rows])
+      if (!created?.id) {
+        throw new Error('Could not create the form: empty response from server.')
+      }
+      setItems((rows) => [created, ...rows.filter(Boolean)])
       openForm(created)
       toast.success(`${created.name} created as a draft`)
     } catch (error) {
+      console.error('[Forms] createNewForm failed:', error)
       toast.error(error instanceof Error ? error.message : 'Could not create the form')
+    } finally {
+      setCreating(false)
     }
   }
 
@@ -1178,8 +1199,8 @@ function FormsPageContent() {
         title="Forms & Landing Pages"
         description="Build embeddable signup forms for WordPress and any website. Signups save directly to Contacts."
         actions={
-          <Button onClick={() => void createNewForm()}>
-            <Plus /> Create Form
+          <Button id="create-form-btn" type="button" disabled={creating} onClick={() => void createNewForm()}>
+            <Plus /> {creating ? 'Creating…' : 'Create Form'}
           </Button>
         }
       />

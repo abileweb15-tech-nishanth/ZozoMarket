@@ -42,7 +42,7 @@ class Settings(BaseSettings):
     REFRESH_TOKEN_DAYS: int = 7
     # Public account registration toggle (set to false to temporarily stop signup)
     SIGNUP_ENABLED: bool = Field(
-        default=False,
+        default=True,
         validation_alias=AliasChoices("SIGNUP_ENABLED", "ALLOW_SIGNUP"),
     )
     # Optional service keys. The dashboard signs in with a JWT; an empty list does not

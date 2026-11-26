@@ -32,7 +32,7 @@ export default function RootLayout({ children }: Readonly<{ children: React.Reac
           {children}
           <Toaster position="bottom-right" />
         </ThemeProvider>
-        {process.env.NODE_ENV === 'production' && <Analytics />}
+        {Boolean(process.env.NEXT_PUBLIC_VERCEL_ENV) && <Analytics />}
       </body>
     </html>
   )

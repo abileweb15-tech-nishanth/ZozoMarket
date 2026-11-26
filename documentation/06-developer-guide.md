@@ -57,7 +57,7 @@ All backend settings are validated in `app/core/config.py`.
 
 | Variable | Default | Description |
 | --- | --- | --- |
-| `SIGNUP_ENABLED` | `false` | Enables/disables `/signup` registration (`POST /api/v1/auth/signup`) |
+| `SIGNUP_ENABLED` | `true` | Enables/disables `/signup` registration (`POST /api/v1/auth/signup`) |
 | `ACCESS_TOKEN_MINUTES` | `15` | JWT access token lifetime in minutes |
 | `REFRESH_TOKEN_DAYS` | `7` | Refresh token lifetime in days |
 | `SESSION_IDLE_MINUTES` | `0` | Optional client inactivity auto-logout (`0` = browser-session only via `sessionStorage`) |
