@@ -33,7 +33,20 @@ export interface ExportSesBreakdownItem {
   opened: number
   clicked: number
   bounced: number
+  deliveryRate?: number
   openRate: number
+  clickRate?: number
+  bounceRate?: number
+}
+
+export interface ExportSesTimePoint {
+  label: string
+  sent: number
+  delivered: number
+  opened: number
+  clicked: number
+  bounced: number
+  complaint: number
 }
 
 export interface AnalyticsExportPayload {
@@ -46,6 +59,7 @@ export interface AnalyticsExportPayload {
   performance: ExportPerformancePoint[]
   campaigns: ExportCampaignItem[]
   sesBreakdown?: ExportSesBreakdownItem[]
+  sesTimeseries?: ExportSesTimePoint[]
 }
 
 /**
@@ -136,10 +150,28 @@ export function exportAnalyticsToCsv(payload: AnalyticsExportPayload): void {
     lines.push('')
   }
 
-  // Section 4: AWS SES Breakdown (if available)
+  // Section 4: AWS SES CloudWatch Time-Series (if available)
+  if (payload.sesTimeseries && payload.sesTimeseries.length > 0) {
+    lines.push('--- AWS SES CLOUDWATCH TREND ---')
+    lines.push('Period,Sent,Delivered,Opened,Clicked,Bounced,Complaints')
+    for (const pt of payload.sesTimeseries) {
+      lines.push([
+        escapeCsv(pt.label),
+        escapeCsv(pt.sent),
+        escapeCsv(pt.delivered),
+        escapeCsv(pt.opened),
+        escapeCsv(pt.clicked),
+        escapeCsv(pt.bounced),
+        escapeCsv(pt.complaint),
+      ].join(','))
+    }
+    lines.push('')
+  }
+
+  // Section 5: AWS SES Breakdown (if available)
   if (payload.sesBreakdown && payload.sesBreakdown.length > 0) {
     lines.push('--- PER-CAMPAIGN SES CLOUDWATCH BREAKDOWN ---')
-    lines.push('Campaign Tag,Sent,Delivered,Opened,Clicked,Bounced,Open Rate %')
+    lines.push('Campaign Tag,Sent,Delivered,Opened,Clicked,Bounced,Delivery Rate %,Open Rate %,Click Rate %,Bounce Rate %')
     for (const row of payload.sesBreakdown) {
       lines.push([
         escapeCsv(row.campaign),
@@ -148,7 +180,10 @@ export function exportAnalyticsToCsv(payload: AnalyticsExportPayload): void {
         escapeCsv(row.opened),
         escapeCsv(row.clicked),
         escapeCsv(row.bounced),
+        escapeCsv(`${row.deliveryRate ?? 0}%`),
         escapeCsv(`${row.openRate}%`),
+        escapeCsv(`${row.clickRate ?? 0}%`),
+        escapeCsv(`${row.bounceRate ?? 0}%`),
       ].join(','))
     }
     lines.push('')
@@ -593,7 +628,7 @@ export function openPrintablePdfReport(payload: AnalyticsExportPayload, autoPrin
     ` : ''}
 
     <!-- Per-Campaign SES CloudWatch Breakdown (if available or in SES view) -->
-    ${payload.sesBreakdown && payload.sesBreakdown.length > 0 ? `
+    ${isSesView && payload.sesBreakdown && payload.sesBreakdown.length > 0 ? `
     <div class="section-title">Per-Campaign SES CloudWatch Telemetry</div>
     <div class="table-container">
       <table>
@@ -605,7 +640,9 @@ export function openPrintablePdfReport(payload: AnalyticsExportPayload, autoPrin
             <th class="text-right">Opened</th>
             <th class="text-right">Clicked</th>
             <th class="text-right">Bounced</th>
-            <th class="text-right">Open Rate %</th>
+            <th class="text-right">Delivery %</th>
+            <th class="text-right">Open %</th>
+            <th class="text-right">Click %</th>
           </tr>
         </thead>
         <tbody>
@@ -617,13 +654,54 @@ export function openPrintablePdfReport(payload: AnalyticsExportPayload, autoPrin
             <td class="text-right">${escapeHtml(row.opened.toLocaleString())}</td>
             <td class="text-right">${escapeHtml(row.clicked.toLocaleString())}</td>
             <td class="text-right">${escapeHtml(row.bounced.toLocaleString())}</td>
+            <td class="text-right text-emerald">${escapeHtml(row.deliveryRate ?? 0)}%</td>
             <td class="text-right text-primary">${escapeHtml(row.openRate)}%</td>
+            <td class="text-right">${escapeHtml(row.clickRate ?? 0)}%</td>
           </tr>
           `).join('')}
         </tbody>
       </table>
     </div>
     ` : ''}
+
+    <!-- SES CloudWatch Time-Series Breakdown -->
+    ${isSesView && payload.sesTimeseries && payload.sesTimeseries.length > 0 ? (() => {
+      const activeRows = payload.sesTimeseries.length > 24
+        ? payload.sesTimeseries.filter((pt) => pt.sent > 0 || pt.delivered > 0 || pt.opened > 0 || pt.clicked > 0 || pt.bounced > 0 || pt.complaint > 0)
+        : payload.sesTimeseries
+      const rowsToRender = activeRows.length > 0 ? activeRows : payload.sesTimeseries.slice(-14)
+      return `
+    <div class="section-title">AWS SES CloudWatch Telemetry Trend</div>
+    <div class="table-container">
+      <table>
+        <thead>
+          <tr>
+            <th>Period</th>
+            <th class="text-right">Sent</th>
+            <th class="text-right">Delivered</th>
+            <th class="text-right">Opened</th>
+            <th class="text-right">Clicked</th>
+            <th class="text-right">Bounced</th>
+            <th class="text-right">Complaints</th>
+          </tr>
+        </thead>
+        <tbody>
+          ${rowsToRender.map((pt) => `
+          <tr>
+            <td class="font-semibold">${escapeHtml(pt.label)}</td>
+            <td class="text-right">${escapeHtml(pt.sent.toLocaleString())}</td>
+            <td class="text-right">${escapeHtml(pt.delivered.toLocaleString())}</td>
+            <td class="text-right">${escapeHtml(pt.opened.toLocaleString())}</td>
+            <td class="text-right">${escapeHtml(pt.clicked.toLocaleString())}</td>
+            <td class="text-right">${escapeHtml(pt.bounced.toLocaleString())}</td>
+            <td class="text-right">${escapeHtml(pt.complaint.toLocaleString())}</td>
+          </tr>
+          `).join('')}
+        </tbody>
+      </table>
+    </div>
+      `
+    })() : ''}
 
     <!-- Footer -->
     <footer class="doc-footer">

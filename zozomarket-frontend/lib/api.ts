@@ -299,7 +299,21 @@ export type SesCampaignBreakdown = {
   clicked: number
   bounced: number
   complaint: number
+  deliveryRate: number
   openRate: number
+  clickRate: number
+  bounceRate: number
+}
+
+export type SesTimePoint = {
+  label: string
+  timestamp: string
+  sent: number
+  delivered: number
+  opened: number
+  clicked: number
+  bounced: number
+  complaint: number
 }
 
 export type SesAnalyticsResponse = {
@@ -310,6 +324,7 @@ export type SesAnalyticsResponse = {
   metrics: SesMetrics
   rates: SesRates
   breakdown: SesCampaignBreakdown[]
+  timeseries: SesTimePoint[]
 }
 
 export type EmailPerformancePoint = {
@@ -317,6 +332,14 @@ export type EmailPerformancePoint = {
   delivered: number
   opens: number
   clicks: number
+}
+
+export type AnalyticsCampaign = EmailCampaign & {
+  sent?: number
+  delivered?: number
+  opens?: number
+  clicks?: number
+  bounces?: number
 }
 
 export type AnalyticsOverview = {
@@ -970,8 +993,13 @@ export const api = {
       if (refresh) qs.set('refresh', 'true')
       return request<EmailPerformancePoint[]>(`/analytics/performance?${qs.toString()}`)
     },
-    getCampaigns: (limit = 50) =>
-      request<EmailCampaign[]>(`/analytics/campaigns?limit=${limit}`),
+    getCampaigns: (limit = 50, start?: string, end?: string, refresh = false) => {
+      const qs = new URLSearchParams({ limit: String(limit) })
+      if (start) qs.set('start', start)
+      if (end) qs.set('end', end)
+      if (refresh) qs.set('refresh', 'true')
+      return request<AnalyticsCampaign[]>(`/analytics/campaigns?${qs.toString()}`)
+    },
     getSesMetrics: (campaign: string = 'all', timeframe: string = '30d', refresh = false) => {
       const qs = new URLSearchParams({ campaign, timeframe })
       if (refresh) qs.set('refresh', 'true')

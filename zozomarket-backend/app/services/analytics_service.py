@@ -424,6 +424,158 @@ async def campaign_performance(session: AsyncSession, limit: int = 50) -> list[C
     return list(rows)
 
 
+def _campaign_audience_label(c: Campaign) -> str:
+    return (c.audience or "").strip() or (
+        ", ".join(c.audience_tags) if c.audience_tags else "All Subscribers"
+    )
+
+
+async def campaign_performance_rows(
+    session: AsyncSession,
+    limit: int = 50,
+    start: dt.date | None = None,
+    end: dt.date | None = None,
+    *,
+    refresh: bool = False,
+) -> list[dict]:
+    """Return per-campaign performance rows, scoped to [start, end] when date bounds are provided."""
+    wid = current_workspace_id.get() or ""
+    region = _active_aws_region()
+    cache_key = (wid, "campaign_perf", region or "", limit, start, end)
+    if not refresh:
+        cached = _cache_get(cache_key)
+        if cached is not None:
+            return cached
+
+    if start is None and end is None:
+        campaigns = await campaign_performance(session, limit)
+        rows = [
+            {
+                "id": c.id,
+                "name": c.name,
+                "audience": _campaign_audience_label(c),
+                "type": c.type.value,
+                "status": c.status.value,
+                "date": c.effective_at.date(),
+                "recipients": c.recipients,
+                "sent": c.sent_count,
+                "delivered": c.delivered_count,
+                "opens": c.opened_count,
+                "clicks": c.clicked_count,
+                "bounces": c.bounced_count,
+                "delivery": c.delivery_rate,
+                "open": c.open_rate,
+                "click": c.click_rate,
+            }
+            for c in campaigns
+        ]
+        _cache_set(cache_key, rows)
+        return rows
+
+    stat_stmt = (
+        select(
+            EmailStatDaily.campaign_id,
+            *[func.sum(getattr(EmailStatDaily, col)) for col in _STAT_COLUMNS],
+        )
+        .where(
+            EmailStatDaily.day >= start,
+            EmailStatDaily.day <= end,
+            EmailStatDaily.campaign_id != "",
+        )
+        .group_by(EmailStatDaily.campaign_id)
+    )
+    if region:
+        stat_stmt = stat_stmt.where(EmailStatDaily.aws_region == region)
+
+    window_stats: dict[str, dict[str, int]] = {}
+    for row in (await session.execute(stat_stmt)).all():
+        cid = row[0]
+        counters = {col: int(val or 0) for col, val in zip(_STAT_COLUMNS, row[1:], strict=True)}
+        if any(counters.values()):
+            window_stats[cid] = counters
+
+    all_tracked_ids = set(
+        (
+            await session.scalars(
+                select(EmailStatDaily.campaign_id)
+                .where(EmailStatDaily.campaign_id != "")
+                .distinct()
+            )
+        ).all()
+    )
+
+    camp_stmt = select(Campaign).where(
+        or_(Campaign.sent_count > 0, Campaign.id.in_(window_stats.keys()))
+    )
+    if region:
+        camp_stmt = camp_stmt.where(
+            or_(Campaign.aws_region == region, Campaign.aws_region.is_(None))
+        )
+    candidates = list(
+        await session.scalars(
+            camp_stmt.order_by(
+                func.coalesce(Campaign.sent_at, Campaign.started_at, Campaign.created_at).desc()
+            )
+        )
+    )
+
+    scoped_rows: list[dict] = []
+    for c in candidates:
+        c_date = c.effective_at.date()
+        if c.id in window_stats:
+            st = window_stats[c.id]
+            sent = st["sent"]
+            delivered = st["delivered"]
+            opens = st["opens"]
+            clicks = st["clicks"]
+            bounces = st["bounces"]
+            delivery_rate = (
+                round(min(delivered, sent) * 100 / sent, 1)
+                if sent > 0
+                else (100.0 if delivered > 0 else None)
+            )
+            open_rate = round(min(opens, delivered) * 100 / delivered, 1) if delivered > 0 else None
+            click_rate = (
+                round(min(clicks, delivered) * 100 / delivered, 1) if delivered > 0 else None
+            )
+        elif c.id not in all_tracked_ids and start <= c_date <= end and c.sent_count > 0:
+            sent = c.sent_count
+            delivered = c.delivered_count
+            opens = c.opened_count
+            clicks = c.clicked_count
+            bounces = c.bounced_count
+            delivery_rate = c.delivery_rate
+            open_rate = c.open_rate
+            click_rate = c.click_rate
+        else:
+            continue
+
+        scoped_rows.append(
+            {
+                "id": c.id,
+                "name": c.name,
+                "audience": _campaign_audience_label(c),
+                "type": c.type.value,
+                "status": c.status.value,
+                "date": c_date,
+                "recipients": c.recipients,
+                "sent": sent,
+                "delivered": delivered,
+                "opens": opens,
+                "clicks": clicks,
+                "bounces": bounces,
+                "delivery": delivery_rate,
+                "open": open_rate,
+                "click": click_rate,
+            }
+        )
+        if len(scoped_rows) >= limit:
+            break
+
+    _cache_set(cache_key, scoped_rows)
+    return scoped_rows
+
+
 async def deliverability(session: AsyncSession, start: dt.date, end: dt.date) -> dict:
     t = _sum(await _daily_totals(session, start, end))
     start_dt = dt.datetime.combine(start, dt.time.min, tzinfo=dt.UTC)

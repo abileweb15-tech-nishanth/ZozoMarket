@@ -66,33 +66,21 @@ async def performance(
 
 
 @router.get("/campaigns", response_model=ApiResponse[list[CampaignPerformance]])
-async def campaign_performance(db: DbSession, limit: int = Query(default=50, ge=1, le=500)):
-    campaigns = await analytics_service.campaign_performance(db, limit)
-    return ApiResponse(
-        data=[
-            CampaignPerformance(
-                id=c.id,
-                name=c.name,
-                audience=(
-                    (c.audience or "").strip()
-                    or (", ".join(c.audience_tags) if c.audience_tags else "All Subscribers")
-                ),
-                type=c.type.value,
-                status=c.status.value,
-                date=c.effective_at.date(),
-                recipients=c.recipients,
-                sent=c.sent_count,
-                delivered=c.delivered_count,
-                opens=c.opened_count,
-                clicks=c.clicked_count,
-                bounces=c.bounced_count,
-                delivery=c.delivery_rate,
-                open=c.open_rate,
-                click=c.click_rate,
-            )
-            for c in campaigns
-        ]
+async def campaign_performance(
+    db: DbSession,
+    limit: int = Query(default=50, ge=1, le=500),
+    start: dt.date | None = Query(default=None),
+    end: dt.date | None = Query(default=None),
+    refresh: bool = Query(default=False),
+):
+    resolved_start: dt.date | None = None
+    resolved_end: dt.date | None = None
+    if start is not None or end is not None:
+        resolved_start, resolved_end = _range(start, end, 30)
+    rows = await analytics_service.campaign_performance_rows(
+        db, limit, resolved_start, resolved_end, refresh=refresh
     )
+    return ApiResponse(data=[CampaignPerformance(**r) for r in rows])
 
 
 @router.get("/campaigns/{campaign_id}", response_model=ApiResponse[list[PerformancePoint]])

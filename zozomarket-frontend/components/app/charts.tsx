@@ -13,7 +13,7 @@ export function TrendChart({ data, x, series, kind = 'area', height = 240 }: { d
       <ResponsiveContainer width="100%" height="100%">
         <Chart data={data} margin={{ left: -12, right: 8, top: 8 }}>
           <CartesianGrid vertical={false} stroke="var(--border)" />
-          <XAxis dataKey={x} {...axis} />
+          <XAxis dataKey={x} minTickGap={20} {...axis} />
           <YAxis {...axis} width={48} tickFormatter={(v: number) => (v >= 1000 ? `${Math.round(v / 1000)}k` : String(v))} />
           <Tooltip contentStyle={tooltipStyle} />
           <Legend iconType="circle" iconSize={8} wrapperStyle={{ fontSize: 12 }} />
@@ -36,9 +36,10 @@ export function BarsChart({ data, x, series, height = 240 }: { data: Record<stri
       <ResponsiveContainer width="100%" height="100%">
         <BarChart data={data} margin={{ left: -12, right: 8, top: 8 }}>
           <CartesianGrid vertical={false} stroke="var(--border)" />
-          <XAxis dataKey={x} {...axis} />
-          <YAxis {...axis} width={48} />
+          <XAxis dataKey={x} minTickGap={12} {...axis} />
+          <YAxis {...axis} width={48} tickFormatter={(v: number) => (v >= 1000 ? `${Math.round(v / 1000)}k` : String(v))} />
           <Tooltip contentStyle={tooltipStyle} cursor={{ fill: 'var(--muted)' }} />
+          {series.length > 1 && <Legend iconType="circle" iconSize={8} wrapperStyle={{ fontSize: 12 }} />}
           {series.map((s) => <Bar key={s.key} dataKey={s.key} name={s.label} fill={s.color} radius={[4, 4, 0, 0]} />)}
         </BarChart>
       </ResponsiveContainer>
@@ -46,4 +47,11 @@ export function BarsChart({ data, x, series, height = 240 }: { data: Record<stri
   )
 }
 
-export const C = { primary: 'var(--chart-1)', indigo: 'var(--chart-2)', green: 'var(--chart-3)', gray: 'var(--chart-4)' }
+export const C = {
+  primary: 'var(--chart-1)',
+  indigo: 'var(--chart-2)',
+  green: 'var(--chart-3)',
+  gray: 'var(--chart-4)',
+  warning: 'var(--warning)',
+  destructive: 'var(--destructive)',
+}

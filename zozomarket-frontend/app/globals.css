@@ -6,6 +6,8 @@
 
 @theme inline {
   --font-sans: "Inter", "Inter Fallback", ui-sans-serif, system-ui;
+  --font-display: "Instrument Serif", Georgia, "Times New Roman", serif;
+  --font-mono: "JetBrains Mono", ui-monospace, SFMono-Regular, Menlo, monospace;
   --color-primary-hover: var(--primary-hover);
   --color-primary-active: var(--primary-active);
   --color-brand-pine: var(--brand-pine);
@@ -148,5 +150,57 @@
   }
   body {
     @apply bg-background text-foreground;
+  }
+}
+
+@keyframes float-slow {
+  0%, 100% {
+    transform: translateY(0px);
+  }
+  50% {
+    transform: translateY(-6px);
+  }
+}
+
+@keyframes marquee-x {
+  0% {
+    transform: translateX(0%);
+  }
+  100% {
+    transform: translateX(-50%);
+  }
+}
+
+@keyframes progress-fill {
+  0% {
+    transform: scaleX(0);
+  }
+  100% {
+    transform: scaleX(1);
+  }
+}
+
+.animate-float-slow {
+  animation: float-slow 5s ease-in-out infinite;
+}
+
+.animate-marquee-x {
+  animation: marquee-x 38s linear infinite;
+}
+
+.animate-marquee-x:hover {
+  animation-play-state: paused;
+}
+
+.animate-progress-fill {
+  transform-origin: left center;
+  animation: progress-fill 6s linear forwards;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .animate-float-slow,
+  .animate-marquee-x,
+  .animate-progress-fill {
+    animation: none !important;
   }
 }

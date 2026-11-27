@@ -22,6 +22,7 @@ from app.schemas.ses_analytics import (
     SesCampaignBreakdown,
     SesMetrics,
     SesRates,
+    SesTimePoint,
 )
 
 logger = logging.getLogger(__name__)
@@ -203,13 +204,251 @@ def _calculate_rates(
     )
 
 
+_METRIC_TO_SERIES_KEY: dict[str, str] = {
+    "Send": "sent",
+    "Delivery": "delivered",
+    "Open": "opened",
+    "Click": "clicked",
+    "Bounce": "bounced",
+    "Complaint": "complaint",
+}
+
+
+def _build_time_grid(
+    now_utc: dt.datetime, timeframe_hours: int
+) -> tuple[dt.datetime, dt.datetime, int, list[dt.datetime], bool]:
+    """Return (query_start, query_end, period_seconds, ordered_buckets, is_hourly)."""
+    is_hourly = timeframe_hours <= 48
+    if is_hourly:
+        period = 3600
+        hours = max(1, timeframe_hours)
+        end_bucket = now_utc.replace(minute=0, second=0, microsecond=0)
+        start_bucket = end_bucket - dt.timedelta(hours=hours - 1)
+        buckets = [start_bucket + dt.timedelta(hours=i) for i in range(hours)]
+        return start_bucket, end_bucket + dt.timedelta(hours=1), period, buckets, True
+
+    period = 86400
+    days = max(1, round(timeframe_hours / 24))
+    end_bucket = now_utc.replace(hour=0, minute=0, second=0, microsecond=0)
+    start_bucket = end_bucket - dt.timedelta(days=days - 1)
+    buckets = [start_bucket + dt.timedelta(days=i) for i in range(days)]
+    return start_bucket, end_bucket + dt.timedelta(days=1), period, buckets, False
+
+
+def _align_bucket(
+    ts: dt.datetime,
+    *,
+    is_hourly: bool,
+    start_bucket: dt.datetime,
+    end_bucket: dt.datetime,
+) -> dt.datetime:
+    utc_ts = ts.astimezone(dt.UTC) if ts.tzinfo is not None else ts.replace(tzinfo=dt.UTC)
+    aligned = (
+        utc_ts.replace(minute=0, second=0, microsecond=0)
+        if is_hourly
+        else utc_ts.replace(hour=0, minute=0, second=0, microsecond=0)
+    )
+    if aligned < start_bucket:
+        return start_bucket
+    if aligned > end_bucket:
+        return end_bucket
+    return aligned
+
+
+def _format_bucket_label(bucket_dt: dt.datetime, *, is_hourly: bool) -> str:
+    if is_hourly:
+        return bucket_dt.strftime("%H:%M")
+    return f"{bucket_dt.strftime('%b')} {bucket_dt.day}"
+
+
+def _empty_bucket_map(buckets: list[dt.datetime]) -> dict[dt.datetime, dict[str, float]]:
+    return {
+        b: {
+            "sent": 0.0,
+            "delivered": 0.0,
+            "opened": 0.0,
+            "clicked": 0.0,
+            "bounced": 0.0,
+            "complaint": 0.0,
+        }
+        for b in buckets
+    }
+
+
+def _serialize_timeseries(
+    buckets: list[dt.datetime],
+    bucket_map: dict[dt.datetime, dict[str, float]],
+    *,
+    is_hourly: bool,
+) -> list[SesTimePoint]:
+    points: list[SesTimePoint] = []
+    for b in buckets:
+        row = bucket_map.get(b, {})
+        points.append(
+            SesTimePoint(
+                label=_format_bucket_label(b, is_hourly=is_hourly),
+                timestamp=b.isoformat(),
+                sent=round(row.get("sent", 0.0)),
+                delivered=round(row.get("delivered", 0.0)),
+                opened=round(row.get("opened", 0.0)),
+                clicked=round(row.get("clicked", 0.0)),
+                bounced=round(row.get("bounced", 0.0)),
+                complaint=round(row.get("complaint", 0.0)),
+            )
+        )
+    return points
+
+
+def _query_metric_points(
+    client,
+    metric_name: str,
+    dimensions: list[dict[str, str]],
+    start_time: dt.datetime,
+    end_time: dt.datetime,
+    period: int,
+) -> list[tuple[dt.datetime, float]]:
+    try:
+        response = client.get_metric_statistics(
+            Namespace="AWS/SES",
+            MetricName=metric_name,
+            Dimensions=dimensions,
+            StartTime=start_time,
+            EndTime=end_time,
+            Period=period,
+            Statistics=["Sum"],
+        )
+        points: list[tuple[dt.datetime, float]] = []
+        for point in response.get("Datapoints", []):
+            ts = point.get("Timestamp")
+            val = float(point.get("Sum", 0.0) or 0.0)
+            if isinstance(ts, dt.datetime):
+                points.append((ts, val))
+            elif val:
+                points.append((start_time, val))
+        return points
+    except ClientError as exc:
+        logger.debug("CloudWatch GetMetricStatistics for %s failed: %s", metric_name, exc)
+        return []
+    except Exception:
+        logger.debug("CloudWatch GetMetricStatistics error for %s", metric_name, exc_info=True)
+        return []
+
+
+def _query_dimensions_telemetry(
+    client,
+    dimension_name: str,
+    dimension_values: list[str],
+    query_start: dt.datetime,
+    query_end: dt.datetime,
+    period: int,
+    buckets: list[dt.datetime],
+    *,
+    is_hourly: bool,
+) -> tuple[dict[tuple[str, str], int], dict[dt.datetime, dict[str, float]]]:
+    """Query CloudWatch sums and time-bucketed datapoints for a list of dimension values."""
+    start_bucket = buckets[0]
+    end_bucket = buckets[-1]
+    bucket_map = _empty_bucket_map(buckets)
+    totals: dict[tuple[str, str], int] = {}
+
+    if not dimension_values:
+        return totals, bucket_map
+
+    used_batch = False
+    if hasattr(client, "get_metric_data") and hasattr(client, "get_paginator"):
+        try:
+            paginator = client.get_paginator("get_metric_data")
+            queries = []
+            id_to_pair: dict[str, tuple[str, str]] = {}
+            for d_idx, d_val in enumerate(dimension_values):
+                for m_idx, m in enumerate(_METRICS):
+                    qid = f"s_{d_idx}_{m_idx}"
+                    id_to_pair[qid] = (d_val, m)
+                    queries.append(
+                        {
+                            "Id": qid,
+                            "MetricStat": {
+                                "Metric": {
+                                    "Namespace": "AWS/SES",
+                                    "MetricName": m,
+                                    "Dimensions": [{"Name": dimension_name, "Value": d_val}],
+                                },
+                                "Period": period,
+                                "Stat": "Sum",
+                            },
+                            "ReturnData": True,
+                        }
+                    )
+            raw_totals: dict[tuple[str, str], float] = {}
+            for offset in range(0, len(queries), 500):
+                for page in paginator.paginate(
+                    MetricDataQueries=queries[offset : offset + 500],
+                    StartTime=query_start,
+                    EndTime=query_end,
+                ):
+                    for res in page.get("MetricDataResults", []):
+                        pair = id_to_pair.get(res.get("Id", ""))
+                        if not pair:
+                            continue
+                        values = res.get("Values", []) or []
+                        timestamps = res.get("Timestamps", []) or []
+                        raw_totals[pair] = raw_totals.get(pair, 0.0) + sum(
+                            float(v or 0.0) for v in values
+                        )
+                        series_key = _METRIC_TO_SERIES_KEY.get(pair[1])
+                        if series_key:
+                            for idx, raw_val in enumerate(values):
+                                val = float(raw_val or 0.0)
+                                if not val:
+                                    continue
+                                ts = (
+                                    timestamps[idx]
+                                    if idx < len(timestamps)
+                                    and isinstance(timestamps[idx], dt.datetime)
+                                    else end_bucket
+                                )
+                                aligned = _align_bucket(
+                                    ts,
+                                    is_hourly=is_hourly,
+                                    start_bucket=start_bucket,
+                                    end_bucket=end_bucket,
+                                )
+                                bucket_map[aligned][series_key] += val
+            totals = {k: round(v) for k, v in raw_totals.items()}
+            used_batch = True
+        except Exception:
+            used_batch = False
+            bucket_map = _empty_bucket_map(buckets)
+            totals = {}
+
+    if not used_batch:
+        for d_val in dimension_values:
+            dims = [{"Name": dimension_name, "Value": d_val}]
+            for m in _METRICS:
+                pts = _query_metric_points(client, m, dims, query_start, query_end, period)
+                totals[(d_val, m)] = round(sum(val for _, val in pts))
+                series_key = _METRIC_TO_SERIES_KEY.get(m)
+                if series_key:
+                    for ts, val in pts:
+                        if not val:
+                            continue
+                        aligned = _align_bucket(
+                            ts,
+                            is_hourly=is_hourly,
+                            start_bucket=start_bucket,
+                            end_bucket=end_bucket,
+                        )
+                        bucket_map[aligned][series_key] += val
+
+    return totals, bucket_map
+
+
 def _fetch_metrics_sync(
     campaign: str | None, timeframe_hours: int, force_refresh: bool = False
 ) -> SesAnalyticsResponse:
     client = _get_cloudwatch_client()
     now_utc = dt.datetime.now(dt.UTC)
-    start_utc = now_utc - dt.timedelta(hours=timeframe_hours)
-    period = max(60, min(86400, timeframe_hours * 3600))
+    query_start, query_end, period, buckets, is_hourly = _build_time_grid(now_utc, timeframe_hours)
 
     available = _get_active_campaigns_sync_cached(force_refresh=force_refresh)
     is_single = bool(campaign and campaign.strip().lower() not in ("all", "overall", "*"))
@@ -227,23 +466,32 @@ def _fetch_metrics_sync(
             metrics=blank_metrics,
             rates=blank_rates,
             breakdown=[],
+            timeseries=_serialize_timeseries(
+                buckets, _empty_bucket_map(buckets), is_hourly=is_hourly
+            ),
         )
 
     if is_single and campaign:
         camp_val = campaign.strip()
-        dims = [{"Name": "campaign", "Value": camp_val}]
-        m_counts: dict[str, int] = {}
-        for m in _METRICS:
-            m_counts[m.lower()] = _query_metric_sum(client, m, dims, start_utc, now_utc, period)
+        single_totals, single_buckets = _query_dimensions_telemetry(
+            client,
+            "campaign",
+            [camp_val],
+            query_start,
+            query_end,
+            period,
+            buckets,
+            is_hourly=is_hourly,
+        )
 
         metrics = SesMetrics(
-            send=m_counts.get("send", 0),
-            delivery=m_counts.get("delivery", 0),
-            open=m_counts.get("open", 0),
-            click=m_counts.get("click", 0),
-            bounce=m_counts.get("bounce", 0),
-            complaint=m_counts.get("complaint", 0),
-            reject=m_counts.get("reject", 0),
+            send=single_totals.get((camp_val, "Send"), 0),
+            delivery=single_totals.get((camp_val, "Delivery"), 0),
+            open=single_totals.get((camp_val, "Open"), 0),
+            click=single_totals.get((camp_val, "Click"), 0),
+            bounce=single_totals.get((camp_val, "Bounce"), 0),
+            complaint=single_totals.get((camp_val, "Complaint"), 0),
+            reject=single_totals.get((camp_val, "Reject"), 0),
         )
         rates = _calculate_rates(
             metrics.send,
@@ -261,6 +509,7 @@ def _fetch_metrics_sync(
             metrics=metrics,
             rates=rates,
             breakdown=[],
+            timeseries=_serialize_timeseries(buckets, single_buckets, is_hourly=is_hourly),
         )
 
     # Overall Mode: Aggregate across all discovered campaigns
@@ -274,67 +523,27 @@ def _fetch_metrics_sync(
         if default_val:
             campaign_list = [default_val]
 
-    batched_counts: dict[tuple[str, str], int] | None = None
-    if campaign_list and hasattr(client, "get_metric_data"):
-        try:
-            queries = []
-            id_to_pair: dict[str, tuple[str, str]] = {}
-            for c_idx, c in enumerate(campaign_list):
-                for m_idx, m in enumerate(_METRICS):
-                    qid = f"s_{c_idx}_{m_idx}"
-                    id_to_pair[qid] = (c, m)
-                    queries.append(
-                        {
-                            "Id": qid,
-                            "MetricStat": {
-                                "Metric": {
-                                    "Namespace": "AWS/SES",
-                                    "MetricName": m,
-                                    "Dimensions": [{"Name": "campaign", "Value": c}],
-                                },
-                                "Period": period,
-                                "Stat": "Sum",
-                            },
-                            "ReturnData": True,
-                        }
-                    )
-            batched_counts = {}
-            for offset in range(0, len(queries), 500):
-                paginator = client.get_paginator("get_metric_data")
-                for page in paginator.paginate(
-                    MetricDataQueries=queries[offset : offset + 500],
-                    StartTime=start_utc,
-                    EndTime=now_utc,
-                ):
-                    for res in page.get("MetricDataResults", []):
-                        pair = id_to_pair.get(res.get("Id", ""))
-                        if pair:
-                            batched_counts[pair] = batched_counts.get(pair, 0) + round(
-                                sum(res.get("Values", []))
-                            )
-        except Exception:
-            batched_counts = None
+    batched_counts, overall_buckets = _query_dimensions_telemetry(
+        client,
+        "campaign",
+        campaign_list,
+        query_start,
+        query_end,
+        period,
+        buckets,
+        is_hourly=is_hourly,
+    )
 
     for c in campaign_list:
-        if batched_counts is not None:
-            c_send = batched_counts.get((c, "Send"), 0)
-            c_deliv = batched_counts.get((c, "Delivery"), 0)
-            c_open = batched_counts.get((c, "Open"), 0)
-            c_click = batched_counts.get((c, "Click"), 0)
-            c_bounce = batched_counts.get((c, "Bounce"), 0)
-            c_comp = batched_counts.get((c, "Complaint"), 0)
-            c_rej = batched_counts.get((c, "Reject"), 0)
-        else:
-            dims = [{"Name": "campaign", "Value": c}]
-            c_send = _query_metric_sum(client, "Send", dims, start_utc, now_utc, period)
-            c_deliv = _query_metric_sum(client, "Delivery", dims, start_utc, now_utc, period)
-            c_open = _query_metric_sum(client, "Open", dims, start_utc, now_utc, period)
-            c_click = _query_metric_sum(client, "Click", dims, start_utc, now_utc, period)
-            c_bounce = _query_metric_sum(client, "Bounce", dims, start_utc, now_utc, period)
-            c_comp = _query_metric_sum(client, "Complaint", dims, start_utc, now_utc, period)
-            c_rej = _query_metric_sum(client, "Reject", dims, start_utc, now_utc, period)
+        c_send = batched_counts.get((c, "Send"), 0)
+        c_deliv = batched_counts.get((c, "Delivery"), 0)
+        c_open = batched_counts.get((c, "Open"), 0)
+        c_click = batched_counts.get((c, "Click"), 0)
+        c_bounce = batched_counts.get((c, "Bounce"), 0)
+        c_comp = batched_counts.get((c, "Complaint"), 0)
+        c_rej = batched_counts.get((c, "Reject"), 0)
 
-        c_open_rate = round((min(c_open, c_deliv) / c_deliv) * 100, 1) if c_deliv > 0 else 0.0
+        c_rates = _calculate_rates(c_send, c_deliv, c_open, c_click, c_bounce, c_comp)
 
         breakdowns.append(
             SesCampaignBreakdown(
@@ -345,7 +554,10 @@ def _fetch_metrics_sync(
                 clicked=c_click,
                 bounced=c_bounce,
                 complaint=c_comp,
-                openRate=c_open_rate,
+                deliveryRate=c_rates.deliveryRate,
+                openRate=c_rates.openRate,
+                clickRate=c_rates.clickRate,
+                bounceRate=c_rates.bounceRate,
             )
         )
 
@@ -360,20 +572,26 @@ def _fetch_metrics_sync(
     # Fallback to configuration set dimension if campaign breakdown produced 0 sends
     cfg_set = (creds.configuration_set if creds else "").strip()
     if tot_send == 0 and cfg_set:
-        cfg_dims = [{"Name": "ses:configuration-set", "Value": cfg_set}]
-        cfg_send = _query_metric_sum(client, "Send", cfg_dims, start_utc, now_utc, period)
+        cfg_totals, cfg_buckets = _query_dimensions_telemetry(
+            client,
+            "ses:configuration-set",
+            [cfg_set],
+            query_start,
+            query_end,
+            period,
+            buckets,
+            is_hourly=is_hourly,
+        )
+        cfg_send = cfg_totals.get((cfg_set, "Send"), 0)
         if cfg_send > 0:
             tot_send = cfg_send
-            tot_delivery = _query_metric_sum(
-                client, "Delivery", cfg_dims, start_utc, now_utc, period
-            )
-            tot_open = _query_metric_sum(client, "Open", cfg_dims, start_utc, now_utc, period)
-            tot_click = _query_metric_sum(client, "Click", cfg_dims, start_utc, now_utc, period)
-            tot_bounce = _query_metric_sum(client, "Bounce", cfg_dims, start_utc, now_utc, period)
-            tot_complaint = _query_metric_sum(
-                client, "Complaint", cfg_dims, start_utc, now_utc, period
-            )
-            tot_reject = _query_metric_sum(client, "Reject", cfg_dims, start_utc, now_utc, period)
+            tot_delivery = cfg_totals.get((cfg_set, "Delivery"), 0)
+            tot_open = cfg_totals.get((cfg_set, "Open"), 0)
+            tot_click = cfg_totals.get((cfg_set, "Click"), 0)
+            tot_bounce = cfg_totals.get((cfg_set, "Bounce"), 0)
+            tot_complaint = cfg_totals.get((cfg_set, "Complaint"), 0)
+            tot_reject = cfg_totals.get((cfg_set, "Reject"), 0)
+            overall_buckets = cfg_buckets
 
     metrics = SesMetrics(
         send=tot_send,
@@ -401,6 +619,7 @@ def _fetch_metrics_sync(
         metrics=metrics,
         rates=rates,
         breakdown=breakdowns,
+        timeseries=_serialize_timeseries(buckets, overall_buckets, is_hourly=is_hourly),
     )
 
 

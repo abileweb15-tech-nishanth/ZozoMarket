@@ -53,8 +53,8 @@ import {
 } from '@/lib/analytics-export'
 import {
   api,
+  type AnalyticsCampaign,
   type AnalyticsOverview,
-  type EmailCampaign,
   type EmailPerformancePoint,
   type MailSource,
   type SesAnalyticsResponse,
@@ -69,6 +69,29 @@ const LABEL_TO_SOURCE: Record<(typeof SOURCE_LABELS)[number], MailSource> = {
   'Automations only': 'automations',
 }
 
+const BAR_METRIC_OPTIONS = [
+  'Delivery, Open & Click %',
+  'Open & Click %',
+  'Delivery %',
+  'Open %',
+  'Click %',
+  'Email Counts',
+] as const
+
+const SES_TREND_METRIC_OPTIONS = [
+  'Delivery & Engagement',
+  'All CloudWatch Metrics',
+  'Bounces & Complaints',
+] as const
+
+const SES_BAR_VIEW_OPTIONS = [
+  'Campaign Rates (%)',
+  'Campaign Counts',
+  'Event Funnel',
+] as const
+
+const SES_FUNNEL_UNIT_OPTIONS = ['Event Counts', 'Rates (%)'] as const
+
 const TIMEFRAME_OPTIONS = [
   { label: 'Last 24 Hours', value: '24h' },
   { label: 'Last 7 Days', value: '7d' },
@@ -76,30 +99,41 @@ const TIMEFRAME_OPTIONS = [
   { label: 'Last 90 Days', value: '90d' },
 ]
 
-function computeDateRange(label: string): { start: string; end: string; interval: 'day' | 'week' | 'month' } {
+function computeDateRange(label: string): {
+  start: string
+  end: string
+  interval: 'day' | 'week' | 'month'
+  windowDays: number
+} {
   const now = new Date()
   const end = now.toISOString().slice(0, 10)
   const startDate = new Date(now)
   let interval: 'day' | 'week' | 'month' = 'week'
+  let windowDays = 30
 
   if (label === 'Last 7 days') {
     startDate.setDate(startDate.getDate() - 6)
     interval = 'day'
+    windowDays = 7
   } else if (label === 'Last 30 days') {
     startDate.setDate(startDate.getDate() - 29)
     interval = 'day'
+    windowDays = 30
   } else if (label === 'Last 90 days') {
     startDate.setDate(startDate.getDate() - 89)
     interval = 'week'
+    windowDays = 90
   } else if (label === 'This year') {
     startDate.setMonth(0, 1)
     interval = 'month'
+    windowDays = Math.max(1, Math.ceil((now.getTime() - startDate.getTime()) / 86400000) + 1)
   } else {
     startDate.setDate(startDate.getDate() - 29)
-    interval = 'week'
+    interval = 'day'
+    windowDays = 30
   }
 
-  return { start: startDate.toISOString().slice(0, 10), end, interval }
+  return { start: startDate.toISOString().slice(0, 10), end, interval, windowDays }
 }
 
 export default function EmailAnalyticsPage() {
@@ -109,14 +143,14 @@ export default function EmailAnalyticsPage() {
   const mailSource: MailSource = LABEL_TO_SOURCE[sourceLabel]
   const [overview, setOverview] = useState<AnalyticsOverview | null>(null)
   const [emailPerformance, setEmailPerformance] = useState<EmailPerformancePoint[]>([])
-  const [campaigns, setCampaigns] = useState<EmailCampaign[]>([])
+  const [campaigns, setCampaigns] = useState<AnalyticsCampaign[]>([])
   const [loadingAnalytics, setLoadingAnalytics] = useState<boolean>(true)
   const [selectedCampaignId, setSelectedCampaignId] = useState<string>('all')
   const [trendInterval, setTrendInterval] = useState<'day' | 'week' | 'month'>('day')
   const [trendMetric, setTrendMetric] = useState<string>('All Metrics')
   const [barCampaignId, setBarCampaignId] = useState<string>('all')
   const [barTypeFilter, setBarTypeFilter] = useState<string>('All Types')
-  const [barMetricFilter, setBarMetricFilter] = useState<string>('Open & Click %')
+  const [barMetricFilter, setBarMetricFilter] = useState<string>('Delivery, Open & Click %')
   const [analyticsError, setAnalyticsError] = useState<string | null>(null)
   const [reloadNonce, setReloadNonce] = useState(0)
 
@@ -127,6 +161,18 @@ export default function EmailAnalyticsPage() {
   const [sesData, setSesData] = useState<SesAnalyticsResponse | null>(null)
   const [loadingSes, setLoadingSes] = useState<boolean>(true)
   const [sesError, setSesError] = useState<string | null>(null)
+  const [sesTrendMetric, setSesTrendMetric] = useState<string>('Delivery & Engagement')
+  const [sesBarView, setSesBarView] = useState<string>('Campaign Rates (%)')
+  const [sesFunnelUnit, setSesFunnelUnit] = useState<string>('Event Counts')
+
+  const activeDateRange = useMemo(() => computeDateRange(range), [range])
+  const effectiveTrendInterval: 'day' | 'week' | 'month' =
+    activeDateRange.windowDays > 186 && trendInterval === 'day' ? 'week' : trendInterval
+
+  const handleRangeChange = useCallback((nextRange: string) => {
+    setRange(nextRange)
+    setTrendInterval(computeDateRange(nextRange).interval)
+  }, [])
 
   // Fetch CloudWatch SES Metrics (only when AWS SES CloudWatch tab is active, with SWR caching)
   const loadSesMetrics = useCallback(async (camp: string, tf: string, force = false) => {
@@ -169,13 +215,13 @@ export default function EmailAnalyticsPage() {
   useEffect(() => {
     let active = true
     const force = reloadNonce > 0
-    const { start, end } = computeDateRange(range)
+    const { start, end } = activeDateRange
     const ovKey = `analytics:overview:${start}:${end}:${mailSource}`
-    const perfKey = `analytics:perf:${trendInterval}:${start}:${end}:${selectedCampaignId}:${mailSource}`
-    const campKey = 'dashboard:analytics-campaigns'
+    const perfKey = `analytics:perf:${effectiveTrendInterval}:${start}:${end}:${selectedCampaignId}:${mailSource}`
+    const campKey = `analytics:campaigns:${start}:${end}`
     const warmOv = peekCache<AnalyticsOverview>(ovKey)
     const warmPerf = peekCache<EmailPerformancePoint[]>(perfKey)
-    const warmCamps = peekCache<EmailCampaign[]>(campKey)
+    const warmCamps = peekCache<AnalyticsCampaign[]>(campKey)
 
     if (warmOv && warmPerf && warmCamps && !force) {
       setOverview(warmOv)
@@ -193,7 +239,7 @@ export default function EmailAnalyticsPage() {
         perfKey,
         () =>
           api.analytics.getEmailPerformance(
-            trendInterval,
+            effectiveTrendInterval,
             start,
             end,
             selectedCampaignId,
@@ -202,7 +248,7 @@ export default function EmailAnalyticsPage() {
           ),
         { force },
       ),
-      cachedFetch(campKey, () => api.analytics.getCampaigns(), { force }),
+      cachedFetch(campKey, () => api.analytics.getCampaigns(50, start, end, force), { force }),
     ])
       .then(([ov, perf, camps]) => {
         if (!active) return
@@ -220,10 +266,13 @@ export default function EmailAnalyticsPage() {
     return () => {
       active = false
     }
-  }, [range, mailSource, trendInterval, selectedCampaignId, reloadNonce])
+  }, [activeDateRange, mailSource, effectiveTrendInterval, selectedCampaignId, reloadNonce])
 
   const allComparisonCampaigns = useMemo(
-    () => campaigns.filter((c) => c.status === 'Sent' || c.open !== null),
+    () =>
+      campaigns.filter(
+        (c) => c.status === 'Sent' || c.delivery !== null || c.open !== null || (c.sent ?? 0) > 0,
+      ),
     [campaigns],
   )
 
@@ -252,22 +301,47 @@ export default function EmailAnalyticsPage() {
     [trendMetric],
   )
 
-  const barSeries = useMemo(
-    () => [
-      ...(barMetricFilter === 'Open & Click %' || barMetricFilter === 'Open %'
+  const barSeries = useMemo(() => {
+    if (barMetricFilter === 'Email Counts') {
+      return [
+        { key: 'deliveredCount', label: 'Delivered', color: C.green },
+        { key: 'opensCount', label: 'Opens', color: C.primary },
+        { key: 'clicksCount', label: 'Clicks', color: C.indigo },
+      ]
+    }
+    return [
+      ...(barMetricFilter === 'Delivery, Open & Click %' || barMetricFilter === 'Delivery %'
+        ? [{ key: 'delivery', label: 'Delivery %', color: C.green }]
+        : []),
+      ...(barMetricFilter === 'Delivery, Open & Click %' ||
+      barMetricFilter === 'Open & Click %' ||
+      barMetricFilter === 'Open %'
         ? [{ key: 'open', label: 'Open %', color: C.primary }]
         : []),
-      ...(barMetricFilter === 'Open & Click %' || barMetricFilter === 'Click %'
+      ...(barMetricFilter === 'Delivery, Open & Click %' ||
+      barMetricFilter === 'Open & Click %' ||
+      barMetricFilter === 'Click %'
         ? [{ key: 'click', label: 'Click %', color: C.indigo }]
         : []),
-    ],
-    [barMetricFilter],
+    ]
+  }, [barMetricFilter])
+
+  const campaignBarData = useMemo(
+    () =>
+      displayCampaigns.map((c) => ({
+        name: c.name.split(' ').slice(0, 2).join(' '),
+        delivery: c.delivery ?? 0,
+        open: c.open ?? 0,
+        click: c.click ?? 0,
+        deliveredCount: c.delivered ?? 0,
+        opensCount: c.opens ?? 0,
+        clicksCount: c.clicks ?? 0,
+      })),
+    [displayCampaigns],
   )
 
-  const displayBreakdown = useMemo(
-    () => sesData?.breakdown ?? [],
-    [sesData],
-  )
+  const displayBreakdown = useMemo(() => sesData?.breakdown ?? [], [sesData])
+  const sesTimeseries = useMemo(() => sesData?.timeseries ?? [], [sesData])
 
   const displayMetrics = useMemo(() => ({
     metrics: sesData?.metrics ?? {
@@ -290,6 +364,102 @@ export default function EmailAnalyticsPage() {
 
   const selectedTfLabel = TIMEFRAME_OPTIONS.find((t) => t.value === timeframe)?.label || timeframe
   const isOverall = campaign === 'all' || !campaign
+
+  const sesTrendSeries = useMemo(() => {
+    if (sesTrendMetric === 'Bounces & Complaints') {
+      return [
+        { key: 'bounced', label: 'Bounced', color: C.warning },
+        { key: 'complaint', label: 'Complaints', color: C.destructive },
+      ]
+    }
+    const base = [
+      { key: 'sent', label: 'Sent', color: C.gray },
+      { key: 'delivered', label: 'Delivered', color: C.green },
+      { key: 'opened', label: 'Opened', color: C.primary },
+      { key: 'clicked', label: 'Clicked', color: C.indigo },
+    ]
+    if (sesTrendMetric === 'All CloudWatch Metrics') {
+      return [
+        ...base,
+        { key: 'bounced', label: 'Bounced', color: C.warning },
+        { key: 'complaint', label: 'Complaints', color: C.destructive },
+      ]
+    }
+    return base
+  }, [sesTrendMetric])
+
+  const hasSesBreakdownActivity = useMemo(
+    () =>
+      isOverall &&
+      displayBreakdown.some(
+        (r) =>
+          r.sent > 0 ||
+          r.delivered > 0 ||
+          r.opened > 0 ||
+          r.clicked > 0 ||
+          r.bounced > 0 ||
+          r.complaint > 0,
+      ),
+    [isOverall, displayBreakdown],
+  )
+
+  const sesBreakdownBarData = useMemo(
+    () =>
+      displayBreakdown.map((row) => ({
+        name: row.campaign,
+        deliveryRate: row.deliveryRate ?? 0,
+        openRate: row.openRate ?? 0,
+        clickRate: row.clickRate ?? 0,
+        bounceRate: row.bounceRate ?? 0,
+        sent: row.sent,
+        delivered: row.delivered,
+        opened: row.opened,
+        clicked: row.clicked,
+        bounced: row.bounced,
+      })),
+    [displayBreakdown],
+  )
+
+  const sesBreakdownBarSeries = useMemo(
+    () =>
+      sesBarView === 'Campaign Counts'
+        ? [
+            { key: 'sent', label: 'Sent', color: C.gray },
+            { key: 'delivered', label: 'Delivered', color: C.green },
+            { key: 'opened', label: 'Opened', color: C.primary },
+            { key: 'clicked', label: 'Clicked', color: C.indigo },
+            { key: 'bounced', label: 'Bounced', color: C.warning },
+          ]
+        : [
+            { key: 'deliveryRate', label: 'Delivery %', color: C.green },
+            { key: 'openRate', label: 'Open %', color: C.primary },
+            { key: 'clickRate', label: 'Click %', color: C.indigo },
+            { key: 'bounceRate', label: 'Bounce %', color: C.warning },
+          ],
+    [sesBarView],
+  )
+
+  const sesFunnelBarData = useMemo(() => {
+    const m = displayMetrics.metrics
+    const r = displayMetrics.rates
+    if (sesFunnelUnit === 'Rates (%)') {
+      return [
+        { metric: 'Delivery %', value: r.deliveryRate },
+        { metric: 'Open %', value: r.openRate },
+        { metric: 'Click %', value: r.clickRate },
+        { metric: 'Bounce %', value: r.bounceRate },
+        { metric: 'Spam %', value: r.complaintRate },
+      ]
+    }
+    return [
+      { metric: 'Sent', value: m.send },
+      { metric: 'Delivered', value: m.delivery },
+      { metric: 'Opened', value: m.open },
+      { metric: 'Clicked', value: m.click },
+      { metric: 'Bounced', value: m.bounce },
+      { metric: 'Complaints', value: m.complaint },
+    ]
+  }, [displayMetrics, sesFunnelUnit])
 
   // Build comprehensive export payload from active view and data
   const getExportPayload = (): AnalyticsExportPayload => {
@@ -344,20 +514,23 @@ export default function EmailAnalyticsPage() {
       title: isSes ? 'AWS SES Campaign Tracking & Analytics' : 'Email Analytics',
       subtitle: isSes
         ? 'Real-time Amazon SES CloudWatch metrics, dynamic campaign tags, deliverability, and engagement rates.'
-        : 'Delivery, open rates, and click engagement across your campaigns.',
-      range: isSes ? selectedTfLabel : range,
+        : `Delivery, open rates, and click engagement across your workspace (${sourceLabel}).`,
+      range: isSes ? `${selectedTfLabel} (${isOverall ? 'All Campaigns' : campaign})` : range,
       activeTab,
       generatedAt,
       kpis: kpiItems,
-      performance: emailPerformance,
-      campaigns: displayCampaigns.map((c) => ({
-        name: c.name,
-        audience: c.audience,
-        delivery: c.delivery,
-        open: c.open,
-        click: c.click,
-      })),
-      sesBreakdown: displayBreakdown,
+      performance: isSes ? [] : emailPerformance,
+      campaigns: isSes
+        ? []
+        : displayCampaigns.map((c) => ({
+            name: c.name,
+            audience: c.audience,
+            delivery: c.delivery,
+            open: c.open,
+            click: c.click,
+          })),
+      sesBreakdown: isSes ? displayBreakdown : undefined,
+      sesTimeseries: isSes ? sesTimeseries : undefined,
     }
   }
 
@@ -466,7 +639,7 @@ export default function EmailAnalyticsPage() {
                 <NativeSelect
                   label="Date range"
                   value={range}
-                  onChange={setRange}
+                  onChange={handleRangeChange}
                   options={['Last 7 days', 'Last 30 days', 'Last 90 days', 'This year']}
                 />
               </>
@@ -560,36 +733,41 @@ export default function EmailAnalyticsPage() {
             {loadingAnalytics ? (
               <>
                 <PanelChartSkeleton title="Email performance trend" description={range} />
-                <PanelChartSkeleton title="Campaign comparison" description="Open vs click rate (%)" />
+                <PanelChartSkeleton
+                  title={mailSource === 'automations' ? 'Automation performance by period' : 'Campaign comparison'}
+                  description={mailSource === 'automations' ? range : barMetricFilter}
+                />
               </>
             ) : (
               <>
                 <Panel
                   title="Email performance trend"
-                  description={`${range} · ${trendMetric}`}
+                  description={`${range} · ${sourceLabel} · ${trendMetric}`}
                   actions={
                     <div className="flex flex-wrap items-center gap-1.5">
                       <NativeSelect
                         size="sm"
                         label="Filter trend interval"
-                        value={trendInterval}
+                        value={effectiveTrendInterval}
                         onChange={(v) => setTrendInterval(v as 'day' | 'week' | 'month')}
                         options={[
-                          { label: 'Daily', value: 'day' },
+                          ...(activeDateRange.windowDays <= 186 ? [{ label: 'Daily', value: 'day' }] : []),
                           { label: 'Weekly', value: 'week' },
                           { label: 'Monthly', value: 'month' },
                         ]}
                       />
-                      <NativeSelect
-                        size="sm"
-                        label="Filter trend by campaign"
-                        value={selectedCampaignId}
-                        onChange={setSelectedCampaignId}
-                        options={[
-                          { label: 'All campaigns', value: 'all' },
-                          ...allComparisonCampaigns.map((c) => ({ label: c.name, value: c.id })),
-                        ]}
-                      />
+                      {mailSource !== 'automations' && (
+                        <NativeSelect
+                          size="sm"
+                          label="Filter trend by campaign"
+                          value={selectedCampaignId}
+                          onChange={setSelectedCampaignId}
+                          options={[
+                            { label: 'All campaigns', value: 'all' },
+                            ...allComparisonCampaigns.map((c) => ({ label: c.name, value: c.id })),
+                          ]}
+                        />
+                      )}
                       <NativeSelect
                         size="sm"
                         label="Filter trend metric"
@@ -608,48 +786,68 @@ export default function EmailAnalyticsPage() {
                   />
                 </Panel>
 
-                <Panel
-                  title="Campaign comparison"
-                  description="Open vs click rate (%)"
-                  actions={
-                    <div className="flex flex-wrap items-center gap-1.5">
+                {mailSource === 'automations' ? (
+                  <Panel
+                    title="Automation performance by period"
+                    description={`${range} · Delivered, opens, and clicks from automations`}
+                    actions={
                       <NativeSelect
                         size="sm"
-                        label="Filter comparison campaign"
-                        value={barCampaignId}
-                        onChange={setBarCampaignId}
-                        options={[
-                          { label: 'All campaigns', value: 'all' },
-                          ...allComparisonCampaigns.map((c) => ({ label: c.name, value: c.id })),
-                        ]}
+                        label="Filter automation bar metric"
+                        value={trendMetric}
+                        onChange={setTrendMetric}
+                        options={['All Metrics', 'Delivered', 'Opens', 'Clicks']}
                       />
-                      <NativeSelect
-                        size="sm"
-                        label="Filter campaign type"
-                        value={barTypeFilter}
-                        onChange={setBarTypeFilter}
-                        options={['All Types', 'Newsletter', 'Promotional', 'Automated', 'Announcement']}
-                      />
-                      <NativeSelect
-                        size="sm"
-                        label="Filter comparison metric"
-                        value={barMetricFilter}
-                        onChange={setBarMetricFilter}
-                        options={['Open & Click %', 'Open %', 'Click %']}
-                      />
-                    </div>
-                  }
-                >
-                  <BarsChart
-                    data={displayCampaigns.map((c) => ({
-                      name: c.name.split(' ').slice(0, 2).join(' '),
-                      open: c.open ?? 0,
-                      click: c.click ?? 0,
-                    }))}
-                    x="name"
-                    series={barSeries}
-                  />
-                </Panel>
+                    }
+                  >
+                    <BarsChart data={emailPerformance} x="week" series={trendSeries} />
+                  </Panel>
+                ) : (
+                  <Panel
+                    title="Campaign comparison"
+                    description={`${range} · ${barMetricFilter}`}
+                    actions={
+                      <div className="flex flex-wrap items-center gap-1.5">
+                        <NativeSelect
+                          size="sm"
+                          label="Filter comparison campaign"
+                          value={barCampaignId}
+                          onChange={setBarCampaignId}
+                          options={[
+                            { label: 'All campaigns', value: 'all' },
+                            ...allComparisonCampaigns.map((c) => ({ label: c.name, value: c.id })),
+                          ]}
+                        />
+                        <NativeSelect
+                          size="sm"
+                          label="Filter campaign type"
+                          value={barTypeFilter}
+                          onChange={setBarTypeFilter}
+                          options={['All Types', 'Newsletter', 'Promotional', 'Automated', 'Announcement']}
+                        />
+                        <NativeSelect
+                          size="sm"
+                          label="Filter comparison metric"
+                          value={barMetricFilter}
+                          onChange={setBarMetricFilter}
+                          options={BAR_METRIC_OPTIONS}
+                        />
+                      </div>
+                    }
+                  >
+                    {campaignBarData.length === 0 ? (
+                      <div className="flex h-[240px] flex-col items-center justify-center text-center text-sm text-muted-foreground">
+                        <MailCheck className="mb-2 size-6 opacity-50" />
+                        <p className="font-medium text-foreground">No campaign activity in {range.toLowerCase()}</p>
+                        <p className="mt-1 max-w-xs text-xs">
+                          Switch the date range above or send a campaign to compare broadcast metrics here.
+                        </p>
+                      </div>
+                    ) : (
+                      <BarsChart data={campaignBarData} x="name" series={barSeries} />
+                    )}
+                  </Panel>
+                )}
               </>
             )}
           </div>
@@ -657,7 +855,11 @@ export default function EmailAnalyticsPage() {
           {/* Top-performing email campaigns table */}
           <Panel
             title="Top-performing email campaigns"
-            description="Delivery, open rate, and click rate across sent broadcasts"
+            description={
+              mailSource === 'automations'
+                ? `Broadcast campaigns active in ${range.toLowerCase()} (KPIs and charts above are filtered to Automations only)`
+                : `Delivery, open rate, and click rate across broadcasts in ${range.toLowerCase()}`
+            }
             bodyClassName="p-0"
           >
             {loadingAnalytics ? (
@@ -882,6 +1084,122 @@ export default function EmailAnalyticsPage() {
             )}
           </section>
 
+          {/* Filtered View Banner (when viewing a single campaign) */}
+          {!isOverall && (
+            <div className="flex items-center justify-between rounded-xl border border-primary/20 bg-primary/5 px-4 py-3 text-sm">
+              <div className="flex items-center gap-2">
+                <Filter className="size-4 text-primary" />
+                <span>
+                  Currently viewing isolated CloudWatch metrics for campaign: <strong>{campaign}</strong>
+                </span>
+              </div>
+              <Button
+                variant="outline"
+                size="sm"
+                onClick={() => setCampaign('all')}
+                className="text-xs"
+              >
+                Show All Campaigns <ArrowRight className="size-3 ml-1" />
+              </Button>
+            </div>
+          )}
+
+          {/* AWS SES CloudWatch Trend & Bar Charts */}
+          {loadingSes ? (
+            <div className="grid grid-cols-1 gap-6 xl:grid-cols-2">
+              <PanelChartSkeleton
+                title="CloudWatch telemetry trend"
+                description={`${selectedTfLabel} · AWS SES CloudWatch`}
+              />
+              <PanelChartSkeleton
+                title={isOverall ? 'CloudWatch campaign comparison' : `CloudWatch funnel: ${campaign}`}
+                description={`${selectedTfLabel} · AWS SES CloudWatch`}
+              />
+            </div>
+          ) : (
+            <div className="grid grid-cols-1 gap-6 xl:grid-cols-2">
+              <Panel
+                title="CloudWatch telemetry trend"
+                description={`${isOverall ? 'All CloudWatch campaigns' : `Campaign: ${campaign}`} · ${selectedTfLabel} (${timeframe === '24h' ? 'hourly' : 'daily'})`}
+                actions={
+                  <NativeSelect
+                    size="sm"
+                    label="Filter CloudWatch trend metric"
+                    value={sesTrendMetric}
+                    onChange={setSesTrendMetric}
+                    options={SES_TREND_METRIC_OPTIONS}
+                  />
+                }
+              >
+                <TrendChart
+                  data={sesTimeseries}
+                  x="label"
+                  kind="area"
+                  series={sesTrendSeries}
+                />
+              </Panel>
+
+              {hasSesBreakdownActivity && sesBarView !== 'Event Funnel' ? (
+                <Panel
+                  title="CloudWatch campaign comparison"
+                  description={`${selectedTfLabel} · ${sesBarView === 'Campaign Counts' ? 'SES event counts by campaign tag' : 'Deliverability & engagement rates (%)'}`}
+                  actions={
+                    <NativeSelect
+                      size="sm"
+                      label="Filter CloudWatch bar view"
+                      value={sesBarView}
+                      onChange={setSesBarView}
+                      options={SES_BAR_VIEW_OPTIONS}
+                    />
+                  }
+                >
+                  <BarsChart
+                    data={sesBreakdownBarData}
+                    x="name"
+                    series={sesBreakdownBarSeries}
+                  />
+                </Panel>
+              ) : (
+                <Panel
+                  title={isOverall ? 'CloudWatch SES event funnel' : `CloudWatch funnel: ${campaign}`}
+                  description={`${selectedTfLabel} · ${sesFunnelUnit === 'Rates (%)' ? 'CloudWatch delivery, engagement & bounce rates (%)' : 'Total SES events recorded in CloudWatch'}`}
+                  actions={
+                    <div className="flex flex-wrap items-center gap-1.5">
+                      {hasSesBreakdownActivity && (
+                        <NativeSelect
+                          size="sm"
+                          label="Filter CloudWatch bar view"
+                          value={sesBarView}
+                          onChange={setSesBarView}
+                          options={SES_BAR_VIEW_OPTIONS}
+                        />
+                      )}
+                      <NativeSelect
+                        size="sm"
+                        label="Filter CloudWatch funnel unit"
+                        value={sesFunnelUnit}
+                        onChange={setSesFunnelUnit}
+                        options={SES_FUNNEL_UNIT_OPTIONS}
+                      />
+                    </div>
+                  }
+                >
+                  <BarsChart
+                    data={sesFunnelBarData}
+                    x="metric"
+                    series={[
+                      {
+                        key: 'value',
+                        label: sesFunnelUnit === 'Rates (%)' ? 'Rate (%)' : 'CloudWatch Events',
+                        color: C.primary,
+                      },
+                    ]}
+                  />
+                </Panel>
+              )}
+            </div>
+          )}
+
           {/* Per-Campaign SES CloudWatch Breakdown Table */}
           {isOverall && (
             <section aria-labelledby="breakdown-heading">
@@ -896,7 +1214,7 @@ export default function EmailAnalyticsPage() {
                 bodyClassName="p-0"
               >
                 {loadingSes ? (
-                  <TableSkeleton columns={8} rows={4} />
+                  <TableSkeleton columns={10} rows={4} />
                 ) : displayBreakdown.length === 0 ? (
                   <EmptyState
                     icon={Layers}
@@ -908,13 +1226,15 @@ export default function EmailAnalyticsPage() {
                     <table className="w-full">
                       <thead className="border-b border-border bg-muted/60">
                         <tr>
-                          <th scope="col" className={th}>Campaign Name</th>
+                          <th scope="col" className={th}>Campaign Tag</th>
                           <th scope="col" className={thRight}>Sent</th>
                           <th scope="col" className={thRight}>Delivered</th>
                           <th scope="col" className={thRight}>Opened</th>
                           <th scope="col" className={thRight}>Clicked</th>
                           <th scope="col" className={thRight}>Bounced</th>
-                          <th scope="col" className={thRight}>Open Rate %</th>
+                          <th scope="col" className={thRight}>Delivery %</th>
+                          <th scope="col" className={thRight}>Open %</th>
+                          <th scope="col" className={thRight}>Click %</th>
                           <th scope="col" className={thRight}>Actions</th>
                         </tr>
                       </thead>
@@ -933,8 +1253,12 @@ export default function EmailAnalyticsPage() {
                             <td className={tdRight}>{row.clicked.toLocaleString()}</td>
                             <td className={tdRight}>{row.bounced.toLocaleString()}</td>
                             <td className={tdRight}>
+                              <span className="text-success font-medium">{row.deliveryRate ?? 0}%</span>
+                            </td>
+                            <td className={tdRight}>
                               <span className="font-semibold text-foreground">{row.openRate}%</span>
                             </td>
+                            <td className={tdRight}>{row.clickRate ?? 0}%</td>
                             <td className={tdRight}>
                               <Button
                                 variant="ghost"
@@ -958,167 +1282,6 @@ export default function EmailAnalyticsPage() {
               </Panel>
             </section>
           )}
-
-          {/* Filtered View Banner (when viewing a single campaign) */}
-          {!isOverall && (
-            <div className="flex items-center justify-between rounded-xl border border-primary/20 bg-primary/5 px-4 py-3 text-sm">
-              <div className="flex items-center gap-2">
-                <Filter className="size-4 text-primary" />
-                <span>
-                  Currently viewing isolated metrics for campaign: <strong>{campaign}</strong>
-                </span>
-              </div>
-              <Button
-                variant="outline"
-                size="sm"
-                onClick={() => setCampaign('all')}
-                className="text-xs"
-              >
-                Show All Campaigns <ArrowRight className="size-3 ml-1" />
-              </Button>
-            </div>
-          )}
-
-          {/* Performance Charts below */}
-          {loadingAnalytics ? (
-            <div className="grid grid-cols-1 gap-6 xl:grid-cols-2">
-              <PanelChartSkeleton />
-              <PanelChartSkeleton />
-            </div>
-          ) : (
-            <div className="grid grid-cols-1 gap-6 xl:grid-cols-2">
-              <Panel
-                title="Email performance trend"
-                description={`${range} · ${trendMetric}`}
-                actions={
-                  <div className="flex flex-wrap items-center gap-1.5">
-                    <NativeSelect
-                      size="sm"
-                      label="Filter trend interval"
-                      value={trendInterval}
-                      onChange={(v) => setTrendInterval(v as 'day' | 'week' | 'month')}
-                      options={[
-                        { label: 'Daily', value: 'day' },
-                        { label: 'Weekly', value: 'week' },
-                        { label: 'Monthly', value: 'month' },
-                      ]}
-                    />
-                    <NativeSelect
-                      size="sm"
-                      label="Filter trend by campaign"
-                      value={selectedCampaignId}
-                      onChange={setSelectedCampaignId}
-                      options={[
-                        { label: 'All campaigns', value: 'all' },
-                        ...allComparisonCampaigns.map((c) => ({ label: c.name, value: c.id })),
-                      ]}
-                    />
-                    <NativeSelect
-                      size="sm"
-                      label="Filter trend metric"
-                      value={trendMetric}
-                      onChange={setTrendMetric}
-                      options={['All Metrics', 'Delivered', 'Opens', 'Clicks']}
-                    />
-                  </div>
-                }
-              >
-                <TrendChart
-                  data={emailPerformance}
-                  x="week"
-                  kind="line"
-                  series={trendSeries}
-                />
-              </Panel>
-
-              <Panel
-                title="Campaign comparison"
-                description="Open vs click rate (%)"
-                actions={
-                  <div className="flex flex-wrap items-center gap-1.5">
-                    <NativeSelect
-                      size="sm"
-                      label="Filter comparison campaign"
-                      value={barCampaignId}
-                      onChange={setBarCampaignId}
-                      options={[
-                        { label: 'All campaigns', value: 'all' },
-                        ...allComparisonCampaigns.map((c) => ({ label: c.name, value: c.id })),
-                      ]}
-                    />
-                    <NativeSelect
-                      size="sm"
-                      label="Filter campaign type"
-                      value={barTypeFilter}
-                      onChange={setBarTypeFilter}
-                      options={['All Types', 'Newsletter', 'Promotional', 'Automated', 'Announcement']}
-                    />
-                    <NativeSelect
-                      size="sm"
-                      label="Filter comparison metric"
-                      value={barMetricFilter}
-                      onChange={setBarMetricFilter}
-                      options={['Open & Click %', 'Open %', 'Click %']}
-                    />
-                  </div>
-                }
-              >
-                <BarsChart
-                  data={displayCampaigns.map((c) => ({
-                    name: c.name.split(' ').slice(0, 2).join(' '),
-                    open: c.open ?? 0,
-                    click: c.click ?? 0,
-                  }))}
-                  x="name"
-                  series={barSeries}
-                />
-              </Panel>
-            </div>
-          )}
-
-          {/* Top Performing Campaigns Table below */}
-          <Panel
-            title="Top-performing email campaigns"
-            description="Delivery, open rate, and click rate across sent broadcasts"
-            bodyClassName="p-0"
-          >
-            {loadingAnalytics ? (
-              <TableSkeleton columns={5} rows={4} />
-            ) : displayCampaigns.length === 0 ? (
-              <EmptyState
-                icon={MailCheck}
-                title="No sent campaigns yet"
-                description="Send your first campaign to see per-campaign delivery, open, and click rates here."
-              />
-            ) : (
-              <TableWrap>
-                <table className="w-full">
-                  <thead className="border-b border-border bg-muted/60">
-                    <tr>
-                      <th scope="col" className={th}>Campaign Name</th>
-                      <th scope="col" className={th}>Audience</th>
-                      <th scope="col" className={thRight}>Delivery Rate</th>
-                      <th scope="col" className={thRight}>Open Rate</th>
-                      <th scope="col" className={thRight}>Click Rate</th>
-                    </tr>
-                  </thead>
-                  <tbody className="divide-y divide-border">
-                    {displayCampaigns.map((c) => (
-                      <tr key={c.id} className="transition-colors hover:bg-muted/40">
-                        <td className={`${td} font-medium`}>{c.name}</td>
-                        <td className={`${td} text-muted-foreground`}>{c.audience || 'All Subscribers'}</td>
-                        <td className={tdRight}>{c.delivery !== null ? `${c.delivery}%` : '—'}</td>
-                        <td className={tdRight}>
-                          <span className="font-semibold text-foreground">{c.open !== null ? `${c.open}%` : '—'}</span>
-                        </td>
-                        <td className={tdRight}>{c.click !== null ? `${c.click}%` : '—'}</td>
-                      </tr>
-                    ))}
-                  </tbody>
-                </table>
-              </TableWrap>
-            )}
-          </Panel>
         </div>
       )}
     </div>
