@@ -1057,6 +1057,7 @@ export const api = {
     create: (data: {
       name: string
       kind: LeadForm['kind']
+      slug?: string
       tags?: string[]
       title?: string
       successMessage?: string

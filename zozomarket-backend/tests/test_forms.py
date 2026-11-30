@@ -312,3 +312,71 @@ async def test_embed_script_endpoint(client, anon_client):
     await client.patch(f"{BASE}/{form['id']}", json={"status": "Paused"})
     paused_res = await anon_client.get(f"/api/v1/public/forms/{slug}/embed.js")
     assert paused_res.status_code == 404
+
+
+async def test_custom_slug_update_and_cross_workspace_isolation(client, anon_client):
+    form1 = await _live_form(client, fields=[])
+    old_slug = form1["slug"]
+
+    # Rename slug via PATCH /api/v1/forms/{id}
+    renamed = await client.patch(f"{BASE}/{form1['id']}", json={"slug": "vip-summer-waitlist"})
+    assert renamed.status_code == 200
+    assert renamed.json()["data"]["slug"] == "vip-summer-waitlist"
+    assert (await anon_client.get(f"/api/v1/public/forms/{old_slug}")).status_code == 404
+    assert (await anon_client.get("/api/v1/public/forms/vip-summer-waitlist")).status_code == 200
+
+    # Second workspace signs up and creates a form with the same display name
+    other_signup = await anon_client.post(
+        "/api/v1/auth/signup",
+        json={
+            "name": "Second User",
+            "email": "second-owner@example.com",
+            "password": "Password123!",
+            "workspaceName": "Second Brand",
+            "mailingAddress": "99 Broadway",
+            "fromName": "Second Brand",
+            "fromEmail": "hello@secondbrand.example",
+        },
+    )
+    token2 = other_signup.json()["data"]["accessToken"]
+    headers2 = {"Authorization": f"Bearer {token2}"}
+
+    # Explicit collision on custom slug is rejected with 409
+    conflict = await anon_client.post(
+        BASE,
+        json={"name": "VIP Summer Waitlist", "slug": "vip-summer-waitlist"},
+        headers=headers2,
+    )
+    assert conflict.status_code == 409
+
+    # Auto-generated slug from same name succeeds with a distinct slug
+    form2_res = await anon_client.post(
+        BASE,
+        json={"name": "VIP Summer Waitlist"},
+        headers=headers2,
+    )
+    assert form2_res.status_code == 201
+    form2 = form2_res.json()["data"]
+    assert form2["slug"] != "vip-summer-waitlist"
+    assert form2["slug"].startswith("vip-summer-waitlist-")
+    await anon_client.patch(f"{BASE}/{form2['id']}", json={"status": "Live"}, headers=headers2)
+
+    # Customer submits to User 1's form -> stored ONLY in User 1's workspace
+    await anon_client.post(
+        "/api/v1/public/forms/vip-summer-waitlist/submit",
+        json={"email": "customer-one@example.com", "name": "Customer One"},
+    )
+    # Customer submits to User 2's form -> stored ONLY in User 2's workspace
+    await anon_client.post(
+        f"/api/v1/public/forms/{form2['slug']}/submit",
+        json={"email": "customer-two@example.com", "name": "Customer Two"},
+    )
+
+    ws1_contacts = [c["email"] for c in (await client.get("/api/v1/contacts")).json()["data"]]
+    ws2_contacts = [
+        c["email"]
+        for c in (await anon_client.get("/api/v1/contacts", headers=headers2)).json()["data"]
+    ]
+    assert ws1_contacts == ["customer-one@example.com"]
+    assert ws2_contacts == ["customer-two@example.com"]
+

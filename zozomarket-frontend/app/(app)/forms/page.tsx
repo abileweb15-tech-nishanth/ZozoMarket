@@ -44,6 +44,14 @@ import {
   thRight,
 } from '@/components/app/shared'
 import { Button } from '@/components/ui/button'
+import {
+  Dialog,
+  DialogContent,
+  DialogDescription,
+  DialogFooter,
+  DialogHeader,
+  DialogTitle,
+} from '@/components/ui/dialog'
 import { Input } from '@/components/ui/input'
 import { Label } from '@/components/ui/label'
 import { Textarea } from '@/components/ui/textarea'
@@ -96,6 +104,23 @@ function visitorLink(slug: string) {
   return `${window.location.origin}/f/${slug}`
 }
 
+function slugifyText(value: string) {
+  return value
+    .toLowerCase()
+    .replace(/[^a-z0-9]+/g, '-')
+    .replace(/^-+|-+$/g, '')
+    .slice(0, 100)
+}
+
+function sanitizeSlugDraft(value: string) {
+  return value
+    .toLowerCase()
+    .replace(/[^a-z0-9-]+/g, '-')
+    .replace(/-{2,}/g, '-')
+    .replace(/^-+/, '')
+    .slice(0, 100)
+}
+
 function fieldKey(label: string) {
   const words = label.replace(/[^A-Za-z0-9]+/g, ' ').trim().split(/\s+/).filter(Boolean)
   const name = words
@@ -125,8 +150,14 @@ function FormsPageContent() {
   const [previewDevice, setPreviewDevice] = useState<'desktop' | 'mobile'>('desktop')
   const [saving, setSaving] = useState(false)
   const [creating, setCreating] = useState(false)
+  const [createDialogOpen, setCreateDialogOpen] = useState(false)
+  const [createName, setCreateName] = useState('')
+  const [createKind, setCreateKind] = useState<'Signup Forms' | 'Embedded Forms' | 'Popup Forms'>('Signup Forms')
+  const [createCustomSlug, setCreateCustomSlug] = useState('')
+  const [createSlugTouched, setCreateSlugTouched] = useState(false)
 
   const [name, setName] = useState('')
+  const [slug, setSlug] = useState('')
   const [formKind, setFormKind] = useState<'Signup Forms' | 'Embedded Forms' | 'Popup Forms'>('Signup Forms')
   const [title, setTitle] = useState('')
   const [description, setDescription] = useState('')
@@ -154,6 +185,7 @@ function FormsPageContent() {
     if (!form?.id) return
     setSelectedId(form.id)
     setName(form.name)
+    setSlug(form.slug)
     setFormKind(form.kind === 'Landing Pages' ? 'Signup Forms' : form.kind)
     setTitle(form.title || form.name)
     setDescription(form.description || '')
@@ -271,6 +303,12 @@ function FormsPageContent() {
 
   const saveChanges = async (nextStatus?: LeadForm['status']) => {
     if (!selected) return
+    const cleanSlug = slug.replace(/^-+|-+$/g, '')
+    if (!cleanSlug || !/^[a-z0-9]+(?:-[a-z0-9]+)*$/.test(cleanSlug)) {
+      toast.error('URL slug must contain lowercase letters, numbers, and hyphens.')
+      setBuilderTab('settings')
+      return
+    }
     const invalidChoice = fields.find(
       (f) => (f.type === 'select' || f.type === 'radio') && !(f.options ?? []).filter((o) => o.trim()).length,
     )
@@ -299,6 +337,7 @@ function FormsPageContent() {
 
       const saved = await api.forms.update(selected.id, {
         name: name.trim() || selected.name,
+        ...(cleanSlug !== selected.slug ? { slug: cleanSlug } : {}),
         kind: formKind,
         title,
         description,
@@ -321,7 +360,11 @@ function FormsPageContent() {
       )
     } catch (error) {
       console.error('[Forms] saveChanges failed:', error)
-      toast.error(error instanceof Error ? error.message : 'Could not save the form')
+      const message = error instanceof Error ? error.message : 'Could not save the form'
+      if (message.toLowerCase().includes('slug')) {
+        setBuilderTab('settings')
+      }
+      toast.error(message)
     } finally {
       setSaving(false)
     }
@@ -352,26 +395,47 @@ function FormsPageContent() {
     }
   }
 
-  const createNewForm = async () => {
+  const openCreateDialog = () => {
+    const targetKind = kindFilter === 'All Forms' ? 'Signup Forms' : kindFilter
+    setCreateKind(targetKind)
+    setCreateName('')
+    setCreateCustomSlug('')
+    setCreateSlugTouched(false)
+    setCreateDialogOpen(true)
+  }
+
+  const createNewForm = async (event?: FormEvent) => {
+    event?.preventDefault()
     if (creating) return
+    const trimmedName = createName.trim()
+    if (!trimmedName) {
+      toast.error('Please enter a name for your form.')
+      return
+    }
+    const explicitSlug = createSlugTouched ? createCustomSlug.replace(/^-+|-+$/g, '') : ''
+    if (createSlugTouched && (!explicitSlug || !/^[a-z0-9]+(?:-[a-z0-9]+)*$/.test(explicitSlug))) {
+      toast.error('Custom URL slug must use lowercase letters, numbers, and hyphens.')
+      return
+    }
+
     setCreating(true)
     try {
-      const targetKind = kindFilter === 'All Forms' ? 'Signup Forms' : kindFilter
-      const createdName = `New ${targetKind.replace(/s$/, '')}`
       const created = await api.forms.create({
-        name: createdName,
-        kind: targetKind,
-        tags: [createdName],
-        title: createdName,
+        name: trimmedName,
+        kind: createKind,
+        ...(explicitSlug ? { slug: explicitSlug } : {}),
+        tags: [trimmedName],
+        title: trimmedName,
         successMessage: 'Thanks for subscribing!',
         design: DEFAULT_FORM_DESIGN,
       })
       if (!created?.id) {
         throw new Error('Could not create the form: empty response from server.')
       }
+      setCreateDialogOpen(false)
       setItems((rows) => [created, ...rows.filter(Boolean)])
       openForm(created)
-      toast.success(`${created.name} created as a draft`)
+      toast.success(`${created.name} created at /f/${created.slug}`)
     } catch (error) {
       console.error('[Forms] createNewForm failed:', error)
       toast.error(error instanceof Error ? error.message : 'Could not create the form')
@@ -400,6 +464,17 @@ function FormsPageContent() {
               className="h-8 w-48 sm:w-64 font-semibold"
             />
             <StatusBadge status={selected.status} />
+            <button
+              type="button"
+              onClick={() => {
+                setViewMode('builder')
+                setBuilderTab('settings')
+              }}
+              title="Click to customize public URL slug in Settings"
+              className="hidden sm:inline-flex items-center gap-1 rounded-md border border-border bg-muted/50 px-2 py-1 font-mono text-[11px] text-muted-foreground transition-colors hover:bg-muted hover:text-foreground"
+            >
+              /f/{selected.slug}
+            </button>
           </div>
 
           <div className="flex flex-wrap items-center gap-2">
@@ -892,12 +967,66 @@ function FormsPageContent() {
 
                 {builderTab === 'settings' && (
                   <div className="flex flex-col gap-4">
-                    <NativeSelect
-                      label="Form type"
-                      value={formKind}
-                      onChange={(value) => setFormKind(value as 'Signup Forms' | 'Embedded Forms' | 'Popup Forms')}
-                      options={[...formTypes]}
-                    />
+                    <div className="flex flex-col gap-1.5">
+                      <div className="flex items-center justify-between">
+                        <Label htmlFor="f-slug" className="text-xs">Public URL slug</Label>
+                        <button
+                          type="button"
+                          onClick={() => {
+                            const generated = slugifyText(name)
+                            if (generated) setSlug(generated)
+                          }}
+                          className="text-[11px] font-medium text-primary hover:underline"
+                        >
+                          Match form name
+                        </button>
+                      </div>
+                      <div className="flex items-center gap-1.5">
+                        <div className="flex flex-1 items-center overflow-hidden rounded-lg border border-input bg-background focus-within:border-ring focus-within:ring-3 focus-within:ring-ring/50">
+                          <span className="border-r border-border bg-muted/60 px-2.5 py-2 font-mono text-xs text-muted-foreground select-none">
+                            /f/
+                          </span>
+                          <input
+                            id="f-slug"
+                            value={slug}
+                            onChange={(e) => setSlug(sanitizeSlugDraft(e.target.value))}
+                            placeholder="summer-vip-waitlist"
+                            className="h-9 w-full bg-transparent px-2.5 font-mono text-xs text-foreground focus:outline-none"
+                          />
+                        </div>
+                        <Button
+                          type="button"
+                          variant="outline"
+                          size="sm"
+                          title="Copy public link"
+                          onClick={() =>
+                            void navigator.clipboard
+                              .writeText(visitorLink(slug.replace(/^-+|-+$/g, '') || selected.slug))
+                              .then(() => toast.success('Public link copied'))
+                          }
+                        >
+                          <Copy className="size-3.5" />
+                        </Button>
+                      </div>
+                      <p className="text-[11px] text-muted-foreground">
+                        Unique across ZozoMarket. All signups on this URL are stored strictly in your workspace.
+                      </p>
+                      {selected.status === 'Live' && slug.replace(/^-+|-+$/g, '') !== selected.slug && (
+                        <p className="rounded-lg border border-amber-500/30 bg-amber-500/10 px-2.5 py-2 text-[11px] text-amber-800 dark:text-amber-300">
+                          Changing a live form&apos;s slug updates its <span className="font-mono">/f/...</span> URL and embed snippet. Remember to update any code already pasted on your website after saving.
+                        </p>
+                      )}
+                    </div>
+
+                    <div className="flex flex-col gap-1.5">
+                      <Label className="text-xs">Form type</Label>
+                      <NativeSelect
+                        label="Form type"
+                        value={formKind}
+                        onChange={(value) => setFormKind(value as 'Signup Forms' | 'Embedded Forms' | 'Popup Forms')}
+                        options={[...formTypes]}
+                      />
+                    </div>
 
                     {formKind === 'Popup Forms' && (
                       <div className="grid grid-cols-2 gap-3 rounded-lg border border-border bg-muted/30 p-3">
@@ -1199,8 +1328,8 @@ function FormsPageContent() {
         title="Forms & Landing Pages"
         description="Build embeddable signup forms for WordPress and any website. Signups save directly to Contacts."
         actions={
-          <Button id="create-form-btn" type="button" disabled={creating} onClick={() => void createNewForm()}>
-            <Plus /> {creating ? 'Creating…' : 'Create Form'}
+          <Button id="create-form-btn" type="button" disabled={creating} onClick={openCreateDialog}>
+            <Plus /> Create Form
           </Button>
         }
       />
@@ -1275,6 +1404,99 @@ function FormsPageContent() {
           )}
         </TableWrap>
       )}
+
+      <Dialog open={createDialogOpen} onOpenChange={setCreateDialogOpen}>
+        <DialogContent className="sm:max-w-md">
+          <form onSubmit={(e) => void createNewForm(e)} className="flex flex-col gap-4">
+            <DialogHeader>
+              <DialogTitle>Create a Form or Landing Page</DialogTitle>
+              <DialogDescription>
+                Give your form a clear name to generate its dedicated hosted link and website embed snippet.
+              </DialogDescription>
+            </DialogHeader>
+
+            <div className="flex flex-col gap-3.5">
+              <div className="flex flex-col gap-1.5">
+                <Label htmlFor="create-form-name" className="text-xs font-medium">
+                  Form name
+                </Label>
+                <Input
+                  id="create-form-name"
+                  autoFocus
+                  placeholder="e.g. Weekly Newsletter or VIP Launch Waitlist"
+                  value={createName}
+                  onChange={(e) => {
+                    const next = e.target.value
+                    setCreateName(next)
+                    if (!createSlugTouched) {
+                      setCreateCustomSlug(slugifyText(next))
+                    }
+                  }}
+                />
+              </div>
+
+              <div className="flex flex-col gap-1.5">
+                <Label className="text-xs font-medium">Form type</Label>
+                <NativeSelect
+                  label="Form type"
+                  value={createKind}
+                  onChange={(value) => setCreateKind(value as 'Signup Forms' | 'Embedded Forms' | 'Popup Forms')}
+                  options={[...formTypes]}
+                />
+              </div>
+
+              <div className="flex flex-col gap-1.5">
+                <div className="flex items-center justify-between">
+                  <Label htmlFor="create-form-slug" className="text-xs font-medium">
+                    Public URL slug {createSlugTouched ? '(custom)' : '(auto-generated)'}
+                  </Label>
+                  {createSlugTouched && (
+                    <button
+                      type="button"
+                      onClick={() => {
+                        setCreateSlugTouched(false)
+                        setCreateCustomSlug(slugifyText(createName))
+                      }}
+                      className="text-[11px] font-medium text-primary hover:underline"
+                    >
+                      Reset to auto
+                    </button>
+                  )}
+                </div>
+                <div className="flex items-center overflow-hidden rounded-lg border border-input bg-background focus-within:border-ring focus-within:ring-3 focus-within:ring-ring/50">
+                  <span className="border-r border-border bg-muted/60 px-2.5 py-2 font-mono text-xs text-muted-foreground select-none">
+                    /f/
+                  </span>
+                  <input
+                    id="create-form-slug"
+                    value={createSlugTouched ? createCustomSlug : slugifyText(createName)}
+                    onChange={(e) => {
+                      setCreateSlugTouched(true)
+                      setCreateCustomSlug(sanitizeSlugDraft(e.target.value))
+                    }}
+                    placeholder="weekly-newsletter"
+                    className="h-9 w-full bg-transparent px-2.5 font-mono text-xs text-foreground focus:outline-none"
+                  />
+                </div>
+                <p className="text-[11px] text-muted-foreground">
+                  {createSlugTouched
+                    ? 'Exact custom slug requested. Must not already be in use.'
+                    : 'If another workspace already uses this URL, ZozoMarket automatically adds a short unique suffix.'}
+                </p>
+              </div>
+            </div>
+
+            <DialogFooter>
+              <Button type="button" variant="outline" onClick={() => setCreateDialogOpen(false)} disabled={creating}>
+                Cancel
+              </Button>
+              <Button type="submit" disabled={creating || !createName.trim()}>
+                {creating ? 'Creating…' : 'Create & Open Builder'}
+              </Button>
+            </DialogFooter>
+          </form>
+        </DialogContent>
+      </Dialog>
 
       <ConfirmDialog
         open={!!toDelete}
