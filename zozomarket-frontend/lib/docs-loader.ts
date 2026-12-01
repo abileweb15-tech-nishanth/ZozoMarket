@@ -26,6 +26,8 @@ const GROUP_MAP: Record<string, { label: string; group: string }> = {
   '03-aws-setup-and-configuration': { label: 'AWS Setup & Config', group: 'AWS & IAM Setup' },
   '04-aws-iam-policies': { label: 'AWS IAM Policies', group: 'AWS & IAM Setup' },
   '05-user-guide-features': { label: 'User Guide', group: 'User Guides' },
+  '06-forms-and-landing-pages': { label: 'Forms & Landing Pages', group: 'User Guides' },
+  '07-developer-guide': { label: 'Developer Guide', group: 'Developer Docs' },
   '06-developer-guide': { label: 'Developer Guide', group: 'Developer Docs' },
 }
 

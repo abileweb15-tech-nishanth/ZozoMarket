@@ -1,29 +1,32 @@
 # Quick Start: Send Your First Campaign
 
-This guide takes you from your first sign-in to a sent campaign. Allow about **15 minutes**. Follow the steps in order, because each one prepares the next.
+This guide takes you from creating or signing into your workspace all the way to launching a campaign and reading your analytics. Allow about **15 minutes** and follow the steps in order.
 
 **Your checklist**
 
-1. Sign in
+1. Create your account or sign in
 2. Set up your workspace and brand
 3. Set your sender details
 4. Connect Amazon SES (one time)
-5. Add contacts and tags
-6. Design your email
-7. Send a test, then launch the campaign
-8. Check the results
+5. Add contacts, tags, or a signup form
+6. Design your email visually
+7. Send a test, then launch or schedule
+8. Check Email Analytics & SES CloudWatch
 
 ---
 
-## Step 1: Sign in
+## Step 1: Create your account or sign in
 
-Open ZozoMarket in your browser and enter the **email** and **password** for your account.
+- **Creating a new workspace (`/signup`):** Click **Start Creating** on the ZozoMarket homepage (or open `/signup`) to walk through the 3-step guided onboarding:
+  1. **Account:** Your name, work email, and password.
+  2. **Workspace:** Your company/studio name and physical mailing address (required in marketing email footers).
+  3. **Sending Identity:** Your default **From name** and **From email** address.
+- **Signing into an existing workspace (`/login`):** Enter your **email** and **password** on the Sign In screen.
 
 ![Sign in page with reCAPTCHA protection](../zozomarket-frontend/public/documentation/login.png)
 
-- **Security check.** Your workspace may require a Google reCAPTCHA check. When you see the **"I'm not a robot"** box, tick it before you click **Sign in**. The **Sign in** button stays disabled until the check is complete. Some workspaces use invisible protection instead and show a **"Protected by Google reCAPTCHA"** note. In that case nothing extra is needed.
-- **Session length.** Your session ends when you close the browser. Your administrator can also sign you out automatically after a period of inactivity.
-- **Can't sign in?** Check your email address and password. If the security check expired, tick the box again. If you still can't get in, contact your workspace owner.
+- **Security check:** If your administrator enabled Google reCAPTCHA, tick **"I'm not a robot"** before clicking **Sign in** (or look for the automatic *"Protected by Google reCAPTCHA"* badge when invisible v3 protection is active).
+- **Profile customisation:** Once signed in, click your name/avatar in the top-right header and choose **Profile** (`/profile`) at any time to upload a profile photo or update your password.
 
 ---
 
@@ -33,30 +36,30 @@ Go to **Reports & Settings → Workspace Settings**.
 
 ### Workspace Profile
 
-Enter your **workspace name**, **website**, **time zone**, and **physical mailing address**. The mailing address appears in the footer of every marketing email, as anti-spam laws require.
+Confirm your **workspace name**, **website**, **time zone**, and **physical mailing address**. ZozoMarket automatically injects `{{company_address}}` into your email footers so every broadcast stays compliant with international anti-spam rules.
 
 ![Workspace Profile settings](../zozomarket-frontend/public/documentation/settings-profile.png)
 
 ### Brand Settings
 
-Open **Brand Settings** and upload your **logo**, then pick your **brand colour** and **font**. The live preview shows how your brand will look.
+Open **Brand Settings**, upload your **logo**, and pick your **brand colour** and **default font**. Starter templates in the Email Builder automatically adapt to these brand settings so new designs immediately match your identity.
 
 ![Brand Settings with live preview](../zozomarket-frontend/public/documentation/settings-brand.png)
 
 > [!TIP]
-> Brand settings are the starting point for every new email. In the Email Builder, click **Apply Brand Defaults** at any time to bring an email back in line with your brand.
+> Inside the Email Builder, you can click **Apply Brand Defaults** under the **Style** tab at any time to align any email's colours, logo, and typography with your saved brand.
 
 ---
 
 ## Step 3: Set your sender details
 
-Open **Email Sending Defaults** and fill in:
+Open **Email Sending Defaults** and confirm:
 
 | Field | What it means | Example |
 | --- | --- | --- |
-| **From name** | The name people see in their inbox | `Zozo Store` |
-| **From email** | The address your emails come from (must be verified in Amazon SES) | `hello@yourbrand.com` |
-| **Reply-to** | Where replies go (optional) | `support@yourbrand.com` |
+| **From name** | The sender name subscribers see in their inbox | `Solstice Studio` |
+| **From email** | Your verified Amazon SES sender address | `hello@yourbrand.com` |
+| **Reply-to** | Where subscriber replies are routed (optional) | `support@yourbrand.com` |
 
 ![Email Sending Defaults](../zozomarket-frontend/public/documentation/settings-sending.png)
 
@@ -64,66 +67,60 @@ Open **Email Sending Defaults** and fill in:
 
 ## Step 4: Connect Amazon SES (one time)
 
-ZozoMarket sends email through Amazon SES in your own AWS account. Open **AWS Settings**, enter your **AWS Access Key**, **Secret Key**, and **Region**, then click **Save Connection Settings**.
+ZozoMarket sends email through Amazon SES in your own AWS account. Open **AWS Settings**, enter your **AWS Access Key ID**, **AWS Secret Access Key**, and **Region**, then click **Save Connection Settings**.
 
-ZozoMarket then sets up delivery tracking for you automatically. The full walkthrough, including how to create the keys, is in [AWS Setup & Configuration](03-aws-setup-and-configuration).
+ZozoMarket automatically creates and links your SES Configuration Set (`zozomarket-tracking`), SNS/SQS real-time event pipeline, CloudWatch metric destination, and optional S3 media bucket. Full step-by-step AWS instructions are in [AWS Setup & Configuration](03-aws-setup-and-configuration).
 
 > [!IMPORTANT]
-> Choose the **same region** where your sender email or domain is verified in Amazon SES. New AWS accounts start in the **SES sandbox**, which only allows sending to verified addresses. Request production access before you send to real subscribers.
+> Pick the **exact AWS region** where your sender email or domain is verified in Amazon SES. New AWS accounts start in the **SES Sandbox** (which only delivers to verified addresses) — request SES production access before emailing live subscribers.
 
 ---
 
-## Step 5: Add contacts and tags
+## Step 5: Add contacts, tags, or a signup form
 
 Go to **Audience & Tools → Contacts & Audience**.
 
-- **Add one person:** Click **Add Contact**, enter a name and email, add tags (for example `Newsletter`), and confirm they agreed to receive email.
-- **Import many people:** Click **Import CSV** and upload a file with `email` and `name` columns.
+- **Add one subscriber:** Click **Add Contact**, enter their name and email, pick tags (e.g. `Newsletter Weekly`), and confirm consent.
+- **Bulk upload:** Click **Import CSV** and upload a spreadsheet containing `email`, `name`, and optional `tags` columns.
+- **Collect leads automatically:** Open **Audience & Tools → Forms & Landing Pages** to publish a hosted `/f/<slug>` signup page or paste an embed snippet onto WordPress or your website. See the full [Forms & Landing Pages Guide](06-forms-and-landing-pages).
 
 ![Contacts & Audience](../zozomarket-frontend/public/documentation/contacts.png)
 
-Then organise your audience:
-
-- **Tags** (**Audience & Tools → Tags**) label people, for example `VIP` or `Webinar 2026`.
-- **Lists & Segments** (**Audience & Tools → Lists & Segments**) group people automatically. For example, a "VIP Subscribers" list might match everyone who is *Subscribed* and has the `VIP` tag.
-
-> [!NOTE]
-> Only add people who have agreed to receive your email. Unsubscribed contacts are never emailed.
+Organise your audience as it grows:
+- **Tags** (**Audience & Tools → Tags**) label people by interest or acquisition channel (e.g. `VIP Customers`, `WordPress Lead`).
+- **Lists & Segments** (**Audience & Tools → Lists & Segments**) dynamically group people matching tag, status, and source rules.
 
 ---
 
-## Step 6: Design your email
+## Step 6: Design your email visually
 
-Click **Create Campaign** on the Dashboard, or open **Email Campaigns** and start a new campaign. The **Email Builder** opens.
+Click **Create Campaign** on the Dashboard (or open **Email Marketing → Email Campaigns → New Campaign**) to launch the **Visual Email Builder**.
 
 ![Email Builder](../zozomarket-frontend/public/documentation/email-builder.png)
 
-1. **Start fast.** Use the **Layouts** tab for a ready-made structure, or **Import Template** to reuse a saved design.
-2. **Add blocks.** From the **Blocks** tab, add headings, text, images, buttons, columns, products, promo banners, social icons, and a footer.
-3. **Edit.** Click any block to change it in the panel on the right. Use the text toolbar for **bold**, *italic*, links, and lists.
-4. **Style.** The **Global Style** tab sets background colours, content width, and fonts for the whole email.
-5. **Personalise.** Type merge tags such as `{{first_name}}` to greet each person by name.
+1. **Pick a starting point:** Use the **Layouts** tab on the left to load a brand-ready starter layout, or click **Import Template** to start from a saved template.
+2. **Drag blocks onto the canvas (or directly into columns):** From the **Blocks** tab, add Headings, Paragraphs, Images, Buttons, **2- or 3-Column rows**, Product Cards, Promo Banners, Social Icons, Dividers, Spacers, and Footers.
+3. **Fine-tune Content & Style:** Click any block on the canvas to open its right-hand inspector with dedicated **Content** and **Style** tabs (including 4-side padding, borders, backgrounds, and per-column `Col 1 / Col 2 / Col 3` styling).
+4. **Insert media & merge tags:** Pull uploaded assets from the **Media** tab and personalise copy with merge tags such as `{{first_name}}` and `{{unsubscribe_url}}`.
 
 ---
 
-## Step 7: Send a test, then launch
+## Step 7: Send a test, then launch or schedule
 
-1. Enter a **subject line** and **preheader** (the preview text shown after the subject in most inboxes).
-2. Choose your **audience** (all subscribers, or specific tags or lists).
-3. Click **Send test** and check the email in your own inbox on desktop and mobile.
-4. Click **Send now**, or pick a date and time to **Schedule** the campaign.
-
-Scheduled campaigns appear on the **Campaign Calendar** and under **Upcoming scheduled emails** on the Dashboard.
+1. Enter a compelling **Subject line** and **Preheader** preview text.
+2. Select your **Audience** (all subscribed contacts, specific tags, or form signups) and review the live recipient count estimate.
+3. Click **Send test** to inspect the rendered email in your own desktop and mobile inbox.
+4. Click **Send now** for immediate delivery, or choose a date and time to **Schedule** it on the **Campaign Calendar**.
 
 ---
 
-## Step 8: Check the results
+## Step 8: Check Email Analytics & SES CloudWatch
 
-Within minutes of sending, results start appearing:
+As subscribers receive, open, and click your campaign, live metrics flow into your workspace:
 
-- **Dashboard:** emails delivered, open rate, click rate, and delivery rate.
-- **Email Analytics:** charts and per-campaign breakdowns for a date range you choose.
+- **Dashboard:** Review KPI cards, filter charts by **Mail source** (`All mail`, `Campaigns only`, `Automations only`), and compare campaign rates vs. raw email counts.
+- **Email Analytics (`/analytics`):** Inspect **Email Analytics** (workspace engagement trends and campaign comparison tables) alongside **AWS SES CloudWatch** (hourly `24h` and daily `7d`–`90d` AWS telemetry), and click **Export Report** to save an executive **PDF** or download a **CSV**.
 
 ![Email Analytics](../zozomarket-frontend/public/documentation/analytics.png)
 
-**Congratulations, you've sent your first campaign!** Next, try an automated welcome series in [Email Automation](05-user-guide-features#email-automation).
+**Congratulations — you've launched your first ZozoMarket campaign!** Next, capture website leads automatically with [Forms & Landing Pages](06-forms-and-landing-pages) or build an automated welcome journey in [Email Automation](05-user-guide-features#6-email-automation-emailautomations).

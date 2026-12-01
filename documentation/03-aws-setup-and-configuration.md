@@ -1,6 +1,6 @@
 # AWS Setup & Configuration
 
-ZozoMarket sends your campaigns and automated emails through **Amazon Simple Email Service (SES)** in your own AWS account. Once you connect your AWS credentials in **Workspace Settings → AWS Settings**, ZozoMarket automatically resolves and provisions the full email tracking and optional S3 media pipeline.
+ZozoMarket sends your campaigns and automated emails through **Amazon Simple Email Service (SES)** in your own AWS account. Once you connect your AWS credentials in **Workspace Settings → AWS Settings**, ZozoMarket automatically resolves and provisions the full email tracking, CloudWatch telemetry, and optional S3 media pipeline.
 
 ![Workspace AWS Settings](../zozomarket-frontend/public/documentation/settings-aws.png)
 
@@ -12,7 +12,7 @@ ZozoMarket sends your campaigns and automated emails through **Amazon Simple Ema
    - Pick the region where your sender email address or domain is verified in Amazon SES (for example `us-east-1` or `ap-southeast-2`).
    - Your **Region** setting in ZozoMarket must match your verified SES identity region.
 2. **Verify your Sender Identity in Amazon SES**
-   - In the AWS Console, open **Amazon SES → Verified identities** and verify either your sending **Domain** (recommended, with DKIM records) or individual **Email address** matching your **Email Sending Defaults → From Email**.
+   - In the AWS Console, open **Amazon SES → Verified identities** and verify either your sending **Domain** (recommended, with Easy DKIM records) or individual **Email address** matching your **Email Sending Defaults → From Email**.
 3. **Move out of the SES Sandbox**
    - New AWS accounts start in **SES Sandbox** mode, which restricts sending to verified recipient addresses only and caps daily volume.
    - Open **Amazon SES → Account dashboard → Request production access** before sending campaigns to subscribers.
@@ -54,12 +54,22 @@ flowchart LR
 
 | Component | Resource Name | Purpose |
 | --- | --- | --- |
-| **SES Configuration Set** | `zozomarket-tracking` | Attached to outbound mail (`SendingEnabled`, `ReputationMetricsEnabled`) |
+| **SES Configuration Set** | `zozomarket-tracking` | Attached to every outbound campaign, automation, and test email (`SendingEnabled`, `ReputationMetricsEnabled`) |
 | **CloudWatch Destination** | `zozomarket-cloudwatch` | Publishes `SEND`, `DELIVERY`, `OPEN`, `CLICK`, `BOUNCE`, `COMPLAINT`, `REJECT` using `MESSAGE_TAG` dimension `campaign` (default `zozomarket`) |
-| **SNS Event Destination** | `zozomarket-sns` | Publishes real-time SES events to SNS |
+| **SNS Event Destination** | `zozomarket-sns` | Publishes real-time per-recipient SES events to SNS |
 | **SNS Topic** | `zozomarket-ses-events` | Fans out SES event notifications to SQS |
 | **SQS Queue** | `zozomarket-ses-events-queue` | `https://sqs.<region>.amazonaws.com/<account-id>/zozomarket-ses-events-queue` with resource policy allowing `sns.amazonaws.com` (`aws:SourceArn`) |
 | **S3 Media Bucket** *(optional)* | `zozomarket-media-<account-id>-<region>` | Stores uploaded images under `/media/*` with public read policy (`s3:GetObject`) and `GET`/`HEAD` CORS |
+
+---
+
+## How CloudWatch Telemetry Powers Your Analytics
+
+Every outbound email sent by ZozoMarket attaches the `zozomarket-tracking` Configuration Set alongside a `campaign` SES Message Tag (for example your campaign's slug/ID, or `automation-<id>` for automated steps).
+
+When you open **Reports & Settings → Email Analytics → AWS SES CloudWatch**:
+- ZozoMarket queries Amazon CloudWatch via `cloudwatch:GetMetricData` (and `cloudwatch:ListMetrics` discovery) to render **hourly (`24h`)** and **daily (`7d`, `30d`, `90d`)** SES trend charts, event funnels, and per-campaign delivery/open/click/bounce rates.
+- If any legacy or external emails were dispatched through `zozomarket-tracking` without an explicit `campaign` tag, ZozoMarket automatically falls back to the `ses:configuration-set = zozomarket-tracking` CloudWatch dimension so zero sends go unaccounted for.
 
 ---
 

@@ -1,8 +1,8 @@
 # Welcome to ZozoMarket
 
-ZozoMarket is your all-in-one **email marketing workspace**. You can collect subscribers, organise them with tags and lists, design emails visually, send campaigns, run automated journeys, and see how every email performs, all in one place.
+ZozoMarket is your all-in-one **email marketing workspace**. You can collect subscribers from your website or hosted landing pages, organise them with tags and dynamic segments, design responsive emails visually, launch broadcast campaigns, run automated multi-step journeys, and measure delivery and revenue engagement down to live Amazon SES telemetry — all in one place.
 
-This guide explains what ZozoMarket does and how its parts fit together. Every page in this documentation is written for the people who use ZozoMarket every day: marketers, store owners, and workspace administrators.
+This documentation is written from the perspective of the people who use ZozoMarket every day: marketers, founders, store owners, and workspace administrators.
 
 ![ZozoMarket Dashboard](../zozomarket-frontend/public/documentation/dashboard.png)
 
@@ -12,71 +12,85 @@ This guide explains what ZozoMarket does and how its parts fit together. Every p
 
 | Area | What it helps you do | Where to find it |
 | --- | --- | --- |
-| **Dashboard** | See deliveries, open rate, click rate, and upcoming sends at a glance | `Overview → Dashboard` |
-| **Contacts & Audience** | Add, import, export, and manage subscribers | `Audience & Tools → Contacts & Audience` |
-| **Lists & Segments** | Group subscribers automatically by tags, status, and source | `Audience & Tools → Lists & Segments` |
-| **Tags** | Label contacts (for example *VIP*, *Newsletter*, *Webinar 2026*) | `Audience & Tools → Tags` |
-| **Forms & Landing Pages** | Collect new subscribers from your website | `Audience & Tools → Forms & Landing Pages` |
-| **Email Builder** | Design responsive emails with drag-and-drop blocks | `Email Campaigns → Create Campaign` |
-| **Email Templates** | Save and reuse email designs | `Email Marketing → Email Templates` |
-| **Email Campaigns** | Send or schedule one-off broadcasts | `Email Marketing → Email Campaigns` |
-| **Email Automation** | Send emails automatically when something happens | `Email Marketing → Email Automation` |
-| **Campaign Calendar** | See everything that is scheduled | `Overview → Campaign Calendar` |
-| **Media Library** | Upload and reuse images | `Audience & Tools → Media Library` |
-| **Email Analytics** | Measure delivery, opens, clicks, and bounces | `Reports & Settings → Email Analytics` |
-| **Workspace Settings** | Set your brand, sender details, and Amazon SES connection | `Reports & Settings → Workspace Settings` |
+| **Public Homepage & Self-Service Signup** | Explore the platform at `/` and launch a workspace in 3 guided steps (`/signup`) | `/` · `/signup` · `/login` |
+| **Dashboard** | Track deliveries, open rate, click rate, mail source breakdowns (`All mail`, `Campaigns only`, `Automations only`), and upcoming sends | `Overview → Dashboard` |
+| **Campaign Calendar** | Visualise every scheduled broadcast and send window on a monthly or list schedule | `Overview → Campaign Calendar` |
+| **Contacts & Audience** | Add, search, import CSVs, export CSVs, and manage subscriber consent | `Audience & Tools → Contacts & Audience` |
+| **Lists & Segments** | Group subscribers dynamically by tags (`Match any` / `Match all`), status, and acquisition source | `Audience & Tools → Lists & Segments` |
+| **Tags** | Label contacts (for example *VIP Customers*, *Newsletter Weekly*, *WordPress Lead*) with automatic cascade updates | `Audience & Tools → Tags` |
+| **Forms & Landing Pages** | Capture leads via hosted `/f/<slug>` pages, Shadow DOM website widgets, WordPress embeds, and timed popups — [Read the dedicated guide](06-forms-and-landing-pages) | `Audience & Tools → Forms & Landing Pages` |
+| **Media Library** | Upload and host campaign images in Amazon S3 (or inline MIME fallback) | `Audience & Tools → Media Library` |
+| **Visual Email Builder** | Design responsive HTML emails with a 4-tab toolkit (`Blocks`, `Layouts`, `Style`, `Media`), per-column styling, and merge tags | `Email Campaigns → Create Campaign` |
+| **Email Templates** | Browse brand-aware starter layouts or save and reuse your own designs | `Email Marketing → Email Templates` |
+| **Email Campaigns** | Estimate recipients, send test proofs, and dispatch or schedule broadcasts | `Email Marketing → Email Campaigns` |
+| **Email Automation** | Build trigger-based journeys with delays, `If / else` engagement branches, and optional **Admin Trigger Approval** notifications | `Email Marketing → Email Automation` |
+| **Email Analytics & SES CloudWatch** | Compare workspace campaign metrics with live **AWS SES CloudWatch** hourly/daily telemetry and export **Executive PDF / CSV** reports | `Reports & Settings → Email Analytics` |
+| **Profile & Workspace Settings** | Upload your profile avatar, customise brand colours/logo, set sender identities, and connect Amazon SES | `Top-right Avatar → Profile` · `Reports & Settings → Workspace Settings` |
 
 ---
 
-## How a typical day works
+## How a typical workflow fits together
 
-Most teams follow the same four steps. Each step feeds the next one.
+Every part of ZozoMarket feeds naturally into the next stage of your customer lifecycle:
 
 ```mermaid
 flowchart LR
-    A["1. Build your audience<br/>Contacts · Tags · Lists · Forms"] --> B["2. Design your email<br/>Email Builder · Templates"]
-    B --> C["3. Send<br/>Campaigns · Automations"]
-    C --> D["4. Measure<br/>Dashboard · Analytics"]
-    D -->|"Learn and improve"| A
+    A["1. Capture & Organise<br/>Forms · CSV · Tags · Segments"] --> B["2. Design Visually<br/>Builder · Brand Defaults · Media"]
+    B --> C["3. Send & Automate<br/>Campaigns · Drip Workflows"]
+    C --> D["4. Measure & Export<br/>Workspace Analytics · SES CloudWatch"]
+    D -->|"Refine targeting"| A
 ```
 
-1. **Build your audience.** Import a CSV, add people by hand, or let your website form collect them. Tag people so you can find them later.
-2. **Design your email.** Open the Email Builder, start from a layout or template, and add your logo, text, images, buttons, and products.
-3. **Send.** Send a one-off campaign to a list, or create an automation that sends emails on its own (for example, a welcome series).
-4. **Measure.** Check the Dashboard and Email Analytics to see who opened and clicked, then improve your next email.
+1. **Capture & organise your audience.** Import an existing CSV, add contacts manually, or embed a [Signup Form or Landing Page](06-forms-and-landing-pages) on WordPress or your site so new leads arrive pre-tagged automatically.
+2. **Design on-brand emails.** Start from a brand-synced starter layout in the Visual Email Builder, drag blocks directly into 1-, 2-, or 3-column structures, and personalise with `{{first_name}}`.
+3. **Send or automate.** Schedule a broadcast on the Campaign Calendar, or activate an automated welcome workflow (with optional manual approval via the notification bell before a subscriber enters a sensitive sequence).
+4. **Measure & share results.** Compare open and click performance across campaigns, verify inbox deliverability in **AWS SES CloudWatch**, and export a polished PDF or CSV report for your team.
+
+---
+
+## How ZozoMarket grows with your business (Current & Future Use)
+
+You don't have to turn on every feature on day one. Most teams adopt ZozoMarket in four practical stages as their audience grows:
+
+- **Stage 1 — Clean Broadcasts & List Hygiene:** Import your initial subscriber CSV, configure your brand defaults and Amazon SES sender domain once, and send clean weekly newsletters or announcements.
+- **Stage 2 — Always-On Website Lead Capture:** Publish [Embedded Forms, Popups, and Hosted Landing Pages](06-forms-and-landing-pages) across your blog, WordPress pages, and social bios. Every form applies distinct **Auto-Tags** (e.g. `Blog Footer`, `Launch Waitlist`) and feeds live **Dynamic Segments** automatically.
+- **Stage 3 — Behaviour-Driven Automations:** Connect form signups, tag changes, and tracked email link clicks to visual **Email Automations** — welcoming new subscribers immediately, branching on whether they opened or clicked, and using **Trigger Approvals** when high-touch B2B leads require human review.
+- **Stage 4 — Deliverability & Executive Reporting:** Monitor bounce/complaint health directly from **AWS SES CloudWatch**, isolate individual campaign tags over `24h`–`90d` windows, and export **Save as PDF** summaries for stakeholders.
 
 ---
 
 ## How ZozoMarket delivers your email
 
-You don't need to manage any servers. Behind the scenes, ZozoMarket sends mail through **Amazon Simple Email Service (SES)** in your own AWS account and reads delivery, open, and click events back automatically.
+You stay in complete control of your sending reputation and costs. Behind the scenes, ZozoMarket dispatches mail through **Amazon Simple Email Service (SES)** in your own AWS account and streams delivery, open, click, bounce, and CloudWatch telemetry back into your workspace automatically.
 
 ```mermaid
 flowchart TB
-    U["You, in the browser"] --> FE["ZozoMarket web app"]
-    FE --> API["ZozoMarket service"]
-    API --> DB[("Your workspace data<br/>contacts · emails · results")]
-    API -->|"Sends email"| SES["Amazon SES<br/>(your AWS account)"]
-    SES --> INBOX["Subscriber inboxes"]
-    SES -->|"Delivery · Open · Click · Bounce events"| SNS["Amazon SNS topic"]
-    SNS --> SQS["Amazon SQS queue"]
-    SQS -->|"Results flow back"| API
-    SES -->|"Daily metrics"| CW["Amazon CloudWatch"]
-    CW --> API
-    API -->|"Optional image hosting"| S3["Amazon S3 media bucket"]
+    U["You, in the browser"] --> FE["ZozoMarket Web App"]
+    V["Website Visitor"] -->|"Hosted /f/slug or JS Embed"| FE
+    FE --> API["ZozoMarket API Service"]
+    API --> DB[("Workspace Database<br/>contacts · forms · campaigns · stats")]
+    API -->|"Sends email (campaign tag)"| SES["Amazon SES v2<br/>(your AWS account)"]
+    SES --> INBOX["Subscriber Inboxes"]
+    SES -->|"Delivery · Open · Click · Bounce"| SNS["Amazon SNS Topic"]
+    SNS --> SQS["Amazon SQS Queue"]
+    SQS -->|"Real-time event sync"| API
+    SES -->|"Hourly & daily telemetry"| CW["Amazon CloudWatch"]
+    CW -->|"GetMetricData"| API
+    API -->|"Optional public asset hosting"| S3["Amazon S3 Media Bucket"]
 ```
 
 > [!TIP]
-> When you save your AWS keys in **Workspace Settings → AWS Settings**, ZozoMarket creates the SES, SNS, SQS, CloudWatch, and (optionally) S3 resources for you. See [AWS Setup & Configuration](03-aws-setup-and-configuration).
+> When you save your AWS keys in **Workspace Settings → AWS Settings**, ZozoMarket provisions the SES Configuration Set, SNS topic, SQS queue, CloudWatch destination, and optional S3 media bucket for you automatically. See [AWS Setup & Configuration](03-aws-setup-and-configuration).
 
 ---
 
 ## Where to go next
 
-- **New to ZozoMarket?** Start with the [Quick Start](02-quick-start) guide. You'll send your first campaign in about 15 minutes.
-- **Connecting Amazon SES?** Follow [AWS Setup & Configuration](03-aws-setup-and-configuration), then copy a ready-made policy from [AWS IAM Policies](04-aws-iam-policies).
-- **Looking for a specific feature?** The [User Guide](05-user-guide-features) walks through every screen.
-- **Installing or extending ZozoMarket?** Read the [Developer Guide](06-developer-guide).
+- **New to ZozoMarket?** Start with the [Quick Start](02-quick-start) guide to configure your workspace and send your first campaign in about 15 minutes.
+- **Capturing leads on your website or WordPress?** Read the step-by-step [Forms & Landing Pages Guide](06-forms-and-landing-pages).
+- **Connecting Amazon SES?** Follow [AWS Setup & Configuration](03-aws-setup-and-configuration) and copy a ready-made policy from [AWS IAM Policies](04-aws-iam-policies).
+- **Exploring every screen in detail?** Read the [User Guide: Every Feature Explained](05-user-guide-features).
+- **Running locally or integrating with the API?** Open the [Developer Guide](07-developer-guide).
 
 > [!NOTE]
-> You can open this documentation at any time from the **Docs** button in the top bar, the **?** help icon, or **Reports & Settings → Documentation** in the sidebar.
+> You can open this documentation at any time from the **Docs** link on the homepage, the **?** help icon in the top header, or **Reports & Settings → Documentation** in the workspace sidebar.

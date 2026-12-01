@@ -9,7 +9,7 @@ You can connect ZozoMarket to AWS using either a **Least-Privilege Runtime Sende
 Use this policy for your production IAM user (for example `zozomarket-ses-sender`) after the configuration set, SNS/SQS pipeline, and optional S3 bucket have been created.
 
 > [!NOTE]
-> Replace `<REGION>` (e.g. `ap-southeast-2` or `us-east-1`) and `<ACCOUNT_ID>` (your 12-digit AWS Account ID) with your own values.
+> Replace `<REGION>` (e.g. `ap-southeast-2` or `us-east-1`) and `<ACCOUNT_ID>` (your 12-digit AWS Account ID) with your own values. Note that `cloudwatch:GetMetricData` is included alongside `GetMetricStatistics` and `ListMetrics` to power ZozoMarket's batched hourly/daily **AWS SES CloudWatch** charts.
 
 ```json
 {
@@ -34,6 +34,7 @@ Use this policy for your production IAM user (for example `zozomarket-ses-sender
       "Sid": "ReadCloudWatchEmailMetrics",
       "Effect": "Allow",
       "Action": [
+        "cloudwatch:GetMetricData",
         "cloudwatch:GetMetricStatistics",
         "cloudwatch:ListMetrics"
       ],
@@ -103,6 +104,7 @@ Attach this policy during initial setup (or whenever changing AWS regions) so Zo
       "Sid": "CloudWatchMetricsRead",
       "Effect": "Allow",
       "Action": [
+        "cloudwatch:GetMetricData",
         "cloudwatch:GetMetricStatistics",
         "cloudwatch:ListMetrics"
       ],
@@ -161,6 +163,10 @@ Attach this policy during initial setup (or whenever changing AWS regions) so Zo
 ### `Missing AWS Resources / Permissions` warning banner after saving
 - **Cause:** The IAM user lacked one or more `Create*` / `PutBucket*` permissions during **Save Connection Settings**.
 - **Fix:** Check the exact AWS error listed in the amber warning box in **AWS Settings**, attach the missing action from the **Full Auto-Provisioning Admin Policy**, and click **Save Connection Settings** again.
+
+### `AccessDenied` on `cloudwatch:GetMetricData` in Email Analytics
+- **Cause:** Older custom IAM policies only granted `cloudwatch:GetMetricStatistics` and `cloudwatch:ListMetrics`.
+- **Fix:** Add `"cloudwatch:GetMetricData"` to the `ReadCloudWatchEmailMetrics` statement in your IAM policy so ZozoMarket can fetch hourly (`24h`) and daily (`7d`/`30d`/`90d`) SES time-series charts.
 
 ### `AccessDenied` on `ses:SendEmail` or `MessageRejected: Email address is not verified`
 - **Cause:** Either `From Email` is not verified in the selected AWS **Region**, or your AWS SES account is still in **Sandbox** mode trying to email an unverified recipient.
