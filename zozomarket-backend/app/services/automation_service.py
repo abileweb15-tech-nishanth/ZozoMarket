@@ -101,14 +101,34 @@ def delay_seconds(node: dict[str, Any]) -> int:
     return 86400
 
 
+def delay_until(node: dict[str, Any]) -> dt.datetime | None:
+    """Return the fixed wake-up time for an 'until' Wait step, or None for durations.
+
+    Naive datetimes are treated as UTC. Invalid values return None.
+    """
+    config = node.get("config") or {}
+    if config.get("mode") != "until":
+        return None
+    raw = str(config.get("until") or "").strip()
+    if not raw:
+        return None
+    try:
+        moment = dt.datetime.fromisoformat(raw.replace("Z", "+00:00"))
+    except ValueError:
+        return None
+    if moment.tzinfo is None:
+        moment = moment.replace(tzinfo=dt.UTC)
+    return moment.astimezone(dt.UTC)
+
+
 def _email_node_problems(node: dict[str, Any]) -> str | None:
     config = node.get("config") or {}
     if config.get("templateId"):
         return None
     if not config.get("subject"):
-        return f"Email step '{node.get('label')}' needs a subject (config.subject)"
+        return f"Add a subject line for '{node.get('label')}'"
     if not (config.get("html") or config.get("body")):
-        return f"Email step '{node.get('label')}' needs content (config.html or templateId)"
+        return f"Choose any template below or write your email HTML for '{node.get('label')}'"
     return None
 
 
@@ -131,6 +151,15 @@ def graph_problems(automation: Automation) -> list[dict[str, str | None]]:
             problems.append({"node_id": node.get("id"), "message": problem})
     for node in nodes:
         if node.get("kind") != NodeKind.DELAY.value:
+            continue
+        if (node.get("config") or {}).get("mode") == "until":
+            if delay_until(node) is None:
+                problems.append(
+                    {
+                        "node_id": node.get("id"),
+                        "message": "Pick the date and time this wait should end",
+                    }
+                )
             continue
         amount = (node.get("config") or {}).get("amount")
         if not isinstance(amount, int | float) or amount <= 0:
@@ -773,6 +802,7 @@ async def _send_node_email(
     message = EmailMessage(
         workspace_id=automation.workspace_id,
         automation_id=automation.id,
+        automation_node_id=node.get("id"),
         contact_id=contact.id,
         to_email=contact.email,
         subject=subject or node.get("label", automation.name),
@@ -937,12 +967,17 @@ async def advance(session: AsyncSession, enrollment: AutomationEnrollment) -> No
             # Anchor the delay to the previous email's sent_at so timing is
             # consistent across all subscribers regardless of when the scheduler
             # happens to process each individual enrollment row.
-            anchor = utcnow()
-            if enrollment.last_message_id:
-                last_msg = await session.get(EmailMessage, enrollment.last_message_id)
-                if last_msg and last_msg.sent_at:
-                    anchor = last_msg.sent_at
-            enrollment.next_run_at = anchor + dt.timedelta(seconds=delay_seconds(node))
+            until = delay_until(node)
+            if until is not None:
+                # Fixed date: if it has already passed, continue on the next tick.
+                enrollment.next_run_at = max(utcnow(), until)
+            else:
+                anchor = utcnow()
+                if enrollment.last_message_id:
+                    last_msg = await session.get(EmailMessage, enrollment.last_message_id)
+                    if last_msg and last_msg.sent_at:
+                        anchor = last_msg.sent_at
+                enrollment.next_run_at = anchor + dt.timedelta(seconds=delay_seconds(node))
             await _log(
                 session,
                 enrollment,

@@ -67,9 +67,19 @@ export function EmailStepSettings({ automationId, node, templates, workspace, on
     set({ templateId: template.id, html: '', subject: config.subject || template.subject || '' })
   }
 
+  const starterCopy = (layout: (typeof starterLayouts)[number]) =>
+    templates.find((template) => template.name === layout.name && (!template.category || template.category === layout.category))
+
   const pickStarter = async (key: string) => {
     const layout = starterLayouts.find((item) => item.key === key)
     if (!layout) return
+    // Reuse the copy made the first time this starter was picked instead of saving duplicates.
+    const existing = starterCopy(layout)
+    if (existing) {
+      set({ templateId: existing.id, html: '', subject: config.subject || existing.subject || layout.subject })
+      toast.success(`Using ${layout.name}`)
+      return
+    }
     setBusy(key)
     try {
       const created = await api.templates.create({
@@ -82,7 +92,7 @@ export function EmailStepSettings({ automationId, node, templates, workspace, on
       onTemplateCreated(created)
       setThumbs((current) => ({ ...current, [created.id]: current[`starter-${key}`] ?? '' }))
       set({ templateId: created.id, html: '', subject: config.subject || created.subject || layout.subject })
-      toast.success(`${layout.name} saved to your templates`)
+      toast.success(`Using ${layout.name}. A copy is in your templates so you can edit it.`)
     } catch (err) {
       toast.error(err instanceof Error ? err.message : 'Could not use this layout')
     } finally {
@@ -150,7 +160,7 @@ export function EmailStepSettings({ automationId, node, templates, workspace, on
                 key={layout.key}
                 name={layout.name}
                 html={thumbs[`starter-${layout.key}`]}
-                active={false}
+                active={!!selected && starterCopy(layout)?.id === selected}
                 busy={busy === layout.key}
                 onPick={() => { void pickStarter(layout.key) }}
               />

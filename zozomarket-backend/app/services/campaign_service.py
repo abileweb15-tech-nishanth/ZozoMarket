@@ -14,7 +14,7 @@ import logging
 import re
 from collections.abc import Sequence
 
-from sqlalchemy import delete, func, select, update
+from sqlalchemy import Select, delete, func, select, update
 from sqlalchemy.exc import IntegrityError, OperationalError
 from sqlalchemy.ext.asyncio import AsyncSession
 
@@ -23,11 +23,18 @@ from app.core.exceptions import AppError, ExternalServiceError, InvalidStateErro
 from app.models.account import User, Workspace
 from app.models.base import utcnow
 from app.models.campaign import EDITABLE_STATUSES, Campaign, CampaignStatus, CampaignType
-from app.models.contact import Contact
+from app.models.contact import Contact, SubscriptionStatus
 from app.models.message import EmailMessage, EmailStatDaily, MessageStatus
+from app.models.segment import Segment
 from app.models.template import EmailTemplate
 from app.schemas.campaign import CampaignCreate, CampaignUpdate
-from app.services import analytics_service, contact_service, email_service, template_service
+from app.services import (
+    analytics_service,
+    contact_service,
+    email_service,
+    segment_service,
+    template_service,
+)
 from app.services.query import ilike, paginate
 from app.services.template_service import (
     SAMPLE_VARIABLES,
@@ -136,6 +143,39 @@ def _assert_sendable(campaign: Campaign) -> None:
         )
 
 
+async def campaign_recipients_query(
+    session: AsyncSession,
+    *,
+    tags: Sequence[str] | None,
+    segment_id: str | None = None,
+    require_segment: bool = False,
+) -> Select[tuple[Contact]]:
+    """Subscribed contacts matching a saved list/segment (if `segment_id` is set) or `tags`."""
+    if segment_id:
+        segment = await session.get(Segment, segment_id)
+        if segment is None:
+            if require_segment:
+                raise NotFoundError("Segment not found")
+            return select(Contact).where(Contact.id == "")
+        return segment_service.segment_query(segment).where(
+            Contact.status == SubscriptionStatus.SUBSCRIBED
+        )
+    return contact_service.segment_query(tags)
+
+
+async def count_campaign_recipients(
+    session: AsyncSession,
+    *,
+    tags: Sequence[str] | None,
+    segment_id: str | None = None,
+    require_segment: bool = False,
+) -> int:
+    stmt = await campaign_recipients_query(
+        session, tags=tags, segment_id=segment_id, require_segment=require_segment
+    )
+    return await session.scalar(stmt.with_only_columns(func.count(Contact.id))) or 0
+
+
 async def create_campaign(session: AsyncSession, data: CampaignCreate) -> Campaign:
     values = data.model_dump(exclude={"scheduled_at", "template_id"}, exclude_none=True)
     if data.design is not None:
@@ -151,7 +191,12 @@ async def create_campaign(session: AsyncSession, data: CampaignCreate) -> Campai
     _sync_html(campaign, html_explicit=bool(data.html))
     if data.template_id:
         await _apply_template(session, campaign, data.template_id)
-    campaign.recipients = await contact_service.count_segment(session, campaign.audience_tags)
+    campaign.recipients = await count_campaign_recipients(
+        session,
+        tags=campaign.audience_tags,
+        segment_id=campaign.segment_id,
+        require_segment=bool(campaign.segment_id),
+    )
     if data.scheduled_at:
         _validate_schedule_time(data.scheduled_at)
         _assert_sendable(campaign)
@@ -174,6 +219,14 @@ async def update_campaign(
     if "global_style" in changes:
         changes["global_style"] = template_service._style_dict(data.global_style)
     template_id = changes.pop("template_id", None)
+    if "segment_id" in changes:
+        seg_id = changes.pop("segment_id")
+        if seg_id:
+            if await session.get(Segment, seg_id) is None:
+                raise NotFoundError("Segment not found")
+            campaign.segment_id = seg_id
+        else:
+            campaign.segment_id = None
     for key, value in changes.items():
         if value is not None:
             setattr(campaign, key, value)
@@ -181,8 +234,10 @@ async def update_campaign(
         _sync_html(campaign, html_explicit="html" in changes)
     if template_id:
         await _apply_template(session, campaign, template_id)
-    if "audience_tags" in changes:
-        campaign.recipients = await contact_service.count_segment(session, campaign.audience_tags)
+    if "audience_tags" in changes or "segment_id" in data.model_fields_set:
+        campaign.recipients = await count_campaign_recipients(
+            session, tags=campaign.audience_tags, segment_id=campaign.segment_id
+        )
     if campaign.status is CampaignStatus.SCHEDULED:
         _assert_sendable(campaign)
     campaign.updated_at = utcnow()
@@ -210,6 +265,7 @@ async def duplicate_campaign(session: AsyncSession, campaign_id: str) -> Campaig
         type=src.type,
         audience=src.audience,
         audience_tags=list(src.audience_tags or []),
+        segment_id=src.segment_id,
         subject=src.subject,
         preheader=src.preheader,
         from_name=src.from_name,
@@ -218,7 +274,9 @@ async def duplicate_campaign(session: AsyncSession, campaign_id: str) -> Campaig
         template_id=src.template_id,
         html=src.html,
         design=list(src.design or []),
-        recipients=await contact_service.count_segment(session, src.audience_tags),
+        recipients=await count_campaign_recipients(
+            session, tags=src.audience_tags, segment_id=src.segment_id
+        ),
     )
     session.add(copy)
     await session.commit()
@@ -241,7 +299,9 @@ async def schedule(session: AsyncSession, campaign_id: str, at: dt.datetime) -> 
     _assert_sendable(campaign)
     campaign.status = CampaignStatus.SCHEDULED
     campaign.scheduled_at = at
-    campaign.recipients = await contact_service.count_segment(session, campaign.audience_tags)
+    campaign.recipients = await count_campaign_recipients(
+        session, tags=campaign.audience_tags, segment_id=campaign.segment_id
+    )
     await session.commit()
     return campaign
 
@@ -288,7 +348,10 @@ async def claim_due(session: AsyncSession, *, limit: int = 20) -> list[str]:
     due = list(
         await session.scalars(
             select(Campaign.id)
-            .where(Campaign.status == CampaignStatus.SCHEDULED, Campaign.scheduled_at <= now)
+            .where(
+                Campaign.status == CampaignStatus.SCHEDULED,
+                Campaign.scheduled_at <= now,
+            )
             .order_by(Campaign.scheduled_at)
             .limit(limit)
         )
@@ -407,13 +470,15 @@ async def _run_dispatch_scoped(session: AsyncSession, campaign: Campaign) -> Non
         EmailMessage.contact_id.is_not(None),
         EmailMessage.status != MessageStatus.FAILED,
     )
+    recipient_stmt = await campaign_recipients_query(
+        session, tags=campaign.audience_tags, segment_id=campaign.segment_id
+    )
     try:
         last_id = ""
         while True:
             contacts = list(
                 await session.scalars(
-                    contact_service.segment_query(campaign.audience_tags)
-                    .where(Contact.id > last_id, Contact.id.not_in(already_sent))
+                    recipient_stmt.where(Contact.id > last_id, Contact.id.not_in(already_sent))
                     .order_by(Contact.id)
                     .limit(settings.SEND_BATCH_SIZE)
                 )

@@ -70,3 +70,56 @@ async def test_segment_lifecycle_and_counts(client):
     deleted = await client.delete(f"{BASE}/{seg_id}")
     assert deleted.status_code == 200
     assert (await client.get(f"{BASE}/{seg_id}")).status_code == 404
+
+
+async def test_segment_csv_and_form_source_and_status_clearing(client):
+    csv_bytes = b"email,name,status\ncsv1@example.com,Csv One,Subscribed\ncsv2@example.com,Csv Two,Pending\n"
+    imported = await client.post(
+        "/api/v1/contacts/import",
+        files={"file": ("contacts.csv", csv_bytes, "text/csv")},
+    )
+    assert imported.status_code == 200
+    assert imported.json()["data"]["created"] == 2
+
+    await make_contact(
+        client, "formuser@example.com", name="Form User", source="Embedded Form", status="Subscribed"
+    )
+    await make_contact(
+        client, "manual@example.com", name="Manual User", source="Manual", status="Subscribed"
+    )
+
+    # UI sends source="CSV" while import stores "CSV Import"
+    csv_preview = await client.post(f"{BASE}/preview", json={"source": "CSV"})
+    assert csv_preview.status_code == 200
+    assert csv_preview.json()["data"]["count"] == 2
+
+    # Combined CSV + Pending status filter
+    csv_pending = await client.post(
+        f"{BASE}/preview", json={"source": "CSV", "status": "Pending"}
+    )
+    assert csv_pending.status_code == 200
+    assert csv_pending.json()["data"]["count"] == 1
+
+    # UI sends source="Form" while forms store "Embedded Form" / "Signup Form"
+    form_preview = await client.post(f"{BASE}/preview", json={"source": "Form"})
+    assert form_preview.status_code == 200
+    assert form_preview.json()["data"]["count"] == 1
+
+    seg = (
+        await client.post(
+            BASE,
+            json={"name": "CSV Pending", "source": "CSV", "status": "Pending"},
+        )
+    ).json()["data"]
+    assert seg["contactCount"] == 1
+
+    # Clearing status and source back to null ("All statuses" / "All sources") must persist
+    cleared = (
+        await client.patch(
+            f"{BASE}/{seg['id']}",
+            json={"status": None, "source": None},
+        )
+    ).json()["data"]
+    assert cleared["status"] is None
+    assert cleared["source"] is None
+    assert cleared["contactCount"] == 4

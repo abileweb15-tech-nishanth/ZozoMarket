@@ -12,13 +12,15 @@ from sqlalchemy import and_, func, or_, select, update
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.ext.asyncio import AsyncSession
 
+from app.core.exceptions import NotFoundError
 from app.core.tenancy import current_workspace_id
+from app.models.automation import Automation
 from app.models.base import utcnow
 from app.models.campaign import Campaign, CampaignStatus
 from app.models.contact import Contact, SubscriptionStatus
 from app.models.message import EmailMessage, EmailStatDaily, MessageStatus
 
-_STAT_COLUMNS = ("sent", "delivered", "opens", "clicks", "bounces", "unsubscribes")
+_STAT_COLUMNS = ("sent", "delivered", "opens", "clicks", "bounces", "complaints", "unsubscribes")
 MailSource = Literal["all", "campaigns", "automations"]
 _CAMPAIGN_COUNTER = {
     "sent": "sent_count",
@@ -192,6 +194,28 @@ async def record_bounce(
     )
     if bounce_type == "hard" and message.contact_id:
         # Protect sender reputation: stop mailing hard-bounced addresses.
+        await session.execute(
+            update(Contact)
+            .where(Contact.id == message.contact_id)
+            .values(status=SubscriptionStatus.UNSUBSCRIBED, unsubscribed_at=utcnow())
+        )
+
+
+async def record_complaint(
+    session: AsyncSession, message: EmailMessage, *, reason: str | None = None
+) -> None:
+    if message.status is MessageStatus.COMPLAINED:
+        return
+    message.status = MessageStatus.COMPLAINED
+    message.complained_at = utcnow()
+    message.error = (reason or "Spam complaint")[:2000] or None
+    await bump_stats(
+        session,
+        message.campaign_id,
+        workspace_id=message.workspace_id,
+        complaints=1,
+    )
+    if message.contact_id:
         await session.execute(
             update(Contact)
             .where(Contact.id == message.contact_id)
@@ -430,6 +454,68 @@ def _campaign_audience_label(c: Campaign) -> str:
     )
 
 
+async def _automation_performance_rows(
+    session: AsyncSession,
+    start: dt.date | None = None,
+    end: dt.date | None = None,
+) -> list[dict]:
+    """Return per-automation performance rows formatted like CampaignPerformance for bar charts."""
+    automations = list(await session.scalars(select(Automation)))
+    if not automations:
+        return []
+    by_id = {a.id: a for a in automations}
+    stmt = select(EmailMessage).where(EmailMessage.automation_id.in_(list(by_id.keys())))
+    if start is not None and end is not None:
+        start_dt = dt.datetime.combine(start, dt.time.min, tzinfo=dt.UTC)
+        end_dt = dt.datetime.combine(end, dt.time.max, tzinfo=dt.UTC)
+        stmt = stmt.where(EmailMessage.created_at >= start_dt, EmailMessage.created_at <= end_dt)
+    msgs = list(await session.scalars(stmt))
+    by_auto: dict[str, list[EmailMessage]] = {}
+    for m in msgs:
+        if m.automation_id:
+            by_auto.setdefault(m.automation_id, []).append(m)
+
+    rows: list[dict] = []
+    for aid, a in by_id.items():
+        auto_msgs = by_auto.get(aid, [])
+        sent = sum(
+            1 for m in auto_msgs if m.status not in (MessageStatus.FAILED, MessageStatus.QUEUED)
+        )
+        if sent == 0 and (start is not None or a.emails_sent <= 0):
+            continue
+        total_sent = max(sent, a.emails_sent if start is None else 0)
+        bounces = sum(1 for m in auto_msgs if m.status is MessageStatus.BOUNCED)
+        delivered = max(0, sent - bounces) if sent > 0 else total_sent
+        opens = sum(1 for m in auto_msgs if m.opened)
+        clicks = sum(1 for m in auto_msgs if m.clicked)
+        ref_date = (
+            max((m.sent_at or m.created_at) for m in auto_msgs).date()
+            if auto_msgs
+            else (a.updated_at or a.created_at).date()
+        )
+        rows.append(
+            {
+                "id": a.id,
+                "kind": "automation",
+                "name": a.name,
+                "audience": a.trigger or a.status.value,
+                "type": "Automated",
+                "status": a.status.value,
+                "date": ref_date,
+                "recipients": a.enrolled_count,
+                "sent": total_sent,
+                "delivered": delivered,
+                "opens": opens,
+                "clicks": clicks,
+                "bounces": bounces,
+                "delivery": _pct(delivered, total_sent),
+                "open": _pct(opens, delivered),
+                "click": _pct(clicks, delivered),
+            }
+        )
+    return rows
+
+
 async def campaign_performance_rows(
     session: AsyncSession,
     limit: int = 50,
@@ -438,7 +524,7 @@ async def campaign_performance_rows(
     *,
     refresh: bool = False,
 ) -> list[dict]:
-    """Return per-campaign performance rows, scoped to [start, end] when date bounds are provided."""
+    """Return per-campaign & per-automation performance rows, scoped to [start, end] when date bounds are provided."""
     wid = current_workspace_id.get() or ""
     region = _active_aws_region()
     cache_key = (wid, "campaign_perf", region or "", limit, start, end)
@@ -452,6 +538,7 @@ async def campaign_performance_rows(
         rows = [
             {
                 "id": c.id,
+                "kind": "campaign",
                 "name": c.name,
                 "audience": _campaign_audience_label(c),
                 "type": c.type.value,
@@ -469,6 +556,9 @@ async def campaign_performance_rows(
             }
             for c in campaigns
         ]
+        rows.extend(await _automation_performance_rows(session))
+        rows.sort(key=lambda r: r["date"], reverse=True)
+        rows = rows[:limit]
         _cache_set(cache_key, rows)
         return rows
 
@@ -553,6 +643,7 @@ async def campaign_performance_rows(
         scoped_rows.append(
             {
                 "id": c.id,
+                "kind": "campaign",
                 "name": c.name,
                 "audience": _campaign_audience_label(c),
                 "type": c.type.value,
@@ -569,8 +660,10 @@ async def campaign_performance_rows(
                 "click": click_rate,
             }
         )
-        if len(scoped_rows) >= limit:
-            break
+
+    scoped_rows.extend(await _automation_performance_rows(session, start, end))
+    scoped_rows.sort(key=lambda r: r["date"], reverse=True)
+    scoped_rows = scoped_rows[:limit]
 
     _cache_set(cache_key, scoped_rows)
     return scoped_rows
@@ -688,12 +781,26 @@ async def dashboard_kpis(
         "email_open_rate": ("opens", "delivered", f"{cur['opens']:,} opened"),
         "avg_click_rate": ("clicks", "delivered", f"{cur['clicks']:,} clicked"),
     }
+    bounce_rate_cur = rate(cur, "bounces", "sent")
+    complaint_rate_cur = rate(cur, "complaints", "delivered")
     kpis = {
         "emails_delivered": _kpi(
             cur["delivered"],
             f"{cur['delivered']:,}",
             _trend(cur["delivered"], prev["delivered"]),
             delivered_detail,
+        ),
+        "bounced": _kpi(
+            cur["bounces"],
+            f"{cur['bounces']:,}",
+            _trend(cur["bounces"], prev["bounces"]),
+            f"{bounce_rate_cur:.1f}% bounce rate",
+        ),
+        "complaints": _kpi(
+            cur["complaints"],
+            f"{cur['complaints']:,}",
+            _trend(cur["complaints"], prev["complaints"]),
+            f"{complaint_rate_cur:.2f}% complaint rate",
         ),
         "total_subscribers": _kpi(
             subscribed, f"{subscribed:,}", _trend(subscribed, subscribed_before)
@@ -704,3 +811,195 @@ async def dashboard_kpis(
         value = rate(cur, num, den)
         kpis[key] = _kpi(value, f"{value:.1f}%", round(value - rate(prev, num, den), 1), detail)
     return kpis
+
+
+async def campaign_report(session: AsyncSession, campaign_id: str) -> dict[str, Any]:
+    """Return full platform delivery/engagement report and recipient log for one campaign."""
+    campaign = await session.get(Campaign, campaign_id)
+    if campaign is None:
+        raise NotFoundError("Campaign not found")
+
+    msgs = list(
+        await session.scalars(
+            select(EmailMessage)
+            .where(EmailMessage.campaign_id == campaign_id)
+            .order_by(EmailMessage.created_at.desc())
+            .limit(500)
+        )
+    )
+    complained_count = sum(1 for m in msgs if m.status is MessageStatus.COMPLAINED)
+    sent = campaign.sent_count or sum(1 for m in msgs if m.sent_at is not None)
+    delivered = campaign.delivered_count or sum(
+        1 for m in msgs if m.status in (MessageStatus.DELIVERED, MessageStatus.SENT, MessageStatus.HUMAN_OPENED)
+    )
+    opened = campaign.opened_count or sum(1 for m in msgs if m.opened)
+    clicked = campaign.clicked_count or sum(1 for m in msgs if m.clicked)
+    bounced = campaign.bounced_count or sum(1 for m in msgs if m.status is MessageStatus.BOUNCED)
+    unsubscribed = campaign.unsubscribed_count
+
+    return {
+        "id": campaign.id,
+        "name": campaign.name,
+        "subject": campaign.subject,
+        "type": campaign.type.value,
+        "status": campaign.status.value,
+        "audience": campaign.audience,
+        "recipients": campaign.recipients,
+        "scheduled_at": campaign.scheduled_at,
+        "started_at": campaign.started_at,
+        "sent_at": campaign.sent_at,
+        "created_at": campaign.created_at,
+        "sent": sent,
+        "delivered": delivered,
+        "opened": opened,
+        "clicked": clicked,
+        "bounced": bounced,
+        "complaints": complained_count,
+        "unsubscribed": unsubscribed,
+        "delivery_rate": _pct(delivered, sent) or 0.0,
+        "open_rate": _pct(opened, delivered) or 0.0,
+        "click_rate": _pct(clicked, delivered) or 0.0,
+        "bounce_rate": _pct(bounced, sent) or 0.0,
+        "complaint_rate": _pct(complained_count, delivered) or 0.0,
+        "messages": [
+            {
+                "id": m.id,
+                "to_email": m.to_email,
+                "status": m.status.value,
+                "sent_at": m.sent_at,
+                "delivered_at": m.delivered_at,
+                "opened_at": m.first_opened_at if not m.is_bot_suspected else None,
+                "clicked_at": m.first_clicked_at,
+                "bounced_at": m.bounced_at,
+                "complained_at": m.complained_at,
+                "open_count": m.open_count,
+                "click_count": m.click_count,
+                "error": m.error,
+            }
+            for m in msgs
+        ],
+    }
+
+
+async def automation_report(
+    session: AsyncSession, automation_id: str, *, node_id: str | None = None
+) -> dict[str, Any]:
+    """Return aggregated and per-Email-node delivery & engagement metrics for one automation."""
+    automation = await session.get(Automation, automation_id)
+    if automation is None:
+        raise NotFoundError("Automation not found")
+
+    raw_nodes = (
+        automation.published_nodes
+        if automation.status.value == "Active" and automation.published_nodes
+        else automation.nodes
+    ) or []
+    email_nodes = [n for n in raw_nodes if n.get("kind") == "Email" and n.get("id")]
+    node_meta: dict[str, dict[str, str]] = {}
+    for n in email_nodes:
+        nid = str(n["id"])
+        cfg = n.get("config") or {}
+        node_meta[nid] = {
+            "node_id": nid,
+            "label": str(n.get("label") or "Email"),
+            "subject": str(cfg.get("subject") or ""),
+        }
+
+    all_msgs = list(
+        await session.scalars(
+            select(EmailMessage)
+            .where(EmailMessage.automation_id == automation_id)
+            .order_by(EmailMessage.created_at.desc())
+            .limit(500)
+        )
+    )
+
+    def _resolve_node_id(msg: EmailMessage) -> str | None:
+        if msg.automation_node_id and msg.automation_node_id in node_meta:
+            return msg.automation_node_id
+        if msg.automation_node_id:
+            return msg.automation_node_id
+        # Fallback for historical messages sent before automation_node_id was added
+        subj = (msg.subject or "").strip().lower()
+        for nid, info in node_meta.items():
+            if info["subject"] and info["subject"].strip().lower() == subj:
+                return nid
+            if info["label"].strip().lower() == subj:
+                return nid
+        return None
+
+    def _summarize(rows: list[EmailMessage], fallback_sent: int = 0) -> dict[str, Any]:
+        sent = sum(1 for m in rows if m.status not in (MessageStatus.FAILED, MessageStatus.QUEUED))
+        total_sent = max(sent, fallback_sent)
+        bounced = sum(1 for m in rows if m.status is MessageStatus.BOUNCED)
+        complaints = sum(1 for m in rows if m.status is MessageStatus.COMPLAINED)
+        delivered = max(0, sent - bounced)
+        opened = sum(1 for m in rows if m.opened)
+        clicked = sum(1 for m in rows if m.clicked)
+        return {
+            "sent": total_sent,
+            "delivered": delivered,
+            "opened": opened,
+            "clicked": clicked,
+            "bounced": bounced,
+            "complaints": complaints,
+            "delivery_rate": _pct(delivered, total_sent) or 0.0,
+            "open_rate": _pct(opened, delivered) or 0.0,
+            "click_rate": _pct(clicked, delivered) or 0.0,
+            "bounce_rate": _pct(bounced, total_sent) or 0.0,
+        }
+
+    msgs_by_node: dict[str, list[EmailMessage]] = {nid: [] for nid in node_meta}
+    for m in all_msgs:
+        resolved = _resolve_node_id(m)
+        if resolved:
+            msgs_by_node.setdefault(resolved, []).append(m)
+
+    node_breakdown: list[dict[str, Any]] = []
+    for nid, info in node_meta.items():
+        stats = _summarize(msgs_by_node.get(nid, []))
+        node_breakdown.append({**info, **stats})
+    for nid, rows in msgs_by_node.items():
+        if nid not in node_meta and rows:
+            stats = _summarize(rows)
+            node_breakdown.append(
+                {"node_id": nid, "label": rows[0].subject or "Removed email step", "subject": rows[0].subject or "", **stats}
+            )
+
+    filtered_msgs = (
+        [m for m in all_msgs if _resolve_node_id(m) == node_id]
+        if node_id
+        else all_msgs
+    )
+    summary = _summarize(
+        filtered_msgs,
+        fallback_sent=0 if node_id else automation.emails_sent,
+    )
+
+    return {
+        "id": automation.id,
+        "name": automation.name,
+        "status": automation.status.value,
+        "enrolled_count": automation.enrolled_count,
+        "completed_count": automation.completed_count,
+        "selected_node_id": node_id,
+        **summary,
+        "node_breakdown": node_breakdown,
+        "messages": [
+            {
+                "id": m.id,
+                "node_id": _resolve_node_id(m),
+                "node_label": node_meta.get(_resolve_node_id(m) or "", {}).get("label") or m.subject or "Email",
+                "to_email": m.to_email,
+                "status": m.status.value,
+                "sent_at": m.sent_at,
+                "delivered_at": m.delivered_at,
+                "opened_at": m.first_opened_at if not m.is_bot_suspected else None,
+                "clicked_at": m.first_clicked_at,
+                "bounced_at": m.bounced_at,
+                "complained_at": m.complained_at,
+                "error": m.error,
+            }
+            for m in filtered_msgs
+        ],
+    }

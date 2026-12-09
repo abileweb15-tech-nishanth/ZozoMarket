@@ -4,14 +4,15 @@ import { useCallback, useEffect, useState } from 'react'
 import Link from 'next/link'
 import {
   AlertCircle,
+  AlertTriangle,
   ArrowRight,
   CalendarDays,
-  CheckCircle2,
   Mail,
   MailCheck,
   MailOpen,
   MousePointerClick,
   RefreshCw,
+  ShieldAlert,
   Users,
 } from 'lucide-react'
 import { toast } from 'sonner'
@@ -56,9 +57,7 @@ const LABEL_TO_SOURCE: Record<(typeof SOURCE_LABELS)[number], MailSource> = {
 }
 
 const BAR_METRIC_OPTIONS = [
-  'Delivery, Open & Click %',
   'Open & Click %',
-  'Delivery %',
   'Open %',
   'Click %',
   'Email Counts',
@@ -163,7 +162,7 @@ export default function DashboardPage() {
   const [trendMetric, setTrendMetric] = useState('All Metrics')
   const [barCampaignId, setBarCampaignId] = useState('all')
   const [barTypeFilter, setBarTypeFilter] = useState('All Types')
-  const [barMetricFilter, setBarMetricFilter] = useState('Delivery, Open & Click %')
+  const [barMetricFilter, setBarMetricFilter] = useState('Open & Click %')
 
   const activeRange = computeDashboardRange(dateRange)
   const effectiveTrendInterval: 'day' | 'week' | 'month' =
@@ -386,17 +385,10 @@ export default function DashboardPage() {
           { key: 'clicksCount', label: 'Clicks', color: C.indigo },
         ]
       : [
-          ...(barMetricFilter === 'Delivery, Open & Click %' || barMetricFilter === 'Delivery %'
-            ? [{ key: 'delivery', label: 'Delivery %', color: C.green }]
-            : []),
-          ...(barMetricFilter === 'Delivery, Open & Click %' ||
-          barMetricFilter === 'Open & Click %' ||
-          barMetricFilter === 'Open %'
+          ...(barMetricFilter === 'Open & Click %' || barMetricFilter === 'Open %'
             ? [{ key: 'open', label: 'Open %', color: C.primary }]
             : []),
-          ...(barMetricFilter === 'Delivery, Open & Click %' ||
-          barMetricFilter === 'Open & Click %' ||
-          barMetricFilter === 'Click %'
+          ...(barMetricFilter === 'Open & Click %' || barMetricFilter === 'Click %'
             ? [{ key: 'click', label: 'Click %', color: C.indigo }]
             : []),
         ]
@@ -514,13 +506,13 @@ export default function DashboardPage() {
 
       {/* KPI cards */}
       {loadingKpis ? (
-        <div className="mb-6 grid grid-cols-1 gap-4 sm:grid-cols-2 lg:grid-cols-3 xl:grid-cols-6">
-          {Array.from({ length: 6 }).map((_, idx) => (
-            <KpiCardSkeleton key={idx} withDetail={idx <= 3} />
+        <div className="mb-6 grid grid-cols-1 gap-4 sm:grid-cols-2 lg:grid-cols-4">
+          {Array.from({ length: 7 }).map((_, idx) => (
+            <KpiCardSkeleton key={idx} withDetail={idx <= 4} />
           ))}
         </div>
       ) : kpis ? (
-        <div className="mb-6 grid grid-cols-1 gap-4 sm:grid-cols-2 lg:grid-cols-3 xl:grid-cols-6">
+        <div className="mb-6 grid grid-cols-1 gap-4 sm:grid-cols-2 lg:grid-cols-4">
           <KpiCard
             label="Emails delivered"
             value={kpis.emailsDelivered.value}
@@ -543,11 +535,18 @@ export default function DashboardPage() {
             icon={MousePointerClick}
           />
           <KpiCard
-            label="Delivery rate"
-            value={kpis.deliveryRate.value}
-            detail={kpis.deliveryRate.detail}
-            trend={kpis.deliveryRate.trend}
-            icon={CheckCircle2}
+            label="Bounced"
+            value={kpis.bounced?.value ?? '0'}
+            detail={kpis.bounced?.detail ?? '0.0% bounce rate'}
+            trend={kpis.bounced?.trend}
+            icon={AlertTriangle}
+          />
+          <KpiCard
+            label="Complaints"
+            value={kpis.complaints?.value ?? '0'}
+            detail={kpis.complaints?.detail ?? '0.00% complaint rate'}
+            trend={kpis.complaints?.trend}
+            icon={ShieldAlert}
           />
           <KpiCard
             label="Total subscribers"

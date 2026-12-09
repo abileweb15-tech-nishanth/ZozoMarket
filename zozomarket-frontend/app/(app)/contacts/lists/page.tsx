@@ -438,7 +438,7 @@ export default function ListsSegmentsPage() {
                   label="Status"
                   value={form.status}
                   onChange={(v) => setForm({ ...form, status: v })}
-                  options={['All statuses', 'Subscribed', 'Unsubscribed', 'Bounced']}
+                  options={['All statuses', 'Subscribed', 'Unsubscribed', 'Pending']}
                   className="w-full"
                 />
               </div>

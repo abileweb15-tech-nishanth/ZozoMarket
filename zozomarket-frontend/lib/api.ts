@@ -36,6 +36,7 @@ export type EmailCampaign = {
   fromName?: string | null
   fromEmail?: string | null
   audienceTags?: string[]
+  segmentId?: string | null
 }
 
 export type Contact = {
@@ -64,12 +65,15 @@ export type Segment = {
 
 export type CalendarEvent = {
   id: string
-  campaignId?: string
+  kind?: 'campaign' | 'automation'
+  campaignId?: string | null
+  automationId?: string | null
   title: string
   date: string
   time: string
   type: 'Newsletter' | 'Promotional' | 'Automated' | 'Announcement'
   status: string
+  recipients?: number
 }
 
 export type TemplateGlobalStyle = {
@@ -245,6 +249,7 @@ export type CampaignDraft = EmailCampaign & {
   globalStyle?: Partial<TemplateGlobalStyle>
   html: string
   audienceTags: string[]
+  segmentId?: string | null
 }
 
 export type Template = {
@@ -335,6 +340,7 @@ export type EmailPerformancePoint = {
 }
 
 export type AnalyticsCampaign = EmailCampaign & {
+  kind?: 'campaign' | 'automation'
   sent?: number
   delivered?: number
   opens?: number
@@ -370,8 +376,104 @@ export type DashboardKPIs = {
   deliveryRate: Kpi
   emailOpenRate: Kpi
   avgClickRate: Kpi
+  bounced: Kpi
+  complaints: Kpi
   totalSubscribers: Kpi
   scheduledCampaigns: Kpi
+}
+
+export type CampaignReportMessage = {
+  id: string
+  toEmail: string
+  status: string
+  sentAt: string | null
+  deliveredAt: string | null
+  openedAt: string | null
+  clickedAt: string | null
+  bouncedAt: string | null
+  complainedAt: string | null
+  openCount: number
+  clickCount: number
+  error: string | null
+}
+
+export type CampaignReport = {
+  id: string
+  name: string
+  subject: string
+  type: string
+  status: string
+  audience: string
+  recipients: number
+  scheduledAt: string | null
+  startedAt: string | null
+  sentAt: string | null
+  createdAt: string
+  sent: number
+  delivered: number
+  opened: number
+  clicked: number
+  bounced: number
+  complaints: number
+  unsubscribed: number
+  deliveryRate: number
+  openRate: number
+  clickRate: number
+  bounceRate: number
+  complaintRate: number
+  messages: CampaignReportMessage[]
+}
+
+export type AutomationNodeReport = {
+  nodeId: string
+  label: string
+  subject: string
+  sent: number
+  delivered: number
+  opened: number
+  clicked: number
+  bounced: number
+  complaints: number
+  deliveryRate: number
+  openRate: number
+  clickRate: number
+  bounceRate: number
+}
+
+export type AutomationReportMessage = {
+  id: string
+  nodeId: string | null
+  nodeLabel: string
+  toEmail: string
+  status: string
+  sentAt: string | null
+  deliveredAt: string | null
+  openedAt: string | null
+  clickedAt: string | null
+  bouncedAt: string | null
+  complainedAt: string | null
+  error: string | null
+}
+
+export type AutomationReport = {
+  id: string
+  name: string
+  status: string
+  enrolledCount: number
+  completedCount: number
+  selectedNodeId?: string | null
+  sent: number
+  delivered: number
+  opened: number
+  clicked: number
+  bounced: number
+  complaints: number
+  deliveryRate: number
+  openRate: number
+  clickRate: number
+  bounceRate: number
+  nodeBreakdown: AutomationNodeReport[]
+  messages: AutomationReportMessage[]
 }
 
 export type AutomationStatus = 'Draft' | 'Active' | 'Paused' | 'Archived'
@@ -406,6 +508,8 @@ export type Automation = {
   enrolledCount: number
   completedCount: number
   emailsSent: number
+  openRate?: number | null
+  clickRate?: number | null
   createdAt: string
 }
 
@@ -592,7 +696,7 @@ type Envelope<T> = { success: boolean; data?: T; error?: string }
 /** List response envelope: { success, data: T[], total, page, pageSize, pages } */
 type ListEnvelope<T> = { success: boolean; data: T[]; total: number; page: number; pageSize: number; pages: number; error?: string }
 
-async function refreshAccessToken() {
+export async function refreshAccessToken() {
   const refreshToken = getRefreshToken()
   if (!refreshToken) return false
   const response = await fetch(`${API_BASE}/auth/refresh`, {
@@ -779,10 +883,12 @@ export const api = {
     /** Returns all campaigns (up to 200). Uses listRequest to unwrap the ListResponse envelope. */
     list: () => listRequest<EmailCampaign>(`/campaigns?${page}`),
     get: (id: string) => request<CampaignDraft>(`/campaigns/${id}`),
+    report: (id: string) => request<CampaignReport>(`/campaigns/${id}/report`),
     create: (data: {
       name: string
       audience?: string
       audienceTags?: string[]
+      segmentId?: string | null
       type?: EmailCampaign['type']
       subject?: string
       preheader?: string
@@ -798,6 +904,7 @@ export const api = {
       name?: string
       audience?: string
       audienceTags?: string[]
+      segmentId?: string | null
       type?: EmailCampaign['type']
       subject?: string
       preheader?: string
@@ -808,9 +915,14 @@ export const api = {
       globalStyle?: Partial<TemplateGlobalStyle>
       html?: string
     }) => request<CampaignDraft>(`/campaigns/${id}`, { method: 'PATCH', body: JSON.stringify(updates) }),
-    estimate: (tags: string[]) => {
-      const query = tags.map((tag) => `tags=${encodeURIComponent(tag)}`).join('&')
-      return request<{ recipients: number; audienceTags: string[] }>(`/campaigns/estimate${query ? `?${query}` : ''}`)
+    estimate: (tags: string[], segmentId?: string | null) => {
+      const qs = new URLSearchParams()
+      tags.forEach((tag) => qs.append('tags', tag))
+      if (segmentId) qs.set('segmentId', segmentId)
+      const query = qs.toString()
+      return request<{ recipients: number; audienceTags: string[]; segmentId?: string | null }>(
+        `/campaigns/estimate${query ? `?${query}` : ''}`,
+      )
     },
     delete: (id: string) =>
       request<unknown>(`/campaigns/${id}`, { method: 'DELETE' }).then(() => {
@@ -1169,6 +1281,10 @@ export const api = {
     test: (id: string, email: string, nodeId?: string) =>
       request<{ enrolled: number }>(`/automations/${id}/test`, { method: 'POST', body: JSON.stringify({ email, ...(nodeId ? { nodeId } : {}) }) }),
     stats: (id: string) => request<Record<string, number>>(`/automations/${id}/stats`),
+    report: (id: string, nodeId?: string | null) =>
+      request<AutomationReport>(
+        `/automations/${id}/report${nodeId ? `?nodeId=${encodeURIComponent(nodeId)}` : ''}`,
+      ),
     enrollments: (id: string) => listRequest<AutomationEnrollment>(`/automations/${id}/enrollments?${page}`),
     steps: (id: string) => listRequest<AutomationStep>(`/automations/${id}/steps?${page}`),
   },

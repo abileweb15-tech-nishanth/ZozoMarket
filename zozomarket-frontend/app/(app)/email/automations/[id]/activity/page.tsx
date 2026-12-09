@@ -4,15 +4,42 @@ import Link from 'next/link'
 import { use, useEffect, useState } from 'react'
 import { toast } from 'sonner'
 import { Button } from '@/components/ui/button'
-import { EmptyState, KpiCard, KpiCardSkeleton, PageHeader, Panel, StatusBadge, TableSkeleton, TableWrap, td, th } from '@/components/app/shared'
-import { api, type AutomationEnrollment, type AutomationStep, type FlowNode } from '@/lib/api'
+import { ExportReportMenu } from '@/components/app/export-report-menu'
+import {
+  EmptyState,
+  KpiCard,
+  KpiCardSkeleton,
+  NativeSelect,
+  PageHeader,
+  Panel,
+  StatusBadge,
+  TableSkeleton,
+  TableWrap,
+  td,
+  tdRight,
+  th,
+  thRight,
+} from '@/components/app/shared'
+import { api, type AutomationEnrollment, type AutomationReport, type AutomationStep, type FlowNode } from '@/lib/api'
 import { fmtDate } from '@/lib/format'
-import { ListChecks, Users } from 'lucide-react'
+import { buildAutomationReportDocument } from '@/lib/automation-export'
+import { AlertTriangle, ListChecks, MailCheck, MailOpen, MousePointerClick, Send, Users } from 'lucide-react'
 
 const ENROLLMENT_STATUS: Record<string, string> = {
   active: 'In progress',
   completed: 'Completed',
   exited: 'Exited',
+  failed: 'Failed',
+}
+
+const MESSAGE_STATUS_LABEL: Record<string, string> = {
+  queued: 'Queued',
+  sent: 'Sent',
+  delivered: 'Delivered',
+  human_opened: 'Opened',
+  bot_suspected: 'Bot scan',
+  bounced: 'Bounced',
+  complained: 'Complained',
   failed: 'Failed',
 }
 
@@ -29,8 +56,10 @@ const ACTIONS: Record<string, string> = {
   failed: 'Failed',
 }
 
-const fmtTime = (value: string) =>
-  new Date(value).toLocaleString('en-US', { month: 'short', day: 'numeric', hour: 'numeric', minute: '2-digit' })
+const fmtTime = (value: string | null) => {
+  if (!value) return '—'
+  return new Date(value).toLocaleString('en-US', { month: 'short', day: 'numeric', hour: 'numeric', minute: '2-digit' })
+}
 
 function stepResult(step: AutomationStep) {
   if (step.action === 'condition') return step.result === 'true' ? 'Yes' : 'No'
@@ -45,26 +74,47 @@ export default function AutomationActivityPage({ params }: { params: Promise<{ i
   const [stats, setStats] = useState<Record<string, number>>({})
   const [enrollments, setEnrollments] = useState<AutomationEnrollment[]>([])
   const [steps, setSteps] = useState<AutomationStep[]>([])
+  const [emailReport, setEmailReport] = useState<AutomationReport | null>(null)
+  const [selectedNodeId, setSelectedNodeId] = useState<string>('all')
   const [loading, setLoading] = useState(true)
+  const [loadingReport, setLoadingReport] = useState(false)
+
+  useEffect(() => {
+    const queryNode = new URLSearchParams(window.location.search).get('nodeId')
+    if (queryNode) setSelectedNodeId(queryNode)
+  }, [])
 
   useEffect(() => {
     let active = true
+    const initialNode = new URLSearchParams(window.location.search).get('nodeId')
     Promise.all([
       api.automations.get(id),
       api.automations.stats(id),
       api.automations.enrollments(id),
       api.automations.steps(id),
-    ]).then(([automation, counts, people, log]) => {
+      api.automations.report(id, initialNode).catch(() => null),
+    ]).then(([automation, counts, people, log, mailStats]) => {
       if (!active) return
       setName(automation.name)
       setNodes(automation.nodes ?? [])
       setStats(counts)
       setEnrollments(people)
       setSteps(log)
+      setEmailReport(mailStats)
     }).catch((err: Error) => toast.error(err.message))
       .finally(() => { if (active) setLoading(false) })
     return () => { active = false }
   }, [id])
+
+  const handleSelectNode = (nodeId: string) => {
+    setSelectedNodeId(nodeId)
+    setLoadingReport(true)
+    api.automations
+      .report(id, nodeId === 'all' ? null : nodeId)
+      .then(setEmailReport)
+      .catch((err: Error) => toast.error(err.message))
+      .finally(() => setLoadingReport(false))
+  }
 
   const enrolled = (stats.active ?? 0) + (stats.completed ?? 0) + (stats.exited ?? 0) + (stats.failed ?? 0)
   const counts = [
@@ -84,12 +134,82 @@ export default function AutomationActivityPage({ params }: { params: Promise<{ i
     return row ? row.contactName || row.contactEmail : 'Contact'
   }
 
+  const selectedNodeInfo = emailReport?.nodeBreakdown.find((n) => n.nodeId === selectedNodeId) ?? null
+
+  const emailMetrics = emailReport
+    ? [
+        { label: 'Emails sent', value: emailReport.sent.toLocaleString(), detail: `${emailReport.delivered.toLocaleString()} delivered` },
+        { label: 'Open rate', value: `${emailReport.openRate.toFixed(1)}%`, detail: `${emailReport.opened.toLocaleString()} opened` },
+        { label: 'Click rate', value: `${emailReport.clickRate.toFixed(1)}%`, detail: `${emailReport.clicked.toLocaleString()} clicked` },
+        { label: 'Bounced', value: emailReport.bounced.toLocaleString(), detail: `${emailReport.bounceRate.toFixed(1)}% bounce rate` },
+      ]
+    : []
+
+  const getReportDocument = () =>
+    buildAutomationReportDocument({
+      name,
+      selectedStepLabel: selectedNodeInfo?.label ?? null,
+      counts,
+      emailMetrics,
+      nodeBreakdown: (emailReport?.nodeBreakdown ?? []).map((n) => [
+        n.label,
+        n.subject || '—',
+        String(n.sent),
+        `${n.openRate.toFixed(1)}% (${n.opened})`,
+        `${n.clickRate.toFixed(1)}% (${n.clicked})`,
+        String(n.bounced),
+      ]),
+      messages: (emailReport?.messages ?? []).map((m) => [
+        m.toEmail,
+        m.nodeLabel,
+        MESSAGE_STATUS_LABEL[m.status] ?? m.status,
+        fmtTime(m.sentAt),
+        fmtTime(m.openedAt),
+        fmtTime(m.clickedAt),
+        m.error || '—',
+      ]),
+      enrollments: enrollments.map((row) => [
+        row.contactName || 'Contact',
+        row.contactEmail,
+        ENROLLMENT_STATUS[row.status] ?? row.status,
+        row.status === 'active' ? stepName(row.currentNodeId) : '—',
+        row.status === 'active' && row.nextRunAt ? fmtTime(row.nextRunAt) : '—',
+        fmtDate(row.createdAt),
+      ]),
+      steps: steps.map((step) => [
+        fmtTime(step.createdAt),
+        contactOf(step.enrollmentId),
+        stepName(step.nodeId),
+        ACTIONS[step.action] ?? step.action,
+        stepResult(step),
+      ]),
+    })
+
   return (
     <div className="space-y-6">
       <PageHeader
         title={name}
-        description="People in this funnel and the steps they have taken."
-        actions={<Button variant="outline" nativeButton={false} render={<Link href={`/email/automations/${id}`} />}>Edit funnel</Button>}
+        description="Funnel progress, per-email-step performance, and recipient delivery logs."
+        actions={
+          <div className="flex flex-wrap items-center gap-2">
+            {emailReport && emailReport.nodeBreakdown.length > 0 && (
+              <NativeSelect
+                label="Email step filter"
+                value={selectedNodeId}
+                onChange={handleSelectNode}
+                options={[
+                  { label: 'All Email Steps', value: 'all' },
+                  ...emailReport.nodeBreakdown.map((n) => ({
+                    label: `${n.label}${n.sent ? ` (${n.sent} sent)` : ''}`,
+                    value: n.nodeId,
+                  })),
+                ]}
+              />
+            )}
+            <ExportReportMenu disabled={loading} getDocument={getReportDocument} />
+            <Button variant="outline" nativeButton={false} render={<Link href={`/email/automations/${id}`} />}>Edit funnel</Button>
+          </div>
+        }
       />
       {loading ? (
         <div className="grid grid-cols-2 gap-4 sm:grid-cols-4">
@@ -98,12 +218,138 @@ export default function AutomationActivityPage({ params }: { params: Promise<{ i
           ))}
         </div>
       ) : (
-        <div className="grid grid-cols-2 gap-4 sm:grid-cols-4">
-          {counts.map(([label, value]) => (
-            <KpiCard key={label} label={label} value={String(value)} />
-          ))}
+        <div className="space-y-4">
+          <div className="grid grid-cols-2 gap-4 sm:grid-cols-4">
+            {counts.map(([label, value]) => (
+              <KpiCard key={label} label={label} value={String(value)} />
+            ))}
+          </div>
+          {emailReport && (
+            <div className={`grid grid-cols-2 gap-4 sm:grid-cols-4 ${loadingReport ? 'opacity-60' : ''}`}>
+              <KpiCard
+                label={selectedNodeInfo ? `Sent (${selectedNodeInfo.label})` : 'Emails sent'}
+                value={emailReport.sent.toLocaleString()}
+                detail={`${emailReport.delivered.toLocaleString()} delivered`}
+                icon={Send}
+              />
+              <KpiCard label="Open rate" value={`${emailReport.openRate.toFixed(1)}%`} detail={`${emailReport.opened.toLocaleString()} opened`} icon={MailOpen} />
+              <KpiCard label="Click rate" value={`${emailReport.clickRate.toFixed(1)}%`} detail={`${emailReport.clicked.toLocaleString()} clicked`} icon={MousePointerClick} />
+              <KpiCard label="Bounced" value={emailReport.bounced.toLocaleString()} detail={`${emailReport.bounceRate.toFixed(1)}% bounce rate`} icon={AlertTriangle} />
+            </div>
+          )}
         </div>
       )}
+
+      {!loading && emailReport && emailReport.nodeBreakdown.length > 0 && (
+        <Panel
+          title="Email Step Performance"
+          description="Delivery and engagement metrics for each Email node in this automation. Click any step to filter the report."
+          actions={
+            selectedNodeId !== 'all' ? (
+              <Button size="sm" variant="outline" onClick={() => handleSelectNode('all')}>
+                Show all steps
+              </Button>
+            ) : null
+          }
+          bodyClassName="p-0"
+        >
+          <TableWrap>
+            <table className="w-full">
+              <thead className="border-b border-border bg-muted/60">
+                <tr>
+                  <th scope="col" className={th}>Email Step</th>
+                  <th scope="col" className={th}>Subject</th>
+                  <th scope="col" className={thRight}>Sent</th>
+                  <th scope="col" className={thRight}>Open Rate</th>
+                  <th scope="col" className={thRight}>Click Rate</th>
+                  <th scope="col" className={thRight}>Bounced</th>
+                  <th scope="col" className={thRight}>Filter</th>
+                </tr>
+              </thead>
+              <tbody className="divide-y divide-border">
+                {emailReport.nodeBreakdown.map((n) => {
+                  const isActive = selectedNodeId === n.nodeId
+                  return (
+                    <tr
+                      key={n.nodeId}
+                      className={`cursor-pointer transition-colors hover:bg-muted/40 ${isActive ? 'bg-primary/5' : ''}`}
+                      onClick={() => handleSelectNode(isActive ? 'all' : n.nodeId)}
+                    >
+                      <td className={`${td} font-medium`}>
+                        <div className="flex items-center gap-2">
+                          <MailCheck className="size-3.5 shrink-0 text-primary" />
+                          <span>{n.label}</span>
+                        </div>
+                      </td>
+                      <td className={`${td} max-w-xs truncate text-muted-foreground`}>{n.subject || '—'}</td>
+                      <td className={tdRight}>{n.sent.toLocaleString()}</td>
+                      <td className={tdRight}>
+                        <span className="font-semibold text-foreground">{n.openRate.toFixed(1)}%</span>
+                        <span className="ml-1 text-xs text-muted-foreground">({n.opened})</span>
+                      </td>
+                      <td className={tdRight}>
+                        <span>{n.clickRate.toFixed(1)}%</span>
+                        <span className="ml-1 text-xs text-muted-foreground">({n.clicked})</span>
+                      </td>
+                      <td className={tdRight}>{n.bounced.toLocaleString()}</td>
+                      <td className={tdRight}>
+                        <span className="text-xs font-medium text-primary">
+                          {isActive ? 'Showing' : 'View Step'}
+                        </span>
+                      </td>
+                    </tr>
+                  )
+                })}
+              </tbody>
+            </table>
+          </TableWrap>
+        </Panel>
+      )}
+
+      <Panel
+        title={selectedNodeInfo ? `Recipient delivery log — ${selectedNodeInfo.label}` : 'Recipient delivery log'}
+        description={
+          emailReport
+            ? `${emailReport.messages.length} email${emailReport.messages.length === 1 ? '' : 's'} recorded${selectedNodeInfo ? ` for "${selectedNodeInfo.label}"` : ''}`
+            : 'Per-recipient delivery and interaction timeline'
+        }
+        bodyClassName="p-0"
+      >
+        {loading || loadingReport ? (
+          <TableSkeleton columns={6} rows={4} />
+        ) : !emailReport || emailReport.messages.length === 0 ? (
+          <EmptyState
+            icon={MailCheck}
+            title="No email deliveries recorded yet"
+            description="Emails sent by this automation will show per-recipient delivery, opens, clicks, and bounces here."
+          />
+        ) : (
+          <TableWrap>
+            <table className="w-full">
+              <thead className="border-b border-border bg-muted/60">
+                <tr>
+                  {['Recipient', 'Email Step', 'Status', 'Sent at', 'Opened', 'Clicked', 'Details'].map((heading) => (
+                    <th key={heading} scope="col" className={th}>{heading}</th>
+                  ))}
+                </tr>
+              </thead>
+              <tbody className="divide-y divide-border">
+                {emailReport.messages.map((m) => (
+                  <tr key={m.id} className="transition-colors hover:bg-muted/40">
+                    <td className={`${td} font-medium`}>{m.toEmail}</td>
+                    <td className={`${td} text-muted-foreground`}>{m.nodeLabel}</td>
+                    <td className={td}><StatusBadge status={MESSAGE_STATUS_LABEL[m.status] ?? m.status} /></td>
+                    <td className={`${td} whitespace-nowrap text-muted-foreground`}>{fmtTime(m.sentAt)}</td>
+                    <td className={`${td} whitespace-nowrap text-muted-foreground`}>{fmtTime(m.openedAt)}</td>
+                    <td className={`${td} whitespace-nowrap text-muted-foreground`}>{fmtTime(m.clickedAt)}</td>
+                    <td className={`${td} max-w-xs truncate text-xs text-muted-foreground`}>{m.error || '—'}</td>
+                  </tr>
+                ))}
+              </tbody>
+            </table>
+          </TableWrap>
+        )}
+      </Panel>
 
       <Panel title="Enrollments" description="Contacts currently moving through or finished with this automation" bodyClassName="p-0">
         {loading ? (

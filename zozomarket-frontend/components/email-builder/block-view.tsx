@@ -41,23 +41,25 @@ function Picture({
   alt,
   className,
   width,
+  inColumn = false,
 }: {
   src?: string
   alt: string
   className?: string
   width?: number
+  inColumn?: boolean
 }) {
-  const style = {
-    width: width ?? '100%',
-    maxWidth: '100%',
-    height: src ? 'auto' : Math.round((width ?? 220) * 0.58),
-  } as React.CSSProperties
   if (!src) {
+    const emptyStyle = {
+      width: inColumn ? '100%' : (width ?? '100%'),
+      maxWidth: '100%',
+      height: inColumn ? 112 : Math.min(180, Math.round((width ?? 220) * 0.45)),
+    } as React.CSSProperties
     return (
       <div
-        style={style}
+        style={emptyStyle}
         className={cn(
-          'inline-flex items-center justify-center rounded-md border border-dashed border-border bg-muted/60 text-xs text-muted-foreground',
+          'flex items-center justify-center rounded-md border border-dashed border-border bg-muted/60 px-2 text-center text-xs text-muted-foreground',
           className,
         )}
       >
@@ -65,6 +67,11 @@ function Picture({
       </div>
     )
   }
+  const style = {
+    width: width ?? '100%',
+    maxWidth: '100%',
+    height: 'auto',
+  } as React.CSSProperties
   return <img src={src} alt={alt} style={style} className={className} />
 }
 
@@ -137,6 +144,7 @@ type BlockViewProps = {
   globalStyle?: Partial<TemplateGlobalStyle>
   selectedId?: string | null
   readOnly?: boolean
+  inColumn?: boolean
   onSelectBlock?: (id: string) => void
   onAddColumnChild?: (columnBlockId: string, colIndex: number, type: EmailBlock['type']) => void
 }
@@ -147,6 +155,7 @@ export function BlockView({
   globalStyle,
   selectedId,
   readOnly,
+  inColumn = false,
   onSelectBlock,
   onAddColumnChild,
 }: BlockViewProps) {
@@ -249,13 +258,17 @@ export function BlockView({
           }}
         >
           <span
-            className="inline-block overflow-hidden"
+            className={cn(
+              'max-w-full overflow-hidden',
+              !block.image && inColumn ? 'block w-full' : 'inline-block',
+            )}
             style={{ borderRadius: block.imageRadius ?? 4 }}
           >
             <Picture
               src={block.image}
               alt={display(block.text)}
               width={block.width ?? 600}
+              inColumn={inColumn}
               className="block"
             />
           </span>
@@ -410,7 +423,7 @@ export function BlockView({
                     borderRadius: cs?.borderRadius ?? 6,
                   }}
                   className={cn(
-                    'flex min-h-[72px] flex-col gap-1 transition-colors',
+                    'flex min-h-[72px] min-w-0 flex-col gap-1 overflow-hidden transition-colors',
                     justifyCls,
                     !(cs?.borderWidth && cs.borderWidth > 0) &&
                       'border border-dashed border-border/70',
@@ -451,6 +464,7 @@ export function BlockView({
                           globalStyle={globalStyle}
                           selectedId={selectedId}
                           readOnly={readOnly}
+                          inColumn
                           onSelectBlock={onSelectBlock}
                           onAddColumnChild={onAddColumnChild}
                         />
@@ -567,6 +581,7 @@ export function BlockView({
                 src={block.image}
                 alt={meta.title}
                 width={block.width ?? (isVertical ? 260 : 140)}
+                inColumn={inColumn}
                 className="inline-block rounded-md object-cover"
               />
             </div>

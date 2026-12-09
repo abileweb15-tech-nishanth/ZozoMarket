@@ -2,9 +2,11 @@
 
 import { useRouter } from 'next/navigation'
 import { useEffect, useMemo, useRef, useState } from 'react'
-import { LayoutTemplate, Pencil, Trash2 } from 'lucide-react'
+import { LayoutTemplate, Pencil, Plus, Trash2 } from 'lucide-react'
 import { toast } from 'sonner'
 import { Button } from '@/components/ui/button'
+import { Input } from '@/components/ui/input'
+import { Label } from '@/components/ui/label'
 import {
   Dialog,
   DialogContent,
@@ -20,11 +22,13 @@ import {
   EmptyState,
   ConfirmDialog,
   CardGridSkeleton,
+  NativeSelect,
 } from '@/components/app/shared'
 import { Skeleton } from '@/components/ui/skeleton'
 import { api, type EmailBlock, type TemplateGlobalStyle, type WorkspaceSettings } from '@/lib/api'
 import {
   TEMPLATE_CATEGORIES,
+  blankDesign,
   defaultGlobalStyle,
   ensureFooter,
   starterLayouts,
@@ -124,6 +128,11 @@ export default function TemplatesPage() {
   const [thumbs, setThumbs] = useState<Record<string, string>>({})
   const [busy, setBusy] = useState(false)
   const [toDelete, setToDelete] = useState<Card | null>(null)
+  const [createOpen, setCreateOpen] = useState(false)
+  const [newName, setNewName] = useState('')
+  const [newCategory, setNewCategory] = useState<string>(TEMPLATE_CATEGORIES[0] ?? 'Newsletter')
+  const [newSubject, setNewSubject] = useState('')
+  const [creating, setCreating] = useState(false)
 
   useEffect(() => {
     let active = true
@@ -245,6 +254,46 @@ export default function TemplatesPage() {
     }
   }
 
+  const openCreateDialog = () => {
+    setNewName('')
+    setNewSubject('')
+    setNewCategory(
+      cat !== 'All' && (TEMPLATE_CATEGORIES as readonly string[]).includes(cat)
+        ? cat
+        : (TEMPLATE_CATEGORIES[0] ?? 'Newsletter'),
+    )
+    setCreateOpen(true)
+  }
+
+  const handleCreateTemplate = async (event?: React.FormEvent) => {
+    event?.preventDefault()
+    if (creating) return
+    const trimmed = newName.trim()
+    if (!trimmed) {
+      toast.error('Enter a template name')
+      return
+    }
+    setCreating(true)
+    try {
+      const ws = workspace ?? (await api.workspace.get())
+      const created = await api.templates.create({
+        name: trimmed,
+        category: newCategory,
+        subject: newSubject.trim() || trimmed,
+        preheader: '',
+        design: ensureFooter(blankDesign(ws), ws),
+        globalStyle: defaultGlobalStyle(ws),
+      })
+      setCreateOpen(false)
+      toast.success(`Created template "${created.name}"`)
+      router.push(`/email/builder?template=${encodeURIComponent(created.id)}`)
+    } catch (err) {
+      toast.error(err instanceof Error ? err.message : 'Could not create template')
+    } finally {
+      setCreating(false)
+    }
+  }
+
   const useTemplate = async (item: Card) => {
     setBusy(true)
     try {
@@ -361,7 +410,15 @@ export default function TemplatesPage() {
 
   return (
     <div>
-      <PageHeader title="Email Templates" description="Start from a saved layout or one of the starter emails." />
+      <PageHeader
+        title="Email Templates"
+        description="Start from a saved layout or one of the starter emails."
+        actions={
+          <Button type="button" onClick={openCreateDialog}>
+            <Plus className="mr-1.5 size-4" /> Create Template
+          </Button>
+        }
+      />
       <div className="mb-6 flex flex-col gap-3 lg:flex-row lg:items-center lg:justify-between">
         <div role="group" aria-label="Categories" className="flex flex-wrap gap-1.5">
           {categories.map((item) => (
@@ -466,6 +523,57 @@ export default function TemplatesPage() {
               Use Template
             </Button>
           </DialogFooter>
+        </DialogContent>
+      </Dialog>
+      <Dialog open={createOpen} onOpenChange={(open) => !creating && setCreateOpen(open)}>
+        <DialogContent className="sm:max-w-md">
+          <form onSubmit={(e) => void handleCreateTemplate(e)} className="flex flex-col gap-4">
+            <DialogHeader>
+              <DialogTitle>Create template</DialogTitle>
+              <DialogDescription>
+                Create a reusable email template and open it in the Email Builder.
+              </DialogDescription>
+            </DialogHeader>
+            <div className="space-y-3">
+              <div className="space-y-1.5">
+                <Label htmlFor="tpl-name">Template name</Label>
+                <Input
+                  id="tpl-name"
+                  value={newName}
+                  onChange={(e) => setNewName(e.target.value)}
+                  placeholder="e.g. Monthly Product Digest"
+                  autoFocus
+                />
+              </div>
+              <div className="space-y-1.5">
+                <Label>Category</Label>
+                <NativeSelect
+                  label="Template category"
+                  value={newCategory}
+                  onChange={setNewCategory}
+                  options={[...TEMPLATE_CATEGORIES]}
+                  className="w-full"
+                />
+              </div>
+              <div className="space-y-1.5">
+                <Label htmlFor="tpl-subject">Default subject line (optional)</Label>
+                <Input
+                  id="tpl-subject"
+                  value={newSubject}
+                  onChange={(e) => setNewSubject(e.target.value)}
+                  placeholder="Defaults to template name"
+                />
+              </div>
+            </div>
+            <DialogFooter>
+              <Button type="button" variant="outline" disabled={creating} onClick={() => setCreateOpen(false)}>
+                Cancel
+              </Button>
+              <Button type="submit" disabled={creating}>
+                {creating ? 'Creating…' : 'Create & Edit'}
+              </Button>
+            </DialogFooter>
+          </form>
         </DialogContent>
       </Dialog>
       <ConfirmDialog

@@ -1,31 +1,24 @@
 'use client'
 
+import Link from 'next/link'
 import { useEffect, useState, useCallback, useMemo } from 'react'
 import {
   AlertTriangle,
   ArrowRight,
-  ChevronDown,
-  Download,
-  FileSpreadsheet,
-  FileText,
+  ExternalLink,
   Filter,
   Layers,
   MailCheck,
   MailOpen,
   MousePointerClick,
-  Printer,
   RefreshCw,
   Send,
   ShieldAlert,
+  Workflow,
 } from 'lucide-react'
 import { toast } from 'sonner'
 import { Button } from '@/components/ui/button'
-import {
-  DropdownMenu,
-  DropdownMenuContent,
-  DropdownMenuItem,
-  DropdownMenuTrigger,
-} from '@/components/ui/dropdown-menu'
+import { ExportReportMenu } from '@/components/app/export-report-menu'
 import {
   PageHeader,
   KpiCard,
@@ -45,9 +38,7 @@ import {
 import { Skeleton } from '@/components/ui/skeleton'
 import { TrendChart, BarsChart, C } from '@/components/app/charts'
 import {
-  exportAnalyticsToCsv,
-  exportAnalyticsToPdf,
-  openPrintablePdfReport,
+  buildAnalyticsReportDocument,
   type AnalyticsExportPayload,
   type ExportKpiItem,
 } from '@/lib/analytics-export'
@@ -55,6 +46,9 @@ import {
   api,
   type AnalyticsCampaign,
   type AnalyticsOverview,
+  type Automation,
+  type AutomationReport,
+  type CampaignReport,
   type EmailPerformancePoint,
   type MailSource,
   type SesAnalyticsResponse,
@@ -153,6 +147,15 @@ export default function EmailAnalyticsPage() {
   const [barMetricFilter, setBarMetricFilter] = useState<string>('Delivery, Open & Click %')
   const [analyticsError, setAnalyticsError] = useState<string | null>(null)
   const [reloadNonce, setReloadNonce] = useState(0)
+
+  // Individual Campaign & Automation Report Filter State
+  const [automations, setAutomations] = useState<Automation[]>([])
+  const [reportKindFilter, setReportKindFilter] = useState<'All' | 'Email Campaigns' | 'Email Automations'>('All')
+  const [reportTargetKey, setReportTargetKey] = useState<string>('none')
+  const [reportAutoNodeId, setReportAutoNodeId] = useState<string>('all')
+  const [individualCampaignReport, setIndividualCampaignReport] = useState<CampaignReport | null>(null)
+  const [individualAutomationReport, setIndividualAutomationReport] = useState<AutomationReport | null>(null)
+  const [loadingIndividual, setLoadingIndividual] = useState(false)
 
   // AWS SES CloudWatch State
   const [timeframe, setTimeframe] = useState<string>('30d')
@@ -267,6 +270,46 @@ export default function EmailAnalyticsPage() {
       active = false
     }
   }, [activeDateRange, mailSource, effectiveTrendInterval, selectedCampaignId, reloadNonce])
+
+  useEffect(() => {
+    let active = true
+    api.automations.list().then((rows) => {
+      if (active) setAutomations(rows)
+    }).catch(() => {})
+    return () => {
+      active = false
+    }
+  }, [reloadNonce])
+
+  useEffect(() => {
+    if (!reportTargetKey || reportTargetKey === 'none') {
+      setIndividualCampaignReport(null)
+      setIndividualAutomationReport(null)
+      return
+    }
+    let active = true
+    setLoadingIndividual(true)
+    if (reportTargetKey.startsWith('campaign:')) {
+      const cid = reportTargetKey.slice('campaign:'.length)
+      setIndividualAutomationReport(null)
+      api.campaigns.report(cid)
+        .then((res) => { if (active) setIndividualCampaignReport(res) })
+        .catch(() => { if (active) setIndividualCampaignReport(null) })
+        .finally(() => { if (active) setLoadingIndividual(false) })
+    } else if (reportTargetKey.startsWith('automation:')) {
+      const aid = reportTargetKey.slice('automation:'.length)
+      setIndividualCampaignReport(null)
+      api.automations.report(aid, reportAutoNodeId === 'all' ? null : reportAutoNodeId)
+        .then((res) => { if (active) setIndividualAutomationReport(res) })
+        .catch(() => { if (active) setIndividualAutomationReport(null) })
+        .finally(() => { if (active) setLoadingIndividual(false) })
+    } else {
+      setLoadingIndividual(false)
+    }
+    return () => {
+      active = false
+    }
+  }, [reportTargetKey, reportAutoNodeId])
 
   const allComparisonCampaigns = useMemo(
     () =>
@@ -534,82 +577,7 @@ export default function EmailAnalyticsPage() {
     }
   }
 
-  const handleExportPdf = () => {
-    try {
-      const payload = getExportPayload()
-      exportAnalyticsToPdf(payload)
-      toast.success('Opening PDF print preview…')
-    } catch {
-      toast.error('Failed to export PDF')
-    }
-  }
-
-  const handlePrintPreview = () => {
-    try {
-      const payload = getExportPayload()
-      openPrintablePdfReport(payload, false)
-      toast.info('Opening printable report preview…')
-    } catch {
-      toast.error('Failed to open preview')
-    }
-  }
-
-  const handleExportCsv = () => {
-    try {
-      const payload = getExportPayload()
-      exportAnalyticsToCsv(payload)
-      toast.success('CSV spreadsheet exported successfully!')
-    } catch {
-      toast.error('Failed to export CSV')
-    }
-  }
-
-  const renderExportMenu = () => (
-    <DropdownMenu>
-      <DropdownMenuTrigger
-        type="button"
-        className="inline-flex h-9 items-center justify-center gap-1.5 rounded-lg border border-border bg-background px-3 text-sm font-medium text-foreground shadow-xs transition-colors hover:bg-muted hover:text-foreground focus-visible:outline-2 focus-visible:outline-ring cursor-pointer"
-      >
-        <Download className="size-4" />
-        Export Report
-        <ChevronDown className="size-3.5 text-muted-foreground" />
-      </DropdownMenuTrigger>
-      <DropdownMenuContent align="end" className="w-60 border border-border bg-popover p-1.5 text-popover-foreground shadow-md">
-        <DropdownMenuItem
-          onClick={handleExportPdf}
-          className="cursor-pointer gap-2.5 rounded-lg px-2.5 py-2 hover:bg-muted transition-colors"
-        >
-          <FileText className="size-4 shrink-0 text-primary" />
-          <div className="flex flex-col">
-            <span className="font-semibold text-xs text-foreground">Save as PDF Report</span>
-            <span className="text-[10px] text-muted-foreground">Executive printable document</span>
-          </div>
-        </DropdownMenuItem>
-
-        <DropdownMenuItem
-          onClick={handlePrintPreview}
-          className="cursor-pointer gap-2.5 rounded-lg px-2.5 py-2 hover:bg-muted transition-colors"
-        >
-          <Printer className="size-4 shrink-0 text-muted-foreground" />
-          <div className="flex flex-col">
-            <span className="font-semibold text-xs text-foreground">Print / PDF Preview</span>
-            <span className="text-[10px] text-muted-foreground">Preview before saving</span>
-          </div>
-        </DropdownMenuItem>
-
-        <DropdownMenuItem
-          onClick={handleExportCsv}
-          className="cursor-pointer gap-2.5 rounded-lg px-2.5 py-2 hover:bg-muted transition-colors"
-        >
-          <FileSpreadsheet className="size-4 shrink-0 text-success" />
-          <div className="flex flex-col">
-            <span className="font-semibold text-xs text-foreground">Download CSV Data</span>
-            <span className="text-[10px] text-muted-foreground">Spreadsheet format (.csv)</span>
-          </div>
-        </DropdownMenuItem>
-      </DropdownMenuContent>
-    </DropdownMenu>
-  )
+  const getReportDocument = () => buildAnalyticsReportDocument(getExportPayload())
 
   return (
     <div className="space-y-6">
@@ -657,7 +625,7 @@ export default function EmailAnalyticsPage() {
                 Refresh
               </Button>
             )}
-            {renderExportMenu()}
+            <ExportReportMenu getDocument={getReportDocument} />
           </>
         }
       />
@@ -852,50 +820,236 @@ export default function EmailAnalyticsPage() {
             )}
           </div>
 
-          {/* Top-performing email campaigns table */}
+          {/* Individual Campaign & Automation Reports (Filterable) */}
           <Panel
-            title="Top-performing email campaigns"
-            description={
-              mailSource === 'automations'
-                ? `Broadcast campaigns active in ${range.toLowerCase()} (KPIs and charts above are filtered to Automations only)`
-                : `Delivery, open rate, and click rate across broadcasts in ${range.toLowerCase()}`
+            title="Individual Campaign & Automation Reports"
+            description="Filter by Email Campaigns or Email Automations, or select one to view its individual report."
+            actions={
+              <div className="flex flex-wrap items-center gap-2">
+                <NativeSelect
+                  size="sm"
+                  label="Report type"
+                  value={reportKindFilter}
+                  onChange={(v) => {
+                    const next = v as 'All' | 'Email Campaigns' | 'Email Automations'
+                    setReportKindFilter(next)
+                    setReportTargetKey('none')
+                  }}
+                  options={['All', 'Email Campaigns', 'Email Automations']}
+                />
+                <NativeSelect
+                  size="sm"
+                  label="Select campaign or automation"
+                  value={reportTargetKey}
+                  onChange={(val) => {
+                    setReportAutoNodeId('all')
+                    setReportTargetKey(val)
+                  }}
+                  options={[
+                    { label: 'Select individual report…', value: 'none' },
+                    ...(reportKindFilter !== 'Email Automations'
+                      ? campaigns.filter((c) => c.kind !== 'automation').map((c) => ({ label: `Campaign: ${c.name}`, value: `campaign:${c.id}` }))
+                      : []),
+                    ...(reportKindFilter !== 'Email Campaigns'
+                      ? automations.map((a) => ({ label: `Automation: ${a.name}`, value: `automation:${a.id}` }))
+                      : []),
+                  ]}
+                />
+              </div>
             }
-            bodyClassName="p-0"
+            bodyClassName="space-y-4"
           >
+            {loadingIndividual ? (
+              <div className="grid grid-cols-2 gap-3 sm:grid-cols-5">
+                {Array.from({ length: 5 }).map((_, idx) => (
+                  <KpiCardSkeleton key={idx} withDetail />
+                ))}
+              </div>
+            ) : individualCampaignReport ? (
+              <div className="space-y-3 rounded-lg border border-border bg-muted/20 p-4">
+                <div className="flex flex-wrap items-center justify-between gap-2">
+                  <div>
+                    <p className="text-sm font-semibold text-foreground">{individualCampaignReport.name}</p>
+                    <p className="text-xs text-muted-foreground">
+                      Email Campaign · {individualCampaignReport.audience || 'All subscribers'} · {individualCampaignReport.status}
+                    </p>
+                  </div>
+                  <Button size="sm" variant="outline" nativeButton={false} render={<Link href={`/email/campaigns/${individualCampaignReport.id}/report`} />}>
+                    Open Full Report <ExternalLink className="ml-1.5 size-3.5" />
+                  </Button>
+                </div>
+                <div className="grid grid-cols-2 gap-3 sm:grid-cols-5">
+                  <KpiCard label="Emails sent" value={individualCampaignReport.sent.toLocaleString()} detail={`${individualCampaignReport.recipients.toLocaleString()} targeted`} icon={Send} />
+                  <KpiCard label="Open rate" value={`${individualCampaignReport.openRate.toFixed(1)}%`} detail={`${individualCampaignReport.opened.toLocaleString()} opened`} icon={MailOpen} />
+                  <KpiCard label="Click rate" value={`${individualCampaignReport.clickRate.toFixed(1)}%`} detail={`${individualCampaignReport.clicked.toLocaleString()} clicked`} icon={MousePointerClick} />
+                  <KpiCard label="Bounced" value={individualCampaignReport.bounced.toLocaleString()} detail={`${individualCampaignReport.bounceRate.toFixed(1)}% bounce rate`} icon={AlertTriangle} />
+                  <KpiCard label="Complaints" value={individualCampaignReport.complaints.toLocaleString()} detail={`${individualCampaignReport.unsubscribed.toLocaleString()} unsubscribed`} icon={ShieldAlert} />
+                </div>
+              </div>
+            ) : individualAutomationReport ? (
+              <div className="space-y-3 rounded-lg border border-border bg-muted/20 p-4">
+                <div className="flex flex-wrap items-center justify-between gap-2">
+                  <div>
+                    <p className="text-sm font-semibold text-foreground">{individualAutomationReport.name}</p>
+                    <p className="text-xs text-muted-foreground">
+                      Email Automation · {individualAutomationReport.enrolledCount.toLocaleString()} enrolled · {individualAutomationReport.completedCount.toLocaleString()} completed
+                    </p>
+                  </div>
+                  <div className="flex flex-wrap items-center gap-2">
+                    {individualAutomationReport.nodeBreakdown.length > 0 && (
+                      <NativeSelect
+                        size="sm"
+                        label="Email step"
+                        value={reportAutoNodeId}
+                        onChange={setReportAutoNodeId}
+                        options={[
+                          { label: 'All Email Steps', value: 'all' },
+                          ...individualAutomationReport.nodeBreakdown.map((n) => ({
+                            label: `${n.label} (${n.sent})`,
+                            value: n.nodeId,
+                          })),
+                        ]}
+                      />
+                    )}
+                    <Button
+                      size="sm"
+                      variant="outline"
+                      nativeButton={false}
+                      render={
+                        <Link
+                          href={`/email/automations/${individualAutomationReport.id}/activity${
+                            reportAutoNodeId !== 'all' ? `?nodeId=${encodeURIComponent(reportAutoNodeId)}` : ''
+                          }`}
+                        />
+                      }
+                    >
+                      Open Full Report <ExternalLink className="ml-1.5 size-3.5" />
+                    </Button>
+                  </div>
+                </div>
+                <div className="grid grid-cols-2 gap-3 sm:grid-cols-4">
+                  <KpiCard label="Emails sent" value={individualAutomationReport.sent.toLocaleString()} detail={`${individualAutomationReport.delivered.toLocaleString()} delivered`} icon={Send} />
+                  <KpiCard label="Open rate" value={`${individualAutomationReport.openRate.toFixed(1)}%`} detail={`${individualAutomationReport.opened.toLocaleString()} opened`} icon={MailOpen} />
+                  <KpiCard label="Click rate" value={`${individualAutomationReport.clickRate.toFixed(1)}%`} detail={`${individualAutomationReport.clicked.toLocaleString()} clicked`} icon={MousePointerClick} />
+                  <KpiCard label="Bounced" value={individualAutomationReport.bounced.toLocaleString()} detail={`${individualAutomationReport.bounceRate.toFixed(1)}% bounce rate`} icon={AlertTriangle} />
+                </div>
+                {individualAutomationReport.nodeBreakdown.length > 0 && (
+                  <div className="overflow-x-auto rounded-md border border-border bg-background">
+                    <table className="w-full text-xs">
+                      <thead className="border-b border-border bg-muted/50">
+                        <tr>
+                          <th className="px-3 py-2 text-left font-medium text-muted-foreground">Email Step</th>
+                          <th className="px-3 py-2 text-right font-medium text-muted-foreground">Sent</th>
+                          <th className="px-3 py-2 text-right font-medium text-muted-foreground">Open %</th>
+                          <th className="px-3 py-2 text-right font-medium text-muted-foreground">Click %</th>
+                          <th className="px-3 py-2 text-right font-medium text-muted-foreground">Bounced</th>
+                        </tr>
+                      </thead>
+                      <tbody className="divide-y divide-border">
+                        {individualAutomationReport.nodeBreakdown.map((n) => (
+                          <tr
+                            key={n.nodeId}
+                            onClick={() => setReportAutoNodeId(reportAutoNodeId === n.nodeId ? 'all' : n.nodeId)}
+                            className={`cursor-pointer hover:bg-muted/40 ${reportAutoNodeId === n.nodeId ? 'bg-primary/5 font-medium' : ''}`}
+                          >
+                            <td className="px-3 py-2">{n.label}</td>
+                            <td className="px-3 py-2 text-right">{n.sent}</td>
+                            <td className="px-3 py-2 text-right">{n.openRate.toFixed(1)}%</td>
+                            <td className="px-3 py-2 text-right">{n.clickRate.toFixed(1)}%</td>
+                            <td className="px-3 py-2 text-right">{n.bounced}</td>
+                          </tr>
+                        ))}
+                      </tbody>
+                    </table>
+                  </div>
+                )}
+              </div>
+            ) : null}
+
             {loadingAnalytics ? (
-              <TableSkeleton columns={5} rows={4} />
-            ) : displayCampaigns.length === 0 ? (
+              <TableSkeleton columns={6} rows={4} />
+            ) : (reportKindFilter === 'Email Automations' ? automations.length === 0 : reportKindFilter === 'Email Campaigns' ? displayCampaigns.filter((c) => c.kind !== 'automation').length === 0 : displayCampaigns.filter((c) => c.kind !== 'automation').length === 0 && automations.length === 0) ? (
               <EmptyState
                 icon={MailCheck}
-                title="No sent campaigns yet"
-                description="Send your first campaign to see per-campaign delivery, open, and click rates here."
+                title="No campaigns or automations found"
+                description="Send a campaign or activate an automation to see individual reports here."
               />
             ) : (
               <TableWrap>
                 <table className="w-full">
                   <thead className="border-b border-border bg-muted/60">
                     <tr>
-                      <th scope="col" className={th}>Campaign Name</th>
-                      <th scope="col" className={th}>Audience</th>
-                      <th scope="col" className={thRight}>Delivery Rate</th>
+                      <th scope="col" className={th}>Name</th>
+                      <th scope="col" className={th}>Kind</th>
+                      <th scope="col" className={th}>Audience / Trigger</th>
                       <th scope="col" className={thRight}>Open Rate</th>
                       <th scope="col" className={thRight}>Click Rate</th>
+                      <th scope="col" className={thRight}>Report</th>
                     </tr>
                   </thead>
                   <tbody className="divide-y divide-border">
-                    {displayCampaigns.map((c) => (
-                      <tr key={c.id} className="transition-colors hover:bg-muted/40">
-                        <td className={`${td} font-medium`}>{c.name}</td>
-                        <td className={`${td} text-muted-foreground`}>{c.audience || 'All Subscribers'}</td>
-                        <td className={tdRight}>{c.delivery !== null ? `${c.delivery}%` : '—'}</td>
-                        <td className={tdRight}>
-                          <span className="font-semibold text-foreground">
-                            {c.open !== null ? `${c.open}%` : '—'}
-                          </span>
-                        </td>
-                        <td className={tdRight}>{c.click !== null ? `${c.click}%` : '—'}</td>
-                      </tr>
-                    ))}
+                    {reportKindFilter !== 'Email Automations' &&
+                      displayCampaigns.filter((c) => c.kind !== 'automation').map((c) => (
+                        <tr
+                          key={`camp-${c.id}`}
+                          className="cursor-pointer transition-colors hover:bg-muted/40"
+                          onClick={() => setReportTargetKey(`campaign:${c.id}`)}
+                        >
+                          <td className={`${td} font-medium`}>{c.name}</td>
+                          <td className={td}>
+                            <span className="inline-flex items-center gap-1 rounded bg-primary/10 px-2 py-0.5 text-[11px] font-medium text-primary">
+                              <MailCheck className="size-3" /> Campaign
+                            </span>
+                          </td>
+                          <td className={`${td} text-muted-foreground`}>{c.audience || 'All Subscribers'}</td>
+                          <td className={tdRight}>
+                            <span className="font-semibold text-foreground">
+                              {c.open !== null ? `${c.open}%` : '—'}
+                            </span>
+                          </td>
+                          <td className={tdRight}>{c.click !== null ? `${c.click}%` : '—'}</td>
+                          <td className={tdRight} onClick={(e) => e.stopPropagation()}>
+                            <Link
+                              href={`/email/campaigns/${c.id}/report`}
+                              className="inline-flex items-center gap-1 text-xs font-medium text-primary hover:underline"
+                            >
+                              View Report <ExternalLink className="size-3" />
+                            </Link>
+                          </td>
+                        </tr>
+                      ))}
+                    {reportKindFilter !== 'Email Campaigns' &&
+                      automations.map((a) => (
+                        <tr
+                          key={`auto-${a.id}`}
+                          className="cursor-pointer transition-colors hover:bg-muted/40"
+                          onClick={() => setReportTargetKey(`automation:${a.id}`)}
+                        >
+                          <td className={`${td} font-medium`}>{a.name}</td>
+                          <td className={td}>
+                            <span className="inline-flex items-center gap-1 rounded bg-accent px-2 py-0.5 text-[11px] font-medium text-accent-foreground">
+                              <Workflow className="size-3" /> Automation
+                            </span>
+                          </td>
+                          <td className={`${td} text-muted-foreground`}>{a.trigger || a.status}</td>
+                          <td className={tdRight}>
+                            <span className="font-semibold text-foreground">
+                              {a.openRate !== null && a.openRate !== undefined ? `${a.openRate}%` : '—'}
+                            </span>
+                          </td>
+                          <td className={tdRight}>
+                            {a.clickRate !== null && a.clickRate !== undefined ? `${a.clickRate}%` : '—'}
+                          </td>
+                          <td className={tdRight} onClick={(e) => e.stopPropagation()}>
+                            <Link
+                              href={`/email/automations/${a.id}/activity`}
+                              className="inline-flex items-center gap-1 text-xs font-medium text-primary hover:underline"
+                            >
+                              View Report <ExternalLink className="size-3" />
+                            </Link>
+                          </td>
+                        </tr>
+                      ))}
                   </tbody>
                 </table>
               </TableWrap>

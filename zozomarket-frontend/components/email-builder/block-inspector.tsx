@@ -1,8 +1,8 @@
 'use client'
 
-import Link from 'next/link'
-import { useState } from 'react'
-import { ArrowLeft, ChevronDown, ChevronUp, Copy, Link2, Trash2, Unlink2 } from 'lucide-react'
+import { useRef, useState } from 'react'
+import { ArrowLeft, ChevronDown, ChevronUp, Copy, Link2, Trash2, Unlink2, Upload } from 'lucide-react'
+import { toast } from 'sonner'
 import { Button } from '@/components/ui/button'
 import { Input } from '@/components/ui/input'
 import { Label } from '@/components/ui/label'
@@ -14,7 +14,7 @@ import {
   SOCIAL_PLATFORM_MAP,
   SocialBrandIcon,
 } from '@/components/email-builder/social-icons'
-import type { ColumnStyle, EmailBlock, MediaAsset, SocialPlatform } from '@/lib/api'
+import { api, type ColumnStyle, type EmailBlock, type MediaAsset, type SocialPlatform } from '@/lib/api'
 import {
   defaultColumnStyle,
   EMAIL_FONT_OPTIONS,
@@ -118,6 +118,7 @@ type BlockInspectorProps = {
   onDuplicate: () => void
   onDelete: () => void
   onChangeColumnLayout: (layout: NonNullable<EmailBlock['columnLayout']>) => void
+  onMediaUploaded?: (asset: MediaAsset) => void
 }
 
 export function BlockInspector({
@@ -133,9 +134,33 @@ export function BlockInspector({
   onDuplicate,
   onDelete,
   onChangeColumnLayout,
+  onMediaUploaded,
 }: BlockInspectorProps) {
   const [inspectorTab, setInspectorTab] = useState<'content' | 'style'>('content')
   const [activeColIdx, setActiveColIdx] = useState(0)
+  const [uploadingImage, setUploadingImage] = useState(false)
+  const imageInputRef = useRef<HTMLInputElement | null>(null)
+
+  const handleImageUpload = async (file: File | null | undefined) => {
+    if (!file || readOnly || uploadingImage) return
+    if (!file.type.startsWith('image/')) {
+      toast.error('Please choose an image file')
+      return
+    }
+    setUploadingImage(true)
+    try {
+      const created = await api.media.upload(file)
+      if (!created?.src) throw new Error('Could not upload image')
+      onMediaUploaded?.(created)
+      onUpdate({ image: created.src })
+      toast.success('Image uploaded')
+    } catch (err) {
+      toast.error(err instanceof Error ? err.message : 'Could not upload image')
+    } finally {
+      setUploadingImage(false)
+      if (imageInputRef.current) imageInputRef.current.value = ''
+    }
+  }
 
   if (!selected) {
     return (
@@ -807,30 +832,64 @@ export function BlockInspector({
 
       {/* Image Picker (image, product, logo) */}
       {(selected.type === 'image' || selected.type === 'product' || selected.type === 'logo') && (
-        <div className="flex flex-col gap-1.5">
-          <div className="flex items-center justify-between">
+        <div className="flex flex-col gap-2">
+          <div className="flex items-center justify-between gap-2">
             <span className="text-sm font-medium">Image</span>
-            {selected.image && (
-              <button
+            <div className="flex items-center gap-2">
+              {selected.image && (
+                <button
+                  type="button"
+                  className="text-xs text-muted-foreground hover:text-destructive"
+                  disabled={readOnly}
+                  onClick={() => onUpdate({ image: '' })}
+                >
+                  Clear
+                </button>
+              )}
+              <Button
                 type="button"
-                className="text-xs text-muted-foreground hover:text-destructive"
-                disabled={readOnly}
-                onClick={() => onUpdate({ image: '' })}
+                variant="outline"
+                size="xs"
+                disabled={readOnly || uploadingImage}
+                onClick={() => imageInputRef.current?.click()}
               >
-                Clear
-              </button>
-            )}
+                <Upload className="mr-1 size-3" />
+                {uploadingImage ? 'Uploading…' : 'Upload image'}
+              </Button>
+            </div>
           </div>
+          <input
+            ref={imageInputRef}
+            type="file"
+            accept="image/*"
+            aria-label="Upload image"
+            className="hidden"
+            disabled={readOnly || uploadingImage}
+            onChange={(event) => {
+              void handleImageUpload(event.target.files?.[0])
+            }}
+          />
           {library.length === 0 ? (
-            <p className="text-xs text-muted-foreground">
-              No images yet.{' '}
-              <Link href="/media" className="font-medium text-primary underline">
-                Upload one in the Media Library
-              </Link>
-              .
-            </p>
+            <button
+              type="button"
+              disabled={readOnly || uploadingImage}
+              onClick={() => imageInputRef.current?.click()}
+              onDragOver={(e) => {
+                if (readOnly) return
+                e.preventDefault()
+              }}
+              onDrop={(e) => {
+                if (readOnly) return
+                e.preventDefault()
+                void handleImageUpload(e.dataTransfer.files?.[0])
+              }}
+              className="flex flex-col items-center justify-center gap-1 rounded-lg border border-dashed border-border bg-muted/30 px-3 py-5 text-center text-xs text-muted-foreground transition-colors hover:border-primary hover:text-foreground disabled:cursor-not-allowed"
+            >
+              <Upload className="size-4 text-muted-foreground" />
+              <span>{uploadingImage ? 'Uploading image…' : 'Click or drop an image here to upload'}</span>
+            </button>
           ) : (
-            <div className="grid grid-cols-3 gap-2">
+            <div className="grid max-h-48 grid-cols-3 gap-2 overflow-y-auto pr-0.5">
               {library.map((asset) => (
                 <button
                   key={asset.id}

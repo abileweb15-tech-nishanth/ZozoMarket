@@ -90,8 +90,14 @@ export function summary(
       const source = template ? template.name : config.html ? 'Custom HTML' : 'No content yet'
       return `${subject} · ${source}`
     }
-    case 'Delay':
+    case 'Delay': {
+      if (config.mode === 'until') {
+        const date = config.until ? new Date(String(config.until)) : null
+        if (!date || Number.isNaN(date.getTime())) return 'Wait until — pick a date'
+        return `Wait until ${date.toLocaleString(undefined, { month: 'short', day: 'numeric', year: 'numeric', hour: 'numeric', minute: '2-digit' })}`
+      }
       return `Wait ${plural(Number(config.amount) || 0, String(config.unit || 'days'))}`
+    }
     case 'Condition': {
       const type = String(config.type || 'opened_previous')
       if (type === 'has_tag') return `Has tag: ${config.tag || '—'}`

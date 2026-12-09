@@ -13,7 +13,7 @@ from app.schemas.campaign import (
 )
 from app.schemas.common import AffectedCount, ApiResponse, ListResponse, SuccessResponse
 from app.schemas.ses_analytics import SesAnalyticsResponse
-from app.services import campaign_service, contact_service, ses_analytics_service
+from app.services import analytics_service, campaign_service, contact_service, ses_analytics_service
 from app.workers.jobs import enqueue_campaign_dispatch
 
 router = APIRouter(prefix="/campaigns", tags=["Campaigns"])
@@ -49,10 +49,18 @@ async def campaign_status_counts(db: DbSession):
 
 
 @router.get("/estimate", response_model=ApiResponse[RecipientEstimate])
-async def estimate_recipients(db: DbSession, tags: list[str] = Query(default_factory=list)):
-    """Number of subscribed contacts matching any of `tags` (all subscribers if none)."""
-    count = await contact_service.count_segment(db, tags)
-    return ApiResponse(data=RecipientEstimate(recipients=count, audience_tags=tags))
+async def estimate_recipients(
+    db: DbSession,
+    tags: list[str] = Query(default_factory=list),
+    segment_id: str | None = Query(default=None, alias="segmentId"),
+):
+    """Number of subscribed contacts matching `segmentId` or any of `tags` (all subscribers if none)."""
+    count = await campaign_service.count_campaign_recipients(
+        db, tags=tags, segment_id=segment_id, require_segment=True
+    )
+    return ApiResponse(
+        data=RecipientEstimate(recipients=count, audience_tags=tags, segment_id=segment_id)
+    )
 
 
 @router.post("", response_model=ApiResponse[CampaignDetail], status_code=status.HTTP_201_CREATED)
@@ -66,6 +74,56 @@ async def get_campaign(db: DbSession, campaign_id: str):
     return ApiResponse(
         data=CampaignDetail.from_model(await campaign_service.get_campaign(db, campaign_id))
     )
+
+
+@router.get("/{campaign_id}/report")
+async def get_campaign_report(db: DbSession, campaign_id: str):
+    """Individual campaign delivery, engagement, and recipient-level report."""
+    from app.schemas.common import CamelModel
+
+    report = await analytics_service.campaign_report(db, campaign_id)
+
+    class _ReportMsg(CamelModel):
+        id: str
+        to_email: str
+        status: str
+        sent_at: object | None = None
+        delivered_at: object | None = None
+        opened_at: object | None = None
+        clicked_at: object | None = None
+        bounced_at: object | None = None
+        complained_at: object | None = None
+        open_count: int = 0
+        click_count: int = 0
+        error: str | None = None
+
+    class _CampaignReport(CamelModel):
+        id: str
+        name: str
+        subject: str
+        type: str
+        status: str
+        audience: str
+        recipients: int
+        scheduled_at: object | None = None
+        started_at: object | None = None
+        sent_at: object | None = None
+        created_at: object
+        sent: int
+        delivered: int
+        opened: int
+        clicked: int
+        bounced: int
+        complaints: int
+        unsubscribed: int
+        delivery_rate: float
+        open_rate: float
+        click_rate: float
+        bounce_rate: float
+        complaint_rate: float
+        messages: list[_ReportMsg]
+
+    return ApiResponse(data=_CampaignReport(**report))
 
 
 @router.patch("/{campaign_id}", response_model=ApiResponse[CampaignDetail])

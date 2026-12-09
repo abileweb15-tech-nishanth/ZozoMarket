@@ -49,6 +49,10 @@ async def _ensure_workspace_aws_columns() -> None:
         "ALTER TABLE users ADD COLUMN avatar_url VARCHAR(1000)",
         "ALTER TABLE forms ADD COLUMN design JSON NOT NULL DEFAULT '{}'",
         "ALTER TABLE forms ADD COLUMN allowed_domains JSON NOT NULL DEFAULT '[]'",
+        "ALTER TABLE campaigns ADD COLUMN segment_id VARCHAR(36)",
+        "ALTER TABLE email_stats_daily ADD COLUMN complaints INTEGER NOT NULL DEFAULT 0",
+        "ALTER TABLE email_messages ADD COLUMN complained_at TIMESTAMP",
+        "ALTER TABLE email_messages ADD COLUMN automation_node_id VARCHAR(64)",
     ]
     for sql in statements:
         try:
@@ -69,7 +73,7 @@ async def lifespan(app: FastAPI) -> AsyncIterator[None]:
         async with database.SessionLocal() as session:
             await load_aws_credentials(session)
     except Exception:
-        logger.warning("Could not preload AWS credentials from database on startup", exc_info=True)
+        logger.warning("Could not preload AWS credentials on startup", exc_info=True)
 
     scheduler = Scheduler()
     if settings.SCHEDULER_ENABLED and settings.TASK_BACKEND == "inline":

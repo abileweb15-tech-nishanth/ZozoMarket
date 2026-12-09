@@ -52,7 +52,8 @@ import {
   th,
   td,
 } from '@/components/app/shared'
-import { api, type Contact, type Segment } from '@/lib/api'
+import { TagSelect } from '@/components/app/tag-select'
+import { api, type Contact, type Segment, type WorkspaceTag } from '@/lib/api'
 import { fmtDate } from '@/lib/format'
 
 const emailRe = /^[^\s@]+@[^\s@]+\.[^\s@]+$/
@@ -70,10 +71,12 @@ export default function ContactsPage() {
   const [tag, setTag] = useState('All tags')
   const [sel, setSel] = useState<string[]>([])
   const [editing, setEditing] = useState<Contact | 'new' | null>(null)
+  const [formTags, setFormTags] = useState<string[]>([])
+  const [workspaceTags, setWorkspaceTags] = useState<WorkspaceTag[]>([])
   const [errors, setErrors] = useState<Record<string, string>>({})
   const [toDelete, setToDelete] = useState<string[] | null>(null)
   const [dialog, setDialog] = useState<null | 'import' | 'bulkTag'>(null)
-  const bulkTagRef = useRef<HTMLInputElement>(null)
+  const [bulkTagName, setBulkTagName] = useState('')
   const [segmentToDelete, setSegmentToDelete] = useState<Segment | null>(null)
   const [, startTransition] = useTransition()
 
@@ -82,6 +85,7 @@ export default function ContactsPage() {
     Promise.allSettled([
       api.contacts.list().then(setRows).catch((err: Error) => toast.error(err.message)),
       api.contacts.tags().then((tags) => setTagCount(tags.length)).catch(() => {}),
+      api.tags.list().then(setWorkspaceTags).catch(() => {}),
       api.segments.list().then(setSegments).catch(() => {}),
     ]).finally(() => setLoading(false))
   }
@@ -109,8 +113,18 @@ export default function ContactsPage() {
 
     // Segment rule filtering if a segment is currently selected
     if (activeSegment) {
-      if (activeSegment.status && r.status !== activeSegment.status) return false
-      if (activeSegment.source && r.source !== activeSegment.source) return false
+      if (activeSegment.status && r.status.toLowerCase() !== activeSegment.status.toLowerCase()) return false
+      if (activeSegment.source) {
+        const wanted = activeSegment.source.trim().toLowerCase()
+        const actual = (r.source || '').trim().toLowerCase()
+        const sourceOk =
+          wanted === 'csv' || wanted === 'csv import'
+            ? actual.includes('csv')
+            : wanted === 'form' || wanted === 'forms'
+              ? actual.includes('form') || actual.includes('landing page')
+              : actual === wanted
+        if (!sourceOk) return false
+      }
       if (activeSegment.tags && activeSegment.tags.length > 0) {
         if (activeSegment.matchType === 'all') {
           const hasAll = activeSegment.tags.every((t) => r.tags.includes(t))
@@ -142,6 +156,14 @@ export default function ContactsPage() {
     }
   }
 
+  useEffect(() => {
+    if (!editing) {
+      setFormTags([])
+      return
+    }
+    setFormTags(editing === 'new' ? [] : editing.tags)
+  }, [editing])
+
   const saveContact = async (e: React.FormEvent<HTMLFormElement>) => {
     e.preventDefault()
     const f = new FormData(e.currentTarget)
@@ -156,7 +178,7 @@ export default function ContactsPage() {
     }
     setErrors(errs)
     if (Object.keys(errs).length) return
-    const tags = String(f.get('tags')).split(',').map((t) => t.trim()).filter(Boolean)
+    const tags = formTags.map((t) => t.trim()).filter(Boolean)
     const contactStatus = consent ? 'Subscribed' : 'Pending'
     try {
       if (editing === 'new') {
@@ -174,6 +196,8 @@ export default function ContactsPage() {
         toast.success('Contact updated')
       }
       setEditing(null)
+      api.tags.list().then(setWorkspaceTags).catch(() => {})
+      api.contacts.tags().then((t) => setTagCount(t.length)).catch(() => {})
       // Refresh segments to reflect updated counts
       api.segments.list().then(setSegments).catch(() => {})
     } catch (err) {
@@ -362,7 +386,7 @@ export default function ContactsPage() {
         {sel.length > 0 && (
           <div className="flex items-center gap-2 sm:ml-auto">
             <span className="text-sm text-muted-foreground">{sel.length} selected</span>
-            <Button variant="outline" onClick={() => setDialog('bulkTag')}>
+            <Button variant="outline" onClick={() => { setBulkTagName(''); setDialog('bulkTag') }}>
               Add tag
             </Button>
             <Button variant="destructive" onClick={() => setToDelete(sel)}>
@@ -543,9 +567,16 @@ export default function ContactsPage() {
               {errors.email && <p id="c-email-err" className="text-xs text-destructive">{errors.email}</p>}
             </div>
             <div className="flex flex-col gap-1.5">
-              <Label htmlFor="c-tags">Tags</Label>
-              <Input id="c-tags" name="tags" defaultValue={current?.tags.join(', ')} placeholder="VIP, Newsletter" />
-              <p className="text-xs text-muted-foreground">Separate with commas.</p>
+              <Label>Tags</Label>
+              <TagSelect
+                mode="multi"
+                tags={workspaceTags}
+                onTagsChanged={setWorkspaceTags}
+                value={formTags}
+                onChange={setFormTags}
+                placeholder="Select existing tags or type to create…"
+              />
+              <p className="text-xs text-muted-foreground">Pick from existing tags or type a new name to create one.</p>
             </div>
             <label className="flex items-start gap-2 text-sm">
               <input
@@ -615,9 +646,9 @@ export default function ContactsPage() {
           <form
             onSubmit={async (e) => {
               e.preventDefault()
-              const tagName = bulkTagRef.current?.value.trim()
+              const tagName = bulkTagName.trim()
               if (!tagName) {
-                toast.error('Enter a tag name')
+                toast.error('Select or enter a tag name')
                 return
               }
               try {
@@ -629,9 +660,11 @@ export default function ContactsPage() {
                       : x
                   )
                 )
+                api.tags.list().then(setWorkspaceTags).catch(() => {})
                 api.contacts.tags().then((tags) => setTagCount(tags.length)).catch(() => {})
                 api.segments.list().then(setSegments).catch(() => {})
                 toast.success(`Tag "${tagName}" added to ${sel.length} contact(s)`)
+                setBulkTagName('')
                 setDialog(null)
               } catch (err) {
                 toast.error(err instanceof Error ? err.message : 'Could not add tag')
@@ -644,8 +677,15 @@ export default function ContactsPage() {
               <DialogDescription>The tag will be applied to all selected contacts.</DialogDescription>
             </DialogHeader>
             <div className="flex flex-col gap-1.5">
-              <Label htmlFor="bulk-tag-name">Tag name</Label>
-              <Input id="bulk-tag-name" ref={bulkTagRef} placeholder="e.g. VIP, Newsletter" required />
+              <Label>Tag name</Label>
+              <TagSelect
+                mode="single"
+                tags={workspaceTags}
+                onTagsChanged={setWorkspaceTags}
+                value={bulkTagName}
+                onChange={setBulkTagName}
+                placeholder="Select existing tag or type to create…"
+              />
             </div>
             <DialogFooter>
               <Button type="button" variant="outline" onClick={() => setDialog(null)}>

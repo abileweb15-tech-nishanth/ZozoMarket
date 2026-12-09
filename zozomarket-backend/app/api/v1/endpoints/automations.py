@@ -6,6 +6,7 @@ from sqlalchemy import select
 from app.api.deps import DbSession, PageParams
 from app.models.automation import AutomationStatus
 from app.models.contact import Contact, SubscriptionStatus
+from app.models.message import EmailMessage, MessageStatus
 from app.schemas.automation import (
     AutomationCreate,
     AutomationRead,
@@ -24,7 +25,7 @@ from app.schemas.automation import (
     WorkflowValidation,
 )
 from app.schemas.common import AffectedCount, ApiResponse, ListResponse, SuccessResponse
-from app.services import automation_service, contact_service
+from app.services import analytics_service, automation_service, contact_service
 from app.workers import jobs
 
 router = APIRouter(prefix="/automations", tags=["Automations"])
@@ -41,7 +42,40 @@ async def list_automations(
     items, total = await automation_service.list_automations(
         db, q=q, status=status_, offset=page.offset, limit=page.limit, sort=sort
     )
-    return page.response([AutomationRead.from_model(a) for a in items], total)
+    rates_by_id: dict[str, tuple[float | None, float | None]] = {}
+    if items:
+        ids = [a.id for a in items]
+        msgs = list(
+            await db.scalars(
+                select(EmailMessage).where(EmailMessage.automation_id.in_(ids))
+            )
+        )
+        by_auto: dict[str, list[EmailMessage]] = {}
+        for m in msgs:
+            if m.automation_id:
+                by_auto.setdefault(m.automation_id, []).append(m)
+        for aid, rows in by_auto.items():
+            sent = sum(1 for m in rows if m.status not in (MessageStatus.FAILED, MessageStatus.QUEUED))
+            bounced = sum(1 for m in rows if m.status is MessageStatus.BOUNCED)
+            delivered = max(0, sent - bounced)
+            if delivered > 0:
+                opened = sum(1 for m in rows if m.opened)
+                clicked = sum(1 for m in rows if m.clicked)
+                rates_by_id[aid] = (
+                    round(opened * 100 / delivered, 1),
+                    round(clicked * 100 / delivered, 1),
+                )
+    return page.response(
+        [
+            AutomationRead.from_model(
+                a,
+                open_rate=rates_by_id.get(a.id, (None, None))[0],
+                click_rate=rates_by_id.get(a.id, (None, None))[1],
+            )
+            for a in items
+        ],
+        total,
+    )
 
 
 @router.post("", response_model=ApiResponse[AutomationRead], status_code=status.HTTP_201_CREATED)
@@ -115,6 +149,69 @@ async def get_automation(db: DbSession, automation_id: str):
 async def automation_stats(db: DbSession, automation_id: str):
     await automation_service.get_automation(db, automation_id)
     return ApiResponse(data=await automation_service.enrollment_stats(db, automation_id))
+
+
+@router.get("/{automation_id}/report")
+async def automation_report(
+    db: DbSession,
+    automation_id: str,
+    node_id: str | None = Query(default=None, alias="nodeId"),
+):
+    """Email delivery and engagement metrics (overall and per-Email-node) for an automation."""
+    from app.schemas.common import CamelModel
+
+    report = await analytics_service.automation_report(db, automation_id, node_id=node_id)
+
+    class _NodeBreakdown(CamelModel):
+        node_id: str
+        label: str
+        subject: str
+        sent: int
+        delivered: int
+        opened: int
+        clicked: int
+        bounced: int
+        complaints: int
+        delivery_rate: float
+        open_rate: float
+        click_rate: float
+        bounce_rate: float
+
+    class _AutoMsg(CamelModel):
+        id: str
+        node_id: str | None = None
+        node_label: str
+        to_email: str
+        status: str
+        sent_at: object | None = None
+        delivered_at: object | None = None
+        opened_at: object | None = None
+        clicked_at: object | None = None
+        bounced_at: object | None = None
+        complained_at: object | None = None
+        error: str | None = None
+
+    class _AutomationReport(CamelModel):
+        id: str
+        name: str
+        status: str
+        enrolled_count: int
+        completed_count: int
+        selected_node_id: str | None = None
+        sent: int
+        delivered: int
+        opened: int
+        clicked: int
+        bounced: int
+        complaints: int
+        delivery_rate: float
+        open_rate: float
+        click_rate: float
+        bounce_rate: float
+        node_breakdown: list[_NodeBreakdown]
+        messages: list[_AutoMsg]
+
+    return ApiResponse(data=_AutomationReport(**report))
 
 
 @router.patch("/{automation_id}", response_model=ApiResponse[AutomationRead])

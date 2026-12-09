@@ -25,6 +25,7 @@ class CampaignCreate(CampaignContent):
     type: CampaignType = CampaignType.NEWSLETTER
     audience: str = Field(default="All Subscribers", max_length=120)
     audience_tags: list[str] = Field(default_factory=list, max_length=50)
+    segment_id: str | None = None
     # Optional: create directly in Scheduled state.
     scheduled_at: datetime | None = None
 
@@ -41,6 +42,7 @@ class CampaignUpdate(CampaignContent):
     type: CampaignType | None = None
     audience: str | None = Field(default=None, max_length=120)
     audience_tags: list[str] | None = Field(default=None, max_length=50)
+    segment_id: str | None = None
 
 
 class ScheduleRequest(InputModel):
@@ -63,6 +65,7 @@ class CampaignRead(CamelModel):
     name: str
     audience: str
     audience_tags: list[str]
+    segment_id: str | None = None
     type: CampaignType
     status: CampaignStatus
     date: dt.date
@@ -89,6 +92,7 @@ class CampaignRead(CamelModel):
             name=c.name,
             audience=c.audience,
             audience_tags=c.audience_tags or [],
+            segment_id=c.segment_id,
             type=c.type,
             status=c.status,
             date=c.effective_at.date(),
@@ -141,3 +145,4 @@ class CampaignDetail(CampaignRead):
 class RecipientEstimate(CamelModel):
     recipients: int
     audience_tags: list[str]
+    segment_id: str | None = None

@@ -2,7 +2,7 @@
 
 import Link from 'next/link'
 import { useEffect, useMemo, useRef, useState } from 'react'
-import { CalendarDays, ChevronLeft, ChevronRight, Mail } from 'lucide-react'
+import { CalendarDays, ChevronLeft, ChevronRight, Mail, Workflow } from 'lucide-react'
 import { toast } from 'sonner'
 import { Button } from '@/components/ui/button'
 import {
@@ -41,6 +41,7 @@ const MONTHS = [
 ] as const
 const DAYS = ['Sun', 'Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat'] as const
 const typeFilters = ['All Types', 'Newsletter', 'Promotional', 'Automated', 'Announcement'] as const
+const statusFilters = ['All Statuses', 'Scheduled', 'Completed', 'Active', 'Draft'] as const
 
 type View = 'Month' | 'List'
 
@@ -62,9 +63,48 @@ function parseIsoDateParts(isoDate: string): { year: number; month: number; day:
   }
 }
 
-function campaignHref(event: CalendarEvent): string {
+function isCompletedStatus(status: string): boolean {
+  return status === 'Sent' || status === 'Completed'
+}
+
+function displayStatus(status: string): string {
+  return status === 'Sent' ? 'Completed' : status
+}
+
+function matchesStatus(event: CalendarEvent, filter: (typeof statusFilters)[number]): boolean {
+  if (filter === 'All Statuses') return true
+  if (filter === 'Completed') return isCompletedStatus(event.status)
+  if (filter === 'Scheduled') return event.status === 'Scheduled'
+  if (filter === 'Active') return event.status === 'Active' || event.status === 'Sending'
+  if (filter === 'Draft') return event.status === 'Draft' || event.status === 'Paused'
+  return event.status === filter
+}
+
+function eventHref(event: CalendarEvent): string {
+  if (event.kind === 'automation' || event.automationId) {
+    const autoId = event.automationId || event.id
+    return isCompletedStatus(event.status)
+      ? `/email/automations/${encodeURIComponent(autoId)}/activity`
+      : `/email/automations/${encodeURIComponent(autoId)}`
+  }
   const id = event.campaignId || event.id
   return `/email/builder?campaign=${encodeURIComponent(id)}`
+}
+
+function pillTone(event: CalendarEvent): string {
+  if (isCompletedStatus(event.status)) {
+    return 'bg-success/12 text-success hover:bg-success/20'
+  }
+  if (event.status === 'Scheduled') {
+    return 'bg-primary/10 text-primary hover:bg-primary/20'
+  }
+  if (event.status === 'Active' || event.status === 'Sending') {
+    return 'bg-accent text-accent-foreground hover:bg-accent/80'
+  }
+  if (event.status === 'Failed') {
+    return 'bg-destructive/10 text-destructive hover:bg-destructive/20'
+  }
+  return 'bg-muted text-muted-foreground hover:bg-muted/80'
 }
 
 export default function CalendarPage() {
@@ -79,6 +119,7 @@ export default function CalendarPage() {
   const [month, setMonth] = useState(currentMonth)
   const [view, setView] = useState<View>('Month')
   const [typeFilter, setTypeFilter] = useState<(typeof typeFilters)[number]>('All Types')
+  const [statusFilter, setStatusFilter] = useState<(typeof statusFilters)[number]>('All Statuses')
   const [overflowDay, setOverflowDay] = useState<{ day: number; events: CalendarEvent[] } | null>(null)
   const yearCacheRef = useRef<Record<number, CalendarEvent[]>>({})
 
@@ -122,9 +163,10 @@ export default function CalendarPage() {
   const filtered = useMemo(() => {
     return events.filter((e) => {
       if (typeFilter !== 'All Types' && e.type !== typeFilter) return false
+      if (!matchesStatus(e, statusFilter)) return false
       return true
     })
-  }, [events, typeFilter])
+  }, [events, typeFilter, statusFilter])
 
   const monthEvents = useMemo(() => {
     return filtered.filter((e) => {
@@ -140,6 +182,14 @@ export default function CalendarPage() {
       return keyA.localeCompare(keyB)
     })
   }, [monthEvents])
+
+  const scheduledCount = monthEvents.filter((e) => e.status === 'Scheduled').length
+  const completedCount = monthEvents.filter((e) => isCompletedStatus(e.status)).length
+  const summaryParts = [
+    `${monthEvents.length} ${monthEvents.length === 1 ? 'item' : 'items'} this month`,
+    scheduledCount > 0 ? `${scheduledCount} scheduled` : null,
+    completedCount > 0 ? `${completedCount} completed` : null,
+  ].filter(Boolean)
 
   // Calendar grid calculation
   const firstDay = new Date(year, month, 1).getDay()
@@ -188,9 +238,15 @@ export default function CalendarPage() {
     <div>
       <PageHeader
         title="Campaign Calendar"
-        description="Schedule and track all upcoming email newsletters, promotional blasts, and automated triggers."
+        description="Track scheduled and completed email campaigns alongside automation workflows."
         actions={
           <>
+            <NativeSelect
+              label="Campaign Status"
+              value={statusFilter}
+              onChange={(v) => setStatusFilter(v as (typeof statusFilters)[number])}
+              options={[...statusFilters]}
+            />
             <NativeSelect
               label="Campaign Type"
               value={typeFilter}
@@ -204,7 +260,7 @@ export default function CalendarPage() {
 
       <Panel
         title={`${MONTHS[month]} ${year}`}
-        description={`${monthEvents.length} scheduled ${monthEvents.length === 1 ? 'campaign' : 'campaigns'} this month`}
+        description={summaryParts.join(' · ')}
         actions={
           <div className="flex flex-wrap items-center gap-1.5">
             <Button variant="outline" size="icon-sm" onClick={prevMonth} aria-label="Previous month">
@@ -302,17 +358,25 @@ export default function CalendarPage() {
                                 {day}
                               </span>
                               <div className="flex flex-col gap-0.5">
-                                {dayEvents.slice(0, 2).map((e) => (
-                                  <Link
-                                    key={e.id}
-                                    href={campaignHref(e)}
-                                    className="flex items-center gap-1 truncate rounded bg-primary/10 px-1.5 py-0.5 text-[10px] font-medium text-primary transition-colors hover:bg-primary/20 hover:underline focus-visible:outline-2 focus-visible:outline-ring"
-                                    title={`Open ${e.title} (${e.time} · ${e.status})`}
-                                  >
-                                    <Mail className="size-2.5 shrink-0" />
-                                    <span className="truncate">{e.title}</span>
-                                  </Link>
-                                ))}
+                                {dayEvents.slice(0, 2).map((e) => {
+                                  const isAuto = e.kind === 'automation' || Boolean(e.automationId)
+                                  const Icon = isAuto ? Workflow : Mail
+                                  const labelStatus = displayStatus(e.status)
+                                  return (
+                                    <Link
+                                      key={e.id}
+                                      href={eventHref(e)}
+                                      className={cn(
+                                        'flex items-center gap-1 truncate rounded px-1.5 py-0.5 text-[10px] font-medium transition-colors hover:underline focus-visible:outline-2 focus-visible:outline-ring',
+                                        pillTone(e),
+                                      )}
+                                      title={`${e.title} (${e.time} · ${isAuto ? 'Automation' : e.type} · ${labelStatus})`}
+                                    >
+                                      <Icon className="size-2.5 shrink-0" />
+                                      <span className="truncate">{e.title}</span>
+                                    </Link>
+                                  )
+                                })}
                                 {dayEvents.length > 2 && (
                                   <button
                                     type="button"
@@ -336,29 +400,32 @@ export default function CalendarPage() {
         ) : sortedMonthEvents.length === 0 ? (
           <EmptyState
             icon={CalendarDays}
-            title="No email campaigns scheduled"
-            description="There are no campaigns scheduled for this period."
+            title="No campaigns or automations found"
+            description="There are no matching scheduled or completed items for this period."
           />
         ) : (
           <div className="divide-y divide-border">
-            {sortedMonthEvents.map((e) => (
-              <Link
-                key={e.id}
-                href={campaignHref(e)}
-                className="flex items-center gap-4 px-5 py-3 transition-colors hover:bg-muted/40 focus-visible:outline-2 focus-visible:-outline-offset-2 focus-visible:outline-ring"
-              >
-                <div className="flex size-10 shrink-0 items-center justify-center rounded-lg bg-primary/10 text-xs font-semibold tabular-nums text-primary">
-                  {parseIsoDateParts(e.date)?.day ?? '—'}
-                </div>
-                <div className="min-w-0 flex-1">
-                  <p className="truncate text-sm font-medium text-foreground">{e.title}</p>
-                  <p className="text-xs text-muted-foreground">
-                    {e.time} · {e.type}
-                  </p>
-                </div>
-                <StatusBadge status={e.status} />
-              </Link>
-            ))}
+            {sortedMonthEvents.map((e) => {
+              const isAuto = e.kind === 'automation' || Boolean(e.automationId)
+              return (
+                <Link
+                  key={e.id}
+                  href={eventHref(e)}
+                  className="flex items-center gap-4 px-5 py-3 transition-colors hover:bg-muted/40 focus-visible:outline-2 focus-visible:-outline-offset-2 focus-visible:outline-ring"
+                >
+                  <div className="flex size-10 shrink-0 items-center justify-center rounded-lg bg-primary/10 text-xs font-semibold tabular-nums text-primary">
+                    {parseIsoDateParts(e.date)?.day ?? '—'}
+                  </div>
+                  <div className="min-w-0 flex-1">
+                    <p className="truncate text-sm font-medium text-foreground">{e.title}</p>
+                    <p className="text-xs text-muted-foreground">
+                      {e.time} · {isAuto ? 'Automation' : e.type}
+                    </p>
+                  </div>
+                  <StatusBadge status={displayStatus(e.status)} />
+                </Link>
+              )
+            })}
           </div>
         )}
       </Panel>
@@ -367,29 +434,32 @@ export default function CalendarPage() {
         <DialogContent className="sm:max-w-md">
           <DialogHeader>
             <DialogTitle>
-              {overflowDay ? `${MONTHS[month]} ${overflowDay.day}, ${year}` : 'Scheduled campaigns'}
+              {overflowDay ? `${MONTHS[month]} ${overflowDay.day}, ${year}` : 'Campaigns & Automations'}
             </DialogTitle>
             <DialogDescription>
-              Select a campaign below to open it in the Email Builder.
+              Select an item below to open its campaign or automation details.
             </DialogDescription>
           </DialogHeader>
           <div className="divide-y divide-border rounded-lg border border-border">
-            {overflowDay?.events.map((e) => (
-              <Link
-                key={e.id}
-                href={campaignHref(e)}
-                onClick={() => setOverflowDay(null)}
-                className="flex items-center justify-between gap-3 px-4 py-3 transition-colors hover:bg-muted/50 focus-visible:outline-2 focus-visible:-outline-offset-2 focus-visible:outline-ring"
-              >
-                <div className="min-w-0 flex-1">
-                  <p className="truncate text-sm font-medium text-foreground">{e.title}</p>
-                  <p className="text-xs text-muted-foreground">
-                    {e.time} · {e.type}
-                  </p>
-                </div>
-                <StatusBadge status={e.status} />
-              </Link>
-            ))}
+            {overflowDay?.events.map((e) => {
+              const isAuto = e.kind === 'automation' || Boolean(e.automationId)
+              return (
+                <Link
+                  key={e.id}
+                  href={eventHref(e)}
+                  onClick={() => setOverflowDay(null)}
+                  className="flex items-center justify-between gap-3 px-4 py-3 transition-colors hover:bg-muted/50 focus-visible:outline-2 focus-visible:-outline-offset-2 focus-visible:outline-ring"
+                >
+                  <div className="min-w-0 flex-1">
+                    <p className="truncate text-sm font-medium text-foreground">{e.title}</p>
+                    <p className="text-xs text-muted-foreground">
+                      {e.time} · {isAuto ? 'Automation' : e.type}
+                    </p>
+                  </div>
+                  <StatusBadge status={displayStatus(e.status)} />
+                </Link>
+              )
+            })}
           </div>
         </DialogContent>
       </Dialog>

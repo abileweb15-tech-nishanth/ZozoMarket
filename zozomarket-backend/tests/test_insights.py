@@ -91,6 +91,8 @@ async def test_dashboard_shape_matches_frontend(client):
         "deliveryRate",
         "emailOpenRate",
         "avgClickRate",
+        "bounced",
+        "complaints",
         "totalSubscribers",
         "scheduledCampaigns",
     }
@@ -153,6 +155,99 @@ async def test_calendar_range_and_summary(client):
         "/api/v1/calendar", params={"start": "2026-01-01", "end": "2028-01-01"}
     )
     assert too_wide.status_code == 400
+
+
+async def test_calendar_includes_scheduled_completed_and_automations(client, session):
+    import datetime as dt
+    from sqlalchemy import select
+    from app.models.automation import Automation
+    from app.models.base import utcnow
+    from app.models.campaign import Campaign, CampaignStatus
+
+    now = utcnow()
+    start_str = (now - dt.timedelta(days=5)).date().isoformat()
+    end_str = (now + dt.timedelta(days=10)).date().isoformat()
+    until_dt = (now + dt.timedelta(days=3)).replace(microsecond=0)
+
+    # 1. Create a Scheduled campaign and a Sent (completed) campaign
+    c_sched = (
+        await client.post(
+            "/api/v1/campaigns",
+            json={"name": "Upcoming Promo", "type": "Promotional", "subject": "Soon", "html": "<p>Hi</p>"},
+        )
+    ).json()["data"]
+    c_sent = (
+        await client.post(
+            "/api/v1/campaigns",
+            json={"name": "Finished Digest", "type": "Newsletter", "subject": "Done", "html": "<p>Done</p>"},
+        )
+    ).json()["data"]
+
+    sched_row = await session.get(Campaign, c_sched["id"])
+    sched_row.status = CampaignStatus.SCHEDULED
+    sched_row.scheduled_at = now + dt.timedelta(days=2)
+
+    sent_row = await session.get(Campaign, c_sent["id"])
+    sent_row.status = CampaignStatus.SENT
+    sent_row.sent_at = now - dt.timedelta(days=1)
+    await session.commit()
+
+    # 2. Create an Automation with a future Wait-until date and completed count
+    auto = (
+        await client.post(
+            "/api/v1/automations",
+            json={
+                "name": "Holiday Funnel",
+                "trigger": "Contact subscribes",
+                "triggerType": "contact_subscribed",
+                "nodes": [
+                    {"id": "t", "kind": "Trigger", "label": "Start"},
+                    {"id": "e", "kind": "Email", "label": "Welcome", "config": {"subject": "Hi", "html": "<p>Hi</p>"}},
+                    {"id": "d", "kind": "Delay", "label": "Wait", "config": {"mode": "until", "until": until_dt.isoformat()}},
+                ],
+                "edges": [{"source": "t", "target": "e"}, {"source": "e", "target": "d"}],
+            },
+        )
+    ).json()["data"]
+    auto_row = (await session.execute(select(Automation).where(Automation.id == auto["id"]))).scalar_one()
+    auto_row.completed_count = 4
+    await session.commit()
+
+    all_events = (
+        await client.get("/api/v1/calendar", params={"start": start_str, "end": end_str})
+    ).json()["data"]
+    titles = {e["title"] for e in all_events}
+    assert {"Upcoming Promo", "Finished Digest", "Holiday Funnel"}.issubset(titles)
+    assert any(e["kind"] == "automation" and e["automationId"] == auto["id"] for e in all_events)
+
+    completed_only = (
+        await client.get(
+            "/api/v1/calendar",
+            params={"start": start_str, "end": end_str, "status": "Completed"},
+        )
+    ).json()["data"]
+    assert {e["title"] for e in completed_only} == {"Finished Digest", "Holiday Funnel"}
+
+    scheduled_only = (
+        await client.get(
+            "/api/v1/calendar",
+            params={"start": start_str, "end": end_str, "status": "Scheduled"},
+        )
+    ).json()["data"]
+    assert {e["title"] for e in scheduled_only} == {"Upcoming Promo", "Holiday Funnel"}
+
+    summary = (
+        await client.get("/api/v1/calendar/summary", params={"start": start_str, "end": end_str})
+    ).json()["data"]
+    assert sum(d["total"] for d in summary) == len(all_events)
+
+    # Dashboard KPIs include bounced & complaints strictly from platform records
+    dash_kpis = await client.get("/api/v1/dashboard/kpis")
+    assert dash_kpis.status_code == 200
+    kdata = dash_kpis.json()["data"]
+    assert "bounced" in kdata and "complaints" in kdata
+    assert kdata["bounced"]["value"] == "0"
+    assert kdata["complaints"]["value"] == "0"
 
 
 async def test_dashboard_prefers_local_stats_when_ses_daily_is_empty(client, session, monkeypatch):

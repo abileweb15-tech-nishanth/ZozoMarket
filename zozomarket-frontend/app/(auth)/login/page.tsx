@@ -60,7 +60,7 @@ export default function LoginPage() {
   return (
     <AuthScreen
       title="Sign in"
-      description="Use your email and password to start your session. Sessions end when your browser closes."
+      description="Use your email and password to sign in to your workspace."
       error={formError}
       footer={signupEnabled ? <>New here? <AuthLink href="/signup">Create an account</AuthLink></> : undefined}
     >

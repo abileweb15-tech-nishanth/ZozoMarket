@@ -37,6 +37,7 @@ class AnalyticsOverview(CamelModel):
 
 class CampaignPerformance(CamelModel):
     id: str
+    kind: str = "campaign"
     name: str
     audience: str = "All Subscribers"
     type: str

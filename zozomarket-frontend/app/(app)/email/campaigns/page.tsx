@@ -10,7 +10,8 @@ import { DropdownMenu, DropdownMenuContent, DropdownMenuItem, DropdownMenuSepara
 import { Dialog, DialogContent, DialogFooter, DialogHeader, DialogTitle, DialogDescription } from '@/components/ui/dialog'
 import { Input } from '@/components/ui/input'
 import { PageHeader, SearchInput, NativeSelect, FilterBar, StatusBadge, TableSkeleton, TableWrap, ConfirmDialog, EmptyState, th, td, thRight, tdRight } from '@/components/app/shared'
-import { api, type EmailCampaign } from '@/lib/api'
+import { SegmentSelect } from '@/components/app/segment-select'
+import { api, type EmailCampaign, type Segment } from '@/lib/api'
 import { fmt, fmtDate } from '@/lib/format'
 
 const pct = (v: number | null) => (v === null ? '—' : `${v}%`)
@@ -27,6 +28,9 @@ export default function CampaignsPage() {
   const [testing, setTesting] = useState<EmailCampaign | null>(null)
   const [statusEdit, setStatusEdit] = useState<EmailCampaign | null>(null)
   const [nextStatus, setNextStatus] = useState<'Draft' | 'Scheduled'>('Draft')
+  const [segments, setSegments] = useState<Segment[]>([])
+  const [scheduleAudienceMode, setScheduleAudienceMode] = useState<'keep' | 'all' | 'segment'>('keep')
+  const [scheduleSegmentId, setScheduleSegmentId] = useState('')
 
   useEffect(() => {
     let active = true
@@ -109,7 +113,15 @@ export default function CampaignsPage() {
                       <DropdownMenuItem onClick={() => setViewing(c)}>View</DropdownMenuItem>
                       <DropdownMenuItem onClick={() => router.push(`/email/builder?campaign=${c.id}`)}>Edit</DropdownMenuItem>
                       {(c.status === 'Draft' || c.status === 'Scheduled') && (
-                        <DropdownMenuItem onClick={() => { setStatusEdit(c); setNextStatus(c.status === 'Scheduled' ? 'Scheduled' : 'Draft') }}>
+                        <DropdownMenuItem onClick={() => {
+                          setStatusEdit(c)
+                          setNextStatus(c.status === 'Scheduled' ? 'Scheduled' : 'Draft')
+                          setScheduleAudienceMode(c.segmentId ? 'segment' : 'keep')
+                          setScheduleSegmentId(c.segmentId || '')
+                          if (segments.length === 0) {
+                            api.segments.list().then(setSegments).catch(() => setSegments([]))
+                          }
+                        }}>
                           Change status
                         </DropdownMenuItem>
                       )}
@@ -132,7 +144,7 @@ export default function CampaignsPage() {
                           toast.error(err instanceof Error ? err.message : 'Could not duplicate')
                         }
                       }}>Duplicate</DropdownMenuItem>
-                      <DropdownMenuItem onClick={() => router.push('/analytics')}>View Report</DropdownMenuItem>
+                      <DropdownMenuItem onClick={() => router.push(`/email/campaigns/${c.id}/report`)}>View Report</DropdownMenuItem>
                       <DropdownMenuSeparator />
                       <DropdownMenuItem variant="destructive" onClick={() => setToDelete(c)}>Delete</DropdownMenuItem>
                     </DropdownMenuContent>
@@ -148,20 +160,47 @@ export default function CampaignsPage() {
 
       <Dialog open={!!statusEdit} onOpenChange={(open) => !open && setStatusEdit(null)}>
         <DialogContent>
-          <form className="flex flex-col gap-4" onSubmit={(event) => {
+          <form className="flex flex-col gap-4" onSubmit={async (event) => {
             event.preventDefault()
             if (!statusEdit) return
             const form = new FormData(event.currentTarget)
-            const apply = nextStatus === 'Draft'
-              ? statusEdit.status === 'Scheduled'
-                ? api.campaigns.unschedule(statusEdit.id)
-                : Promise.resolve(statusEdit)
-              : api.campaigns.schedule(statusEdit.id, new Date(`${form.get('date')}T${form.get('time')}`).toISOString())
-            apply.then((saved) => {
-              setRows((current) => current.map((row) => row.id === statusEdit.id ? { ...row, ...saved, status: nextStatus } : row))
-              toast.success(nextStatus === 'Draft' ? 'Saved as draft' : 'Campaign scheduled')
+            try {
+              if (nextStatus === 'Draft') {
+                const saved = statusEdit.status === 'Scheduled'
+                  ? await api.campaigns.unschedule(statusEdit.id)
+                  : statusEdit
+                setRows((current) => current.map((row) => row.id === statusEdit.id ? { ...row, ...saved, status: 'Draft' } : row))
+                toast.success('Saved as draft')
+              } else {
+                if (scheduleAudienceMode === 'segment') {
+                  if (!scheduleSegmentId) {
+                    toast.error('Choose a list or segment')
+                    return
+                  }
+                  const seg = segments.find((s) => s.id === scheduleSegmentId)
+                  await api.campaigns.update(statusEdit.id, {
+                    audience: `List: ${seg?.name || 'Selected segment'}`,
+                    audienceTags: [],
+                    segmentId: scheduleSegmentId,
+                  })
+                } else if (scheduleAudienceMode === 'all') {
+                  await api.campaigns.update(statusEdit.id, {
+                    audience: 'All subscribers',
+                    audienceTags: [],
+                    segmentId: null,
+                  })
+                }
+                const saved = await api.campaigns.schedule(
+                  statusEdit.id,
+                  new Date(`${form.get('date')}T${form.get('time')}`).toISOString(),
+                )
+                setRows((current) => current.map((row) => row.id === statusEdit.id ? { ...row, ...saved, status: 'Scheduled' } : row))
+                toast.success('Campaign scheduled')
+              }
               setStatusEdit(null)
-            }).catch((err: Error) => toast.error(err.message))
+            } catch (err) {
+              toast.error(err instanceof Error ? err.message : 'Could not update campaign')
+            }
           }}>
             <DialogHeader>
               <DialogTitle>Change status</DialogTitle>
@@ -169,10 +208,33 @@ export default function CampaignsPage() {
             </DialogHeader>
             <NativeSelect label="Status" value={nextStatus} onChange={(value) => setNextStatus(value as 'Draft' | 'Scheduled')} options={['Draft', 'Scheduled']} />
             {nextStatus === 'Scheduled' && (
-              <div className="grid grid-cols-2 gap-3">
-                <div className="flex flex-col gap-1.5"><label className="text-sm font-medium" htmlFor="status-date">Date</label><Input id="status-date" name="date" type="date" required /></div>
-                <div className="flex flex-col gap-1.5"><label className="text-sm font-medium" htmlFor="status-time">Time</label><Input id="status-time" name="time" type="time" required defaultValue="09:00" /></div>
-              </div>
+              <>
+                <div className="flex flex-col gap-2">
+                  <span className="text-sm font-medium">Audience</span>
+                  <NativeSelect
+                    label="Audience"
+                    value={scheduleAudienceMode}
+                    onChange={(v) => setScheduleAudienceMode(v as 'keep' | 'all' | 'segment')}
+                    options={[
+                      { label: `Current (${statusEdit?.audience || 'All subscribers'})`, value: 'keep' },
+                      { label: 'All subscribers', value: 'all' },
+                      { label: 'List or segment', value: 'segment' },
+                    ]}
+                  />
+                  {scheduleAudienceMode === 'segment' && (
+                    <SegmentSelect
+                      segments={segments}
+                      value={scheduleSegmentId}
+                      onChange={(segId) => setScheduleSegmentId(segId)}
+                      placeholder="Choose a list or segment…"
+                    />
+                  )}
+                </div>
+                <div className="grid grid-cols-2 gap-3">
+                  <div className="flex flex-col gap-1.5"><label className="text-sm font-medium" htmlFor="status-date">Date</label><Input id="status-date" name="date" type="date" required /></div>
+                  <div className="flex flex-col gap-1.5"><label className="text-sm font-medium" htmlFor="status-time">Time</label><Input id="status-time" name="time" type="time" required defaultValue="09:00" /></div>
+                </div>
+              </>
             )}
             <DialogFooter>
               <Button type="button" variant="outline" onClick={() => setStatusEdit(null)}>Cancel</Button>
@@ -226,7 +288,7 @@ export default function CampaignsPage() {
               <dt className="text-muted-foreground">Status</dt><dd><StatusBadge status={viewing.status} /></dd>
               <dt className="text-muted-foreground">Date</dt><dd>{fmtDate(viewing.date)}</dd>
               <dt className="text-muted-foreground">Recipients</dt><dd>{fmt(viewing.recipients)}</dd>
-              <dt className="text-muted-foreground">Delivery / Open / Click</dt><dd>{pct(viewing.delivery)} / {pct(viewing.open)} / {pct(viewing.click)}</dd>
+              <dt className="text-muted-foreground">Open / Click</dt><dd>{pct(viewing.open)} / {pct(viewing.click)}</dd>
             </dl>
           )}
         </DialogContent>

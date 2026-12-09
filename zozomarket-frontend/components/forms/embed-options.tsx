@@ -1,10 +1,11 @@
 'use client'
 
 import { useState } from 'react'
-import { AlertTriangle, ChevronDown, Code2, Copy, ExternalLink, Globe, Link2, Terminal } from 'lucide-react'
+import { AlertTriangle, Check, ChevronDown, Code2, Copy, ExternalLink, Globe, Link2, Terminal } from 'lucide-react'
 import { toast } from 'sonner'
 import { Button } from '@/components/ui/button'
 import { API_BASE, DEFAULT_FORM_DESIGN, type FormDesign, type FormField, type LeadForm } from '@/lib/api'
+import { copyToClipboard } from '@/lib/clipboard'
 
 function escapeHtml(value: string) {
   return value
@@ -15,7 +16,6 @@ function escapeHtml(value: string) {
 }
 
 function buildPlainHtmlSnippet(
-  slug: string,
   title: string,
   fields: FormField[],
   design: FormDesign,
@@ -108,6 +108,19 @@ function CopyBlock({
   hint: string
   code: string
 }) {
+  const [copied, setCopied] = useState(false)
+
+  const handleCopy = async () => {
+    const ok = await copyToClipboard(code)
+    if (ok) {
+      setCopied(true)
+      toast.success(`${label} copied`)
+      window.setTimeout(() => setCopied(false), 1800)
+    } else {
+      toast.error('Could not copy to clipboard')
+    }
+  }
+
   return (
     <div className="flex flex-col gap-1.5 rounded-lg border border-border bg-muted/30 p-3">
       <div className="flex items-center justify-between gap-2">
@@ -120,11 +133,17 @@ function CopyBlock({
           size="sm"
           variant="outline"
           className="h-7 shrink-0 px-2.5 text-xs"
-          onClick={() => {
-            void navigator.clipboard.writeText(code).then(() => toast.success(`${label} copied`))
-          }}
+          onClick={() => void handleCopy()}
         >
-          <Copy className="mr-1 size-3" /> Copy
+          {copied ? (
+            <>
+              <Check className="mr-1 size-3 text-success" /> Copied
+            </>
+          ) : (
+            <>
+              <Copy className="mr-1 size-3" /> Copy
+            </>
+          )}
         </Button>
       </div>
       <pre className="max-h-44 overflow-auto rounded-md border border-border bg-background p-2.5 font-mono text-[11px] leading-relaxed text-foreground">
@@ -136,24 +155,33 @@ function CopyBlock({
 
 export function EmbedOptions({
   form,
+  slug: slugOverride,
   fields,
   design,
   title,
   kind,
+  publishing = false,
   onPublish,
 }: {
   form: LeadForm
+  slug?: string
   fields: FormField[]
   design: FormDesign
   title: string
   kind: LeadForm['kind']
+  publishing?: boolean
   onPublish?: () => void
 }) {
   const [wpOpen, setWpOpen] = useState(true)
+  const [copiedKey, setCopiedKey] = useState<string | null>(null)
   const resolvedDesign = { ...DEFAULT_FORM_DESIGN, ...design }
   const appOrigin = typeof window !== 'undefined' ? window.location.origin : ''
-  const apiBase = API_BASE.replace(/\/$/, '')
-  const slug = form.slug
+  const rawApiBase = API_BASE.replace(/\/$/, '')
+  const apiBase =
+    rawApiBase.startsWith('http://') || rawApiBase.startsWith('https://')
+      ? rawApiBase
+      : `${appOrigin}${rawApiBase.startsWith('/') ? '' : '/'}${rawApiBase}`
+  const slug = (slugOverride?.replace(/^-+|-+$/g, '') || form.slug).trim() || form.slug
 
   const appPageUrl = `${appOrigin}/f/${slug}`
   const apiLandingUrl = `${apiBase}/public/pages/${slug}`
@@ -167,9 +195,28 @@ export function EmbedOptions({
 
   const iframeSnippet = `<iframe id="zozo-form-${slug}" src="${appPageUrl}?embed=1" title="${escapeHtml(title || form.name)}" style="width:100%;max-width:520px;min-height:420px;border:0" loading="lazy"></iframe>\n<script>\nwindow.addEventListener('message', function(e) {\n  if (e.data && e.data.type === 'zozo-form-height' && e.data.slug === '${slug}') {\n    var f = document.getElementById('zozo-form-${slug}');\n    if (f) f.style.height = (e.data.height + 8) + 'px';\n  }\n});\n</script>`
 
-  const plainHtmlSnippet = buildPlainHtmlSnippet(slug, title || form.name, fields, resolvedDesign, submitUrl)
+  const plainHtmlSnippet = buildPlainHtmlSnippet(title || form.name, fields, resolvedDesign, submitUrl)
 
   const curlSnippet = `curl -X POST "${submitUrl}" \\\n  -H "Content-Type: application/json" \\\n  -d '{"name":"Jane Doe","email":"jane@example.com","consent":true,"fields":{}}'`
+
+  const copyLink = async (key: string, url: string, successLabel: string) => {
+    const ok = await copyToClipboard(url)
+    if (ok) {
+      setCopiedKey(key)
+      toast.success(successLabel)
+      window.setTimeout(() => setCopiedKey((cur) => (cur === key ? null : cur)), 1800)
+    } else {
+      toast.error('Could not copy to clipboard')
+    }
+  }
+
+  const openExternal = (url: string) => {
+    if (form.status !== 'Live') {
+      toast.info('Publish this form first so public links are active.')
+      return
+    }
+    window.open(url, '_blank', 'noopener,noreferrer')
+  }
 
   return (
     <div className="flex flex-col gap-4">
@@ -185,8 +232,15 @@ export function EmbedOptions({
             </div>
           </div>
           {onPublish && (
-            <Button type="button" size="sm" variant="outline" className="shrink-0 h-7 text-xs" onClick={onPublish}>
-              Publish
+            <Button
+              type="button"
+              size="sm"
+              variant="outline"
+              disabled={publishing}
+              className="shrink-0 h-7 text-xs"
+              onClick={onPublish}
+            >
+              {publishing ? 'Publishing…' : 'Publish'}
             </Button>
           )}
         </div>
@@ -220,10 +274,26 @@ export function EmbedOptions({
             <code className="flex-1 truncate rounded border border-border bg-background px-2 py-1 font-mono text-[11px]">
               {appPageUrl}
             </code>
-            <Button type="button" size="sm" variant="outline" className="h-7 px-2 text-xs" onClick={() => void navigator.clipboard.writeText(appPageUrl).then(() => toast.success('Link copied'))}>
-              <Copy className="size-3" />
+            <Button
+              type="button"
+              size="sm"
+              variant="outline"
+              title="Copy web app link"
+              aria-label="Copy web app link"
+              className="h-7 px-2 text-xs"
+              onClick={() => void copyLink('app', appPageUrl, 'Link copied')}
+            >
+              {copiedKey === 'app' ? <Check className="size-3 text-success" /> : <Copy className="size-3" />}
             </Button>
-            <Button type="button" size="sm" variant="outline" className="h-7 px-2 text-xs" onClick={() => window.open(appPageUrl, '_blank', 'noopener')}>
+            <Button
+              type="button"
+              size="sm"
+              variant="outline"
+              title="Open web app link"
+              aria-label="Open web app link"
+              className="h-7 px-2 text-xs"
+              onClick={() => openExternal(appPageUrl)}
+            >
               <ExternalLink className="size-3" />
             </Button>
           </div>
@@ -232,10 +302,26 @@ export function EmbedOptions({
             <code className="flex-1 truncate rounded border border-border bg-background px-2 py-1 font-mono text-[11px]">
               {apiLandingUrl}
             </code>
-            <Button type="button" size="sm" variant="outline" className="h-7 px-2 text-xs" onClick={() => void navigator.clipboard.writeText(apiLandingUrl).then(() => toast.success('Hosted URL copied'))}>
-              <Copy className="size-3" />
+            <Button
+              type="button"
+              size="sm"
+              variant="outline"
+              title="Copy hosted HTML URL"
+              aria-label="Copy hosted HTML URL"
+              className="h-7 px-2 text-xs"
+              onClick={() => void copyLink('api', apiLandingUrl, 'Hosted URL copied')}
+            >
+              {copiedKey === 'api' ? <Check className="size-3 text-success" /> : <Copy className="size-3" />}
             </Button>
-            <Button type="button" size="sm" variant="outline" className="h-7 px-2 text-xs" onClick={() => window.open(apiLandingUrl, '_blank', 'noopener')}>
+            <Button
+              type="button"
+              size="sm"
+              variant="outline"
+              title="Open hosted HTML URL"
+              aria-label="Open hosted HTML URL"
+              className="h-7 px-2 text-xs"
+              onClick={() => openExternal(apiLandingUrl)}
+            >
               <ExternalLink className="size-3" />
             </Button>
           </div>

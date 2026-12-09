@@ -26,6 +26,7 @@ import {
 } from 'lucide-react'
 import { toast } from 'sonner'
 import { EmbedOptions } from '@/components/forms/embed-options'
+import { copyToClipboard } from '@/lib/clipboard'
 import { FormRenderer } from '@/components/forms/form-renderer'
 import {
   ConfirmDialog,
@@ -508,7 +509,13 @@ function FormsPageContent() {
               type="button"
               variant="outline"
               size="sm"
-              onClick={() => window.open(publicLink, '_blank', 'noopener')}
+              onClick={() => {
+                if (selected.status !== 'Live') {
+                  toast.info('Publish this form first so visitors can open the public link.')
+                  return
+                }
+                window.open(publicLink, '_blank', 'noopener,noreferrer')
+              }}
             >
               <ExternalLink className="mr-1 size-3.5" /> Preview on site
             </Button>
@@ -999,11 +1006,15 @@ function FormsPageContent() {
                           variant="outline"
                           size="sm"
                           title="Copy public link"
-                          onClick={() =>
-                            void navigator.clipboard
-                              .writeText(visitorLink(slug.replace(/^-+|-+$/g, '') || selected.slug))
-                              .then(() => toast.success('Public link copied'))
-                          }
+                          onClick={() => {
+                            void copyToClipboard(
+                              visitorLink(slug.replace(/^-+|-+$/g, '') || selected.slug),
+                            ).then((ok) =>
+                              ok
+                                ? toast.success('Public link copied')
+                                : toast.error('Could not copy to clipboard'),
+                            )
+                          }}
                         >
                           <Copy className="size-3.5" />
                         </Button>
@@ -1128,10 +1139,12 @@ function FormsPageContent() {
                 {builderTab === 'embed' && (
                   <EmbedOptions
                     form={selected}
+                    slug={slug}
                     fields={fields}
                     design={design}
                     title={title}
                     kind={formKind}
+                    publishing={saving}
                     onPublish={() => void saveChanges('Live')}
                   />
                 )}
@@ -1378,7 +1391,13 @@ function FormsPageContent() {
                         <Button
                           variant="outline"
                           size="sm"
-                          onClick={() => void navigator.clipboard.writeText(link).then(() => toast.success('Public link copied'))}
+                          onClick={() => {
+                            void copyToClipboard(link).then((ok) =>
+                              ok
+                                ? toast.success('Public link copied')
+                                : toast.error('Could not copy to clipboard'),
+                            )
+                          }}
                         >
                           <Copy className="mr-1 size-3" /> Copy link
                         </Button>

@@ -87,10 +87,18 @@ class AutomationRead(CamelModel):
     enrolled_count: int
     completed_count: int
     emails_sent: int
+    open_rate: float | None = None
+    click_rate: float | None = None
     created_at: datetime
 
     @classmethod
-    def from_model(cls, a: Automation) -> "AutomationRead":
+    def from_model(
+        cls,
+        a: Automation,
+        *,
+        open_rate: float | None = None,
+        click_rate: float | None = None,
+    ) -> "AutomationRead":
         return cls(
             id=a.id,
             name=a.name,
@@ -106,6 +114,8 @@ class AutomationRead(CamelModel):
             enrolled_count=a.enrolled_count,
             completed_count=a.completed_count,
             emails_sent=a.emails_sent,
+            open_rate=open_rate,
+            click_rate=click_rate,
             created_at=a.created_at,
         )
 

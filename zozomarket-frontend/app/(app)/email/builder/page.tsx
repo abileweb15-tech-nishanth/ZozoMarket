@@ -46,6 +46,7 @@ import { BlockInspector } from '@/components/email-builder/block-inspector'
 import { BlockView } from '@/components/email-builder/block-view'
 import { ImportTemplateModal } from '@/components/email-builder/import-template-modal'
 import { MergeTagButton } from '@/components/app/merge-tag-button'
+import { SegmentSelect } from '@/components/app/segment-select'
 import {
   api,
   type CampaignStatus,
@@ -53,6 +54,7 @@ import {
   type EmailBlock,
   type LeadForm,
   type MediaAsset,
+  type Segment,
   type TemplateGlobalStyle,
 } from '@/lib/api'
 import {
@@ -173,9 +175,11 @@ function EmailBuilder() {
   const [previewHtml, setPreviewHtml] = useState('')
   const [templateName, setTemplateName] = useState('')
   const [templateCategory, setTemplateCategory] = useState('Newsletter')
-  const [audienceMode, setAudienceMode] = useState<'all' | 'tags' | 'form'>('all')
+  const [audienceMode, setAudienceMode] = useState<'all' | 'segment' | 'tags' | 'form'>('all')
   const [tagOptions, setTagOptions] = useState<{ name: string; count: number }[]>([])
+  const [segments, setSegments] = useState<Segment[]>([])
   const [forms, setForms] = useState<LeadForm[]>([])
+  const [pickedSegment, setPickedSegment] = useState('')
   const [pickedTags, setPickedTags] = useState<string[]>([])
   const [pickedForm, setPickedForm] = useState('')
   const [recipientCount, setRecipientCount] = useState<number | null>(null)
@@ -311,6 +315,7 @@ function EmailBuilder() {
         replyTo?: string | null
         status?: CampaignStatus
         audienceTags?: string[]
+        segmentId?: string | null
       },
     ) => {
       setBrand(workspace)
@@ -321,8 +326,11 @@ function EmailBuilder() {
       setFromEmail(fields.fromEmail || workspace.fromEmail || '')
       setReplyTo(fields.replyTo || workspace.replyTo || '')
       setStatus(fields.status || 'Draft')
+      setPickedSegment(fields.segmentId || '')
       setPickedTags(fields.audienceTags || [])
-      setAudienceMode(fields.audienceTags?.length ? 'tags' : 'all')
+      setAudienceMode(
+        fields.segmentId ? 'segment' : fields.audienceTags?.length ? 'tags' : 'all',
+      )
       const baseGlobal = defaultGlobalStyle(workspace)
       const mergedGlobal: TemplateGlobalStyle = {
         ...baseGlobal,
@@ -388,6 +396,7 @@ function EmailBuilder() {
           replyTo: draft.replyTo,
           status: draft.status,
           audienceTags: draft.audienceTags || [],
+          segmentId: draft.segmentId ?? null,
         })
       })
       .catch((err: Error) => {
@@ -691,7 +700,7 @@ function EmailBuilder() {
   }
 
   const selectedAudienceTags =
-    audienceMode === 'all'
+    audienceMode === 'all' || audienceMode === 'segment'
       ? []
       : audienceMode === 'tags'
         ? pickedTags
@@ -700,18 +709,26 @@ function EmailBuilder() {
   useEffect(() => {
     if (dialog !== 'schedule') return
     api.contacts.tags().then(setTagOptions).catch(() => setTagOptions([]))
+    api.segments.list().then(setSegments).catch(() => setSegments([]))
     api.forms.list().then(setForms).catch(() => setForms([]))
   }, [dialog])
 
   useEffect(() => {
     if (dialog !== 'schedule') return
-    if (audienceMode !== 'all' && selectedAudienceTags.length === 0) {
+    if (audienceMode === 'segment' && !pickedSegment) {
+      setRecipientCount(0)
+      return
+    }
+    if (audienceMode !== 'all' && audienceMode !== 'segment' && selectedAudienceTags.length === 0) {
       setRecipientCount(0)
       return
     }
     let active = true
     api.campaigns
-      .estimate(selectedAudienceTags)
+      .estimate(
+        selectedAudienceTags,
+        audienceMode === 'segment' ? pickedSegment : null,
+      )
       .then((result) => {
         if (active) setRecipientCount(result.recipients)
       })
@@ -721,10 +738,14 @@ function EmailBuilder() {
     return () => {
       active = false
     }
-  }, [dialog, audienceMode, pickedTags, pickedForm, forms])
+  }, [dialog, audienceMode, pickedSegment, pickedTags, pickedForm, forms])
 
   const runSchedule = async (date: string, time: string) => {
     if (!subject.trim()) throw new Error('Add a subject before scheduling')
+    const segment = segments.find((item) => item.id === pickedSegment)
+    if (audienceMode === 'segment' && !pickedSegment) {
+      throw new Error('Choose a list or segment')
+    }
     if (audienceMode === 'tags' && pickedTags.length === 0) throw new Error('Choose at least one contact tag')
     const form = forms.find((item) => item.id === pickedForm)
     if (audienceMode === 'form' && !form) throw new Error('Choose a form or landing page')
@@ -735,14 +756,20 @@ function EmailBuilder() {
     const audience =
       audienceMode === 'all'
         ? 'All subscribers'
-        : audienceMode === 'form'
-          ? form?.name || 'Form subscribers'
-          : pickedTags.join(', ')
-    await api.campaigns.update(idRef.current!, { audience, audienceTags: selectedAudienceTags })
+        : audienceMode === 'segment'
+          ? `List: ${segment?.name || 'Selected segment'}`
+          : audienceMode === 'form'
+            ? form?.name || 'Form subscribers'
+            : pickedTags.join(', ')
+    await api.campaigns.update(idRef.current!, {
+      audience,
+      audienceTags: selectedAudienceTags,
+      segmentId: audienceMode === 'segment' ? pickedSegment : null,
+    })
     const scheduledAt = new Date(`${date}T${time}`).toISOString()
     const saved = await api.campaigns.schedule(idRef.current!, scheduledAt)
     setStatus(saved.status)
-    toast.success(`Scheduled for ${recipientCount ?? 0} subscribers`)
+    toast.success(`Scheduled for ${saved.recipients ?? recipientCount ?? 0} subscribers`)
     setDialog(null)
   }
 
@@ -750,15 +777,36 @@ function EmailBuilder() {
     const fromCode = htmlIsSourceRef.current
     if (fromCode && !htmlSourceRef.current.trim()) throw new Error('Add HTML before saving this template')
     await persist()
-    await api.templates.create({
-      name: templateName.trim() || name,
-      category: templateCategory,
-      subject,
-      preheader,
-      globalStyle,
-      ...(fromCode ? { html: htmlSourceRef.current, design: [] } : { design: blocks }),
-    })
-    toast.success('Template saved')
+    const desiredName = templateName.trim() || name
+    const existingList = await api.templates.list().catch(() => [])
+    const matchedByName = existingList.find(
+      (t) => t.name.trim().toLowerCase() === desiredName.toLowerCase(),
+    )
+    const targetId = matchedByName?.id ?? (sourceTemplateId && !templateName.trim() ? sourceTemplateId : null)
+
+    if (targetId) {
+      await api.templates.update(targetId, {
+        name: desiredName,
+        category: templateCategory,
+        subject,
+        preheader,
+        globalStyle,
+        ...(fromCode ? { html: htmlSourceRef.current, design: [] } : { design: blocks }),
+      })
+      setSourceTemplateId(targetId)
+      toast.success('Template updated')
+    } else {
+      const created = await api.templates.create({
+        name: desiredName,
+        category: templateCategory,
+        subject,
+        preheader,
+        globalStyle,
+        ...(fromCode ? { html: htmlSourceRef.current, design: [] } : { design: blocks }),
+      })
+      setSourceTemplateId(created.id)
+      toast.success('Template saved')
+    }
     setDialog(null)
   }
 
@@ -936,7 +984,7 @@ function EmailBuilder() {
               variant="outline"
               disabled={readOnly}
               onClick={() => {
-                setTemplateName(name)
+                setTemplateName((prev) => prev || name)
                 setDialog('template')
               }}
             >
@@ -1742,6 +1790,9 @@ function EmailBuilder() {
               onShift={shift}
               onDuplicate={dup}
               onDelete={del}
+              onMediaUploaded={(asset) =>
+                setLibrary((prev) => [asset, ...prev.filter((item) => item.id !== asset.id)])
+              }
               onChangeColumnLayout={(layout) => {
                 if (!selected) return
                 commit(
@@ -1816,6 +1867,7 @@ function EmailBuilder() {
               {(
                 [
                   ['all', 'All subscribers'],
+                  ['segment', 'List or segment'],
                   ['tags', 'Contact tags'],
                   ['form', 'Form or landing page'],
                 ] as const
@@ -1831,6 +1883,25 @@ function EmailBuilder() {
                 </label>
               ))}
             </fieldset>
+            {audienceMode === 'segment' && (
+              <Field label="List or segment">
+                <SegmentSelect
+                  segments={segments}
+                  value={pickedSegment}
+                  onChange={(segId) => setPickedSegment(segId)}
+                  placeholder="Choose a list or segment…"
+                />
+                {segments.length === 0 && (
+                  <p className="text-xs text-muted-foreground">
+                    No lists or segments yet.{' '}
+                    <Link href="/contacts/lists" className="font-medium text-primary underline">
+                      Create one in Lists &amp; Segments
+                    </Link>
+                    .
+                  </p>
+                )}
+              </Field>
+            )}
             {audienceMode === 'tags' && (
               <div className="flex flex-col gap-2">
                 {tagOptions.length === 0 ? (

@@ -38,9 +38,12 @@ class Campaign(UUIDMixin, WorkspaceMixin, TimestampMixin, Base):
         str_enum(CampaignStatus), default=CampaignStatus.DRAFT, index=True, nullable=False
     )
 
-    # Targeting: human label shown in the UI + tag filter. Empty tags => all subscribed contacts.
+    # Targeting: human label shown in the UI + optional segment_id or tag filter.
     audience: Mapped[str] = mapped_column(String(120), default="All Subscribers", nullable=False)
     audience_tags: Mapped[list[str]] = mapped_column(JSON, default=list, nullable=False)
+    segment_id: Mapped[str | None] = mapped_column(
+        ForeignKey("segments.id", ondelete="SET NULL"), nullable=True
+    )
 
     # Content
     subject: Mapped[str] = mapped_column(String(300), default="", nullable=False)

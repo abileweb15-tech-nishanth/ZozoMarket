@@ -1,14 +1,14 @@
 from collections.abc import Sequence
 from typing import Any
 
-from sqlalchemy import Select, func, select
+from sqlalchemy import Select, func, or_, select
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.core.exceptions import ConflictError, NotFoundError
-from app.models.contact import Contact, Tag, contact_tags
+from app.models.contact import Contact, SubscriptionStatus, Tag, contact_tags
 from app.models.segment import Segment
 from app.schemas.segment import SegmentConditionInput, SegmentCreate, SegmentUpdate
-from app.services.query import paginate
+from app.services.query import ilike, paginate
 
 
 def _has_any_tag(tags: Sequence[str]) -> Any:
@@ -19,14 +19,50 @@ def _has_any_tag(tags: Sequence[str]) -> Any:
     )
 
 
+def status_filter_clause(raw_status: SubscriptionStatus | str | None) -> Any | None:
+    if raw_status is None:
+        return None
+    if isinstance(raw_status, SubscriptionStatus):
+        return Contact.status == raw_status
+    cleaned = str(raw_status).strip().lower()
+    if not cleaned:
+        return None
+    for member in SubscriptionStatus:
+        if member.value.lower() == cleaned:
+            return Contact.status == member
+    return Contact.status == raw_status
+
+
+def source_filter_clause(raw_source: str | None) -> Any | None:
+    if raw_source is None:
+        return None
+    cleaned = raw_source.strip()
+    if not cleaned:
+        return None
+    key = cleaned.lower()
+    if key in ("csv", "csv import"):
+        return or_(
+            func.lower(Contact.source).in_(["csv", "csv import"]),
+            ilike(Contact.source, "csv"),
+        )
+    if key in ("form", "forms", "signup form", "embedded form", "popup form", "lead form"):
+        return or_(
+            ilike(Contact.source, "form"),
+            ilike(Contact.source, "landing page"),
+        )
+    return func.lower(Contact.source) == key
+
+
 def segment_query(
     segment: Segment | SegmentCreate | SegmentConditionInput,
 ) -> Select[tuple[Contact]]:
     stmt = select(Contact)
-    if segment.status:
-        stmt = stmt.where(Contact.status == segment.status)
-    if segment.source:
-        stmt = stmt.where(Contact.source == segment.source)
+    status_clause = status_filter_clause(segment.status)
+    if status_clause is not None:
+        stmt = stmt.where(status_clause)
+    source_clause = source_filter_clause(segment.source)
+    if source_clause is not None:
+        stmt = stmt.where(source_clause)
     clean_tags = [t.strip() for t in (segment.tags or []) if t and t.strip()]
     if clean_tags:
         if segment.match_type == "all":
@@ -69,13 +105,17 @@ async def create_segment(session: AsyncSession, data: SegmentCreate) -> tuple[Se
         raise ConflictError(f"A segment named '{name}' already exists")
 
     clean_tags = list(dict.fromkeys(t.strip() for t in data.tags if t and t.strip()))
+    status_val = (
+        data.status.value if isinstance(data.status, SubscriptionStatus) else data.status
+    )
+    source_val = data.source.strip() or None if isinstance(data.source, str) else None
     segment = Segment(
         name=name,
         description=data.description.strip(),
         tags=clean_tags,
         match_type=data.match_type,
-        status=data.status,
-        source=data.source,
+        status=status_val,
+        source=source_val,
     )
     session.add(segment)
     await session.commit()
@@ -104,10 +144,12 @@ async def update_segment(
         segment.tags = list(dict.fromkeys(t.strip() for t in data.tags if t and t.strip()))
     if data.match_type is not None:
         segment.match_type = data.match_type
-    if data.status is not None:
-        segment.status = data.status
-    if data.source is not None:
-        segment.source = data.source
+    if "status" in data.model_fields_set:
+        segment.status = (
+            data.status.value if isinstance(data.status, SubscriptionStatus) else data.status
+        )
+    if "source" in data.model_fields_set:
+        segment.source = data.source.strip() or None if isinstance(data.source, str) else None
 
     await session.commit()
     count = await count_contacts_for_segment(session, segment)

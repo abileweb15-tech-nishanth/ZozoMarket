@@ -272,3 +272,71 @@ async def test_campaign_code_html_personalizes_each_recipient(client, outbox):
     )
     assert by_to["bob@example.com"].subject == "Welcome Bob"
     assert "Hi Bob, full name Bob Two, email bob@example.com" in by_to["bob@example.com"].html
+
+
+async def test_campaign_estimate_schedule_and_send_with_segment(client, outbox):
+    import datetime as dt
+    from app.models.base import utcnow
+
+    await make_contact(
+        client, "vip-csv@example.com", name="VIP Csv", tags=["VIP"], source="CSV Import", status="Subscribed"
+    )
+    await make_contact(
+        client, "unsub-csv@example.com", name="Unsub Csv", tags=["VIP"], source="CSV Import", status="Unsubscribed"
+    )
+    await make_contact(
+        client, "vip-manual@example.com", name="VIP Manual", tags=["VIP"], source="Manual", status="Subscribed"
+    )
+
+    seg = (
+        await client.post(
+            "/api/v1/segments",
+            json={"name": "CSV VIPs", "tags": ["VIP"], "source": "CSV"},
+        )
+    ).json()["data"]
+
+    # Segment itself has 2 contacts (1 Subscribed + 1 Unsubscribed), but campaign estimate must count only Subscribed (1)
+    est = await client.get(f"{BASE}/estimate", params={"segmentId": seg["id"]})
+    assert est.status_code == 200
+    assert est.json()["data"]["recipients"] == 1
+    assert est.json()["data"]["segmentId"] == seg["id"]
+
+    campaign = await make_campaign(
+        client,
+        name="Segment Blast",
+        subject="Exclusive for CSV VIPs",
+        design=[],
+        html="<p>Hi {{first_name}}</p>",
+    )
+    patched = (
+        await client.patch(
+            f"{BASE}/{campaign['id']}",
+            json={"audience": "List: CSV VIPs", "audienceTags": [], "segmentId": seg["id"]},
+        )
+    ).json()["data"]
+    assert patched["segmentId"] == seg["id"]
+    assert patched["recipients"] == 1
+
+    future = (utcnow() + dt.timedelta(hours=2)).isoformat()
+    scheduled = (
+        await client.post(f"{BASE}/{campaign['id']}/schedule", json={"scheduledAt": future})
+    ).json()["data"]
+    assert scheduled["status"] == "Scheduled"
+    assert scheduled["segmentId"] == seg["id"]
+    assert scheduled["recipients"] == 1
+
+    # Unschedule and send immediately: only the 1 subscribed contact in the segment should receive it
+    await client.post(f"{BASE}/{campaign['id']}/unschedule")
+    sent = await client.post(f"{BASE}/{campaign['id']}/send")
+    assert sent.status_code == 202
+    assert [m.to for m in outbox.outbox] == ["vip-csv@example.com"]
+
+    # Individual campaign report returns campaign metrics + per-recipient rows
+    report = await client.get(f"{BASE}/{campaign['id']}/report")
+    assert report.status_code == 200
+    rdata = report.json()["data"]
+    assert rdata["id"] == campaign["id"]
+    assert rdata["sent"] == 1
+    assert rdata["delivered"] == 1
+    assert len(rdata["messages"]) == 1
+    assert rdata["messages"][0]["toEmail"] == "vip-csv@example.com"

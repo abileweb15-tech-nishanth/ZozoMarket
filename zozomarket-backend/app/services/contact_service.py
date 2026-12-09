@@ -17,6 +17,7 @@ from app.models.contact import Contact, SubscriptionStatus, Tag, contact_tags
 from app.schemas.contact import ContactCreate, ContactUpdate
 from app.services import automation_service
 from app.services.query import ilike, paginate
+from app.services.segment_service import source_filter_clause
 
 SortField = Literal["added", "-added", "name", "-name", "email", "-email"]
 _SORTS = {
@@ -156,7 +157,9 @@ def filtered_query(
     if tag:
         stmt = stmt.where(_has_any_tag([tag]))
     if source:
-        stmt = stmt.where(Contact.source == source)
+        clause = source_filter_clause(source)
+        if clause is not None:
+            stmt = stmt.where(clause)
     return stmt
 
 

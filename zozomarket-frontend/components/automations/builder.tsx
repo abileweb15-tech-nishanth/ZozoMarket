@@ -12,7 +12,7 @@ import {
   DropdownMenuSeparator, DropdownMenuTrigger,
 } from '@/components/ui/dropdown-menu'
 import { Sheet, SheetContent, SheetDescription, SheetHeader, SheetTitle } from '@/components/ui/sheet'
-import { ConfirmDialog, StatusBadge } from '@/components/app/shared'
+import { ConfirmDialog, Segmented, StatusBadge } from '@/components/app/shared'
 import { SegmentSelect } from '@/components/app/segment-select'
 import { TagSelect } from '@/components/app/tag-select'
 import { api, type ExecutionFlow, type FlowNode, type LeadForm, type NodeExecutionState, type Segment, type Template, type WorkspaceSettings, type WorkspaceTag } from '@/lib/api'
@@ -43,6 +43,8 @@ export default function AutomationBuilder({ id }: { id: string }) {
   const [segments, setSegments] = useState<Segment[]>([])
   const [workspace, setWorkspace] = useState<WorkspaceSettings | null>(null)
   const [problems, setProblems] = useState<Problems>(noProblems)
+  // A brand-new draft is expected to be incomplete, so problems stay hidden until the first save.
+  const [showProblems, setShowProblems] = useState(false)
   const [dirty, setDirty] = useState(false)
   const [busy, setBusy] = useState(false)
   const [ready, setReady] = useState(false)
@@ -82,6 +84,7 @@ export default function AutomationBuilder({ id }: { id: string }) {
         setSegments(segmentRows)
         setWorkspace(workspaceRow)
         setReady(true)
+        setShowProblems(!isUntouchedDraft(automation.status, automation.nodes ?? []))
         void refreshFlow()
         return api.automations.validate(id)
       })
@@ -114,8 +117,32 @@ export default function AutomationBuilder({ id }: { id: string }) {
   const selectedNode = graph.nodes.find((node) => node.id === selected) ?? null
   const ctx = { triggerType, triggerConfig, templates, forms, segments }
 
-  const patchNode = (nodeId: string, patch: Partial<FlowNode>) =>
+  const patchNode = (nodeId: string, patch: Partial<FlowNode>) => {
     change((current) => ({ ...current, nodes: current.nodes.map((node) => node.id === nodeId ? { ...node, ...patch } : node) }))
+    if (patch.config) {
+      const target = graph.nodes.find((node) => node.id === nodeId)
+      if (target && (problems.byNode[nodeId]?.length ?? 0) > 0) {
+        const cfg = patch.config as Record<string, unknown>
+        let resolved = false
+        if (target.kind === 'Email') {
+          resolved = Boolean(cfg.templateId || (String(cfg.subject || '').trim() && String(cfg.html || cfg.body || '').trim()))
+        } else if (target.kind === 'Delay') {
+          resolved = cfg.mode === 'until'
+            ? Boolean(cfg.until && !Number.isNaN(new Date(String(cfg.until)).getTime()))
+            : Number(cfg.amount) > 0 && ['minutes', 'hours', 'days'].includes(String(cfg.unit || ''))
+        } else if (target.kind === 'Add tag' || target.kind === 'Remove tag' || target.kind === 'Condition') {
+          resolved = Boolean(String(cfg.tag || '').trim()) || !['has_tag', 'not_has_tag'].includes(String(cfg.type || ''))
+        }
+        if (resolved) {
+          setProblems((current) => {
+            const nextByNode = { ...current.byNode }
+            delete nextByNode[nodeId]
+            return { ...current, byNode: nextByNode }
+          })
+        }
+      }
+    }
+  }
 
   const addStep = (parentId: string, handle: Handle, kind: StepKind) => {
     const step = defaultStep(kind)
@@ -157,6 +184,7 @@ export default function AutomationBuilder({ id }: { id: string }) {
       setDirty(false)
       const check = await api.automations.validate(id)
       setProblems(toProblems(check.problems))
+      setShowProblems(true)
       return true
     } catch (err) {
       toast.error(err instanceof Error ? err.message : 'Could not save')
@@ -237,6 +265,7 @@ export default function AutomationBuilder({ id }: { id: string }) {
     if (!check) return
     if (!check.ok) {
       setProblems(toProblems(check.problems))
+      setShowProblems(true)
       toast.error(`Fix ${check.problems.length} problem${check.problems.length === 1 ? '' : 's'} before activating`)
       return
     }
@@ -264,7 +293,8 @@ export default function AutomationBuilder({ id }: { id: string }) {
 
   if (!ready) return <p className="p-6 text-sm text-muted-foreground">Loading automation…</p>
 
-  const problemCount = Object.values(problems.byNode).reduce((sum, list) => sum + list.length, 0) + problems.general.length
+  const visibleProblems = showProblems ? problems : noProblems
+  const problemCount = Object.values(visibleProblems.byNode).reduce((sum, list) => sum + list.length, 0) + visibleProblems.general.length
 
   return (
     <div className="-mx-4 -my-6 flex min-h-[calc(100dvh-4rem)] flex-col md:-mx-8 md:-my-8">
@@ -356,7 +386,7 @@ export default function AutomationBuilder({ id }: { id: string }) {
       {problemCount > 0 && (
         <div className="border-b border-destructive/20 bg-destructive/10 px-4 py-2 text-sm text-destructive">
           <p className="flex items-center gap-1.5 font-medium"><AlertTriangle className="size-4" aria-hidden /> {problemCount} thing{problemCount === 1 ? '' : 's'} to fix before this can go live</p>
-          {problems.general.map((message) => <p key={message} className="ml-5 text-xs">{message}</p>)}
+          {visibleProblems.general.map((message) => <p key={message} className="ml-5 text-xs">{message}</p>)}
         </div>
       )}
       {moving && (
@@ -388,7 +418,7 @@ export default function AutomationBuilder({ id }: { id: string }) {
               tree={root}
               ctx={ctx}
               selected={selected}
-              problems={problems.byNode}
+              problems={visibleProblems.byNode}
               graph={graph}
               moving={moving}
               flow={flow}
@@ -409,8 +439,8 @@ export default function AutomationBuilder({ id }: { id: string }) {
                 <SheetDescription>{STEP_META[selectedNode.kind]?.hint}</SheetDescription>
               </SheetHeader>
               <div className="flex flex-col gap-4 px-4 pb-6">
-                {(problems.byNode[selectedNode.id] ?? []).map((message) => (
-                  <p key={message} className="rounded-lg border border-destructive/30 bg-destructive/10 px-3 py-2 text-sm text-destructive">{message}</p>
+                {(visibleProblems.byNode[selectedNode.id] ?? []).map((message) => (
+                  <p key={message} className="rounded-lg border border-amber-500/30 bg-amber-500/10 px-3 py-2 text-sm text-amber-800 dark:text-amber-300">{message}</p>
                 ))}
                 {selectedNode.kind !== 'Trigger' && selectedNode.kind !== 'End' && (
                   <Field label="Step name">
@@ -462,6 +492,16 @@ export default function AutomationBuilder({ id }: { id: string }) {
       />
     </div>
   )
+}
+
+function isUntouchedDraft(status: string, nodes: FlowNode[]) {
+  if (status !== 'Draft') return false
+  return nodes
+    .filter((node) => node.kind === 'Email')
+    .every((node) => {
+      const config = (node.config ?? {}) as Record<string, unknown>
+      return !config.templateId && !config.html && !config.body
+    })
 }
 
 function toProblems(list: { nodeId: string | null; message: string }[]): Problems {
@@ -694,6 +734,16 @@ function Field({ label, children }: { label: string; children: React.ReactNode }
 }
 
 const selectClass = 'h-9 rounded-lg border border-input bg-background px-3 text-sm'
+const DELAY_MODES = ['For a duration', 'Until a date & time'] as const
+
+/** ISO (UTC) -> value for <input type="datetime-local"> in the browser's local time. */
+function toLocalInput(iso: string) {
+  if (!iso) return ''
+  const date = new Date(iso)
+  if (Number.isNaN(date.getTime())) return ''
+  const pad = (n: number) => String(n).padStart(2, '0')
+  return `${date.getFullYear()}-${pad(date.getMonth() + 1)}-${pad(date.getDate())}T${pad(date.getHours())}:${pad(date.getMinutes())}`
+}
 
 function StepSettings({ automationId, node, triggerType, triggerConfig, templates, forms, tags, segments, workspace, onTagsChanged, onTriggerType, onTriggerConfig, onConfig, onTemplateCreated, saveDraft }: {
   automationId: string
@@ -781,21 +831,50 @@ function StepSettings({ automationId, node, triggerType, triggerConfig, template
           saveDraft={saveDraft}
         />
       )
-    case 'Delay':
+    case 'Delay': {
+      const untilMode = config.mode === 'until'
+      const untilIso = typeof config.until === 'string' ? config.until : ''
+      const untilDate = untilIso ? new Date(untilIso) : null
+      const untilPast = !!untilDate && !Number.isNaN(untilDate.getTime()) && untilDate.getTime() < Date.now()
       return (
-        <div className="grid grid-cols-2 gap-3">
-          <Field label="Wait for">
-            <Input type="number" min={1} value={Number(config.amount ?? 1)} onChange={(event) => set('amount', Math.max(0, Number(event.target.value)))} />
-          </Field>
-          <Field label="Unit">
-            <select className={selectClass} value={String(config.unit ?? 'days')} onChange={(event) => set('unit', event.target.value)}>
-              <option value="minutes">Minutes</option>
-              <option value="hours">Hours</option>
-              <option value="days">Days</option>
-            </select>
-          </Field>
+        <div className="flex flex-col gap-3">
+          <Segmented
+            label="Wait type"
+            value={untilMode ? 'Until a date & time' : 'For a duration'}
+            options={DELAY_MODES}
+            onChange={(value) => onConfig(value === 'Until a date & time'
+              ? { ...node.config, mode: 'until', until: untilIso }
+              : { ...node.config, mode: 'duration', amount: Number(config.amount ?? 1) || 1, unit: String(config.unit ?? 'days') })}
+          />
+          {untilMode ? (
+            <Field label="Wait until">
+              <Input
+                type="datetime-local"
+                value={toLocalInput(untilIso)}
+                onChange={(event) => set('until', event.target.value ? new Date(event.target.value).toISOString() : '')}
+              />
+              <p className="text-xs text-muted-foreground">
+                Uses your local time ({Intl.DateTimeFormat().resolvedOptions().timeZone}). Contacts who reach this step after this time continue right away.
+              </p>
+              {untilPast && <p className="text-xs text-amber-600">This date has already passed.</p>}
+            </Field>
+          ) : (
+            <div className="grid grid-cols-2 gap-3">
+              <Field label="Wait for">
+                <Input type="number" min={1} value={Number(config.amount ?? 1)} onChange={(event) => set('amount', Math.max(0, Number(event.target.value)))} />
+              </Field>
+              <Field label="Unit">
+                <select className={selectClass} value={String(config.unit ?? 'days')} onChange={(event) => set('unit', event.target.value)}>
+                  <option value="minutes">Minutes</option>
+                  <option value="hours">Hours</option>
+                  <option value="days">Days</option>
+                </select>
+              </Field>
+            </div>
+          )}
         </div>
       )
+    }
     case 'Condition':
       return (
         <>

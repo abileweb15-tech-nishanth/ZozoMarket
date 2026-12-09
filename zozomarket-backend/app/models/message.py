@@ -15,6 +15,7 @@ class MessageStatus(StrEnum):
     SENT = "sent"
     DELIVERED = "delivered"
     BOUNCED = "bounced"
+    COMPLAINED = "complained"
     FAILED = "failed"
     BOT_SUSPECTED = "bot_suspected"
     HUMAN_OPENED = "human_opened"
@@ -32,6 +33,7 @@ class EmailMessage(UUIDMixin, WorkspaceMixin, TimestampMixin, Base):
     automation_id: Mapped[str | None] = mapped_column(
         ForeignKey("automations.id", ondelete="SET NULL"), index=True
     )
+    automation_node_id: Mapped[str | None] = mapped_column(String(64), index=True)
     contact_id: Mapped[str | None] = mapped_column(
         ForeignKey("contacts.id", ondelete="SET NULL"), index=True
     )
@@ -49,6 +51,7 @@ class EmailMessage(UUIDMixin, WorkspaceMixin, TimestampMixin, Base):
     first_opened_at: Mapped[datetime | None] = mapped_column(UTCDateTime())
     first_clicked_at: Mapped[datetime | None] = mapped_column(UTCDateTime())
     bounced_at: Mapped[datetime | None] = mapped_column(UTCDateTime())
+    complained_at: Mapped[datetime | None] = mapped_column(UTCDateTime())
     open_count: Mapped[int] = mapped_column(Integer, default=0, nullable=False)
     click_count: Mapped[int] = mapped_column(Integer, default=0, nullable=False)
     last_clicked_url: Mapped[str | None] = mapped_column(Text)
@@ -93,4 +96,5 @@ class EmailStatDaily(UUIDMixin, WorkspaceMixin, Base):
     opens: Mapped[int] = mapped_column(Integer, default=0, nullable=False)
     clicks: Mapped[int] = mapped_column(Integer, default=0, nullable=False)
     bounces: Mapped[int] = mapped_column(Integer, default=0, nullable=False)
+    complaints: Mapped[int] = mapped_column(Integer, default=0, nullable=False)
     unsubscribes: Mapped[int] = mapped_column(Integer, default=0, nullable=False)

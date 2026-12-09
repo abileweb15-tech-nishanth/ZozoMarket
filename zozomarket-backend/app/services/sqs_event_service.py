@@ -321,6 +321,14 @@ async def process_sqs_event_payload(
         )
         result["action_taken"] = f"bounce_recorded ({bounce_type})"
 
+    elif event_type == "Complaint":
+        comp_data = ses_event.get("complaint") or {}
+        feedback = comp_data.get("complaintFeedbackType") or "abuse"
+        await analytics_service.record_complaint(
+            session, message, reason=f"SES Complaint: {feedback}"
+        )
+        result["action_taken"] = f"complaint_recorded ({feedback})"
+
     elif event_type == "Delivery":
         delivery_data = ses_event.get("delivery") or {}
         delivered_at = _parse_iso_timestamp(delivery_data.get("timestamp"))

@@ -18,6 +18,8 @@ class DashboardKPIs(CamelModel):
     delivery_rate: KPI
     email_open_rate: KPI
     avg_click_rate: KPI
+    bounced: KPI
+    complaints: KPI
     total_subscribers: KPI
     scheduled_campaigns: KPI
 

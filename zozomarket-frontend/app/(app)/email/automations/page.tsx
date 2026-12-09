@@ -113,7 +113,7 @@ export default function AutomationsPage() {
                     <DropdownMenuTrigger render={<Button variant="ghost" size="icon" aria-label={`Actions for ${row.name}`} />}><MoreHorizontal /></DropdownMenuTrigger>
                     <DropdownMenuContent align="end">
                       <DropdownMenuItem onClick={() => router.push(`/email/automations/${row.id}`)}>Edit</DropdownMenuItem>
-                      <DropdownMenuItem onClick={() => router.push(`/email/automations/${row.id}/activity`)}>Activity</DropdownMenuItem>
+                      <DropdownMenuItem onClick={() => router.push(`/email/automations/${row.id}/activity`)}>Activity &amp; Report</DropdownMenuItem>
                       <DropdownMenuItem onClick={() => { void run(api.automations.duplicate(row.id).then((copy) => { setRows((current) => [copy, ...current]); return copy }), 'Automation duplicated') }}>Duplicate</DropdownMenuItem>
                       {row.status !== 'Active' && <DropdownMenuItem onClick={() => { void run(api.automations.activate(row.id), 'Automation is live') }}>Activate</DropdownMenuItem>}
                       {row.status === 'Active' && (
