@@ -22,7 +22,7 @@ import {
 } from '@/lib/automation-tree'
 import { cn } from '@/lib/utils'
 import { EmailStepSettings } from './email-step'
-import { CONDITION_OPTIONS, LATER_TRIGGERS, PICKER, STEP_META, TRIGGERS, summary } from './steps'
+import { CONDITION_OPTIONS, PICKER, STEP_META, TRIGGERS, summary } from './steps'
 
 type Problems = { byNode: Record<string, string[]>; general: string[] }
 const noProblems: Problems = { byNode: {}, general: [] }
@@ -71,7 +71,8 @@ export default function AutomationBuilder({ id }: { id: string }) {
     ])
       .then(([automation, templateRows, formRows, workspaceRow, tagRows, segmentRows]) => {
         if (!active) return
-        const type = automation.triggerType || 'contact_subscribed'
+        const rawType = automation.triggerType || 'contact_subscribed'
+        const type = TRIGGERS.some((item) => item.type === rawType) ? rawType : 'contact_subscribed'
         const label = TRIGGERS.find((item) => item.type === type)?.label ?? 'Trigger'
         setName(automation.name)
         setStatus(automation.status)
@@ -119,27 +120,41 @@ export default function AutomationBuilder({ id }: { id: string }) {
 
   const patchNode = (nodeId: string, patch: Partial<FlowNode>) => {
     change((current) => ({ ...current, nodes: current.nodes.map((node) => node.id === nodeId ? { ...node, ...patch } : node) }))
-    if (patch.config) {
-      const target = graph.nodes.find((node) => node.id === nodeId)
-      if (target && (problems.byNode[nodeId]?.length ?? 0) > 0) {
-        const cfg = patch.config as Record<string, unknown>
-        let resolved = false
-        if (target.kind === 'Email') {
-          resolved = Boolean(cfg.templateId || (String(cfg.subject || '').trim() && String(cfg.html || cfg.body || '').trim()))
-        } else if (target.kind === 'Delay') {
-          resolved = cfg.mode === 'until'
-            ? Boolean(cfg.until && !Number.isNaN(new Date(String(cfg.until)).getTime()))
-            : Number(cfg.amount) > 0 && ['minutes', 'hours', 'days'].includes(String(cfg.unit || ''))
-        } else if (target.kind === 'Add tag' || target.kind === 'Remove tag' || target.kind === 'Condition') {
-          resolved = Boolean(String(cfg.tag || '').trim()) || !['has_tag', 'not_has_tag'].includes(String(cfg.type || ''))
+    const target = graph.nodes.find((node) => node.id === nodeId)
+    if (target && (problems.byNode[nodeId]?.length ?? 0) > 0) {
+      const cfg = (patch.config ?? target.config ?? {}) as Record<string, unknown>
+      const nextLabel = patch.label !== undefined ? patch.label : target.label
+      let resolved = false
+      if (target.kind === 'Email') {
+        resolved = Boolean(cfg.templateId || (String(cfg.subject || '').trim() && String(cfg.html || cfg.body || '').trim()))
+      } else if (target.kind === 'Delay') {
+        resolved = cfg.mode === 'until'
+          ? Boolean(cfg.until && !Number.isNaN(new Date(String(cfg.until)).getTime()))
+          : Number(cfg.amount) > 0 && ['minutes', 'hours', 'days'].includes(String(cfg.unit || ''))
+      } else if (target.kind === 'Add tag' || target.kind === 'Remove tag') {
+        resolved = Boolean(String(cfg.tag || '').trim())
+      } else if (target.kind === 'Condition') {
+        const ctype = String(cfg.type || 'opened_previous')
+        if (ctype === 'has_tag' || ctype === 'not_has_tag') {
+          resolved = Boolean(String(cfg.tag || '').trim())
+        } else if (ctype === 'in_segment' || ctype === 'not_in_segment') {
+          resolved = Boolean(String(cfg.segmentId || '').trim())
+        } else if (ctype === 'field_equals' || ctype === 'field_contains') {
+          resolved = Boolean(String(cfg.field || '').trim())
+        } else {
+          resolved = true
         }
-        if (resolved) {
-          setProblems((current) => {
-            const nextByNode = { ...current.byNode }
-            delete nextByNode[nodeId]
-            return { ...current, byNode: nextByNode }
-          })
-        }
+      } else if (target.kind === 'Update field') {
+        resolved = Boolean(String(cfg.field || '').trim())
+      } else if (target.kind === 'Goal') {
+        resolved = Boolean(String(nextLabel || '').trim())
+      }
+      if (resolved) {
+        setProblems((current) => {
+          const nextByNode = { ...current.byNode }
+          delete nextByNode[nodeId]
+          return { ...current, byNode: nextByNode }
+        })
       }
     }
   }
@@ -772,7 +787,6 @@ function StepSettings({ automationId, node, triggerType, triggerConfig, template
           <Field label="Start when">
             <select className={selectClass} value={triggerType} onChange={(event) => onTriggerType(event.target.value)}>
               {TRIGGERS.map((item) => <option key={item.type} value={item.type}>{item.label}</option>)}
-              {LATER_TRIGGERS.map((label) => <option key={label} disabled>{label} (currently unavailable)</option>)}
             </select>
           </Field>
           {(triggerType === 'tag_added' || triggerType === 'tag_removed') && (
@@ -815,8 +829,7 @@ function StepSettings({ automationId, node, triggerType, triggerConfig, template
               </select>
             </Field>
           )}
-          {triggerType === 'manual' && <p className="text-sm text-muted-foreground">Contacts join when you enroll them from the API.</p>}
-          <p className="text-xs text-muted-foreground">Each contact enters this automation once.</p>
+          <p className="text-xs text-muted-foreground">Each matching contact enters this automation once.</p>
         </>
       )
     case 'Email':
@@ -875,11 +888,30 @@ function StepSettings({ automationId, node, triggerType, triggerConfig, template
         </div>
       )
     }
-    case 'Condition':
+    case 'Condition': {
+      const stdCondFields = ['name', 'email', 'source', 'status']
+      const condField = config.field === undefined ? 'name' : String(config.field)
+      const isCustomCondField =
+        config.fieldMode === 'custom' || (condField !== '' && !stdCondFields.includes(condField))
       return (
         <>
           <Field label="Check whether the contact">
-            <select className={selectClass} value={String(config.type ?? 'opened_previous')} onChange={(event) => set('type', event.target.value)}>
+            <select
+              className={selectClass}
+              value={String(config.type ?? 'opened_previous')}
+              onChange={(event) => {
+                const nextType = event.target.value
+                if (nextType === 'field_equals' || nextType === 'field_contains') {
+                  onConfig({
+                    ...node.config,
+                    type: nextType,
+                    field: String(config.field || 'name'),
+                  })
+                } else {
+                  set('type', nextType)
+                }
+              }}
+            >
               {CONDITION_OPTIONS.map((option) => <option key={option.value} value={option.value}>{option.label}</option>)}
             </select>
           </Field>
@@ -909,14 +941,22 @@ function StepSettings({ automationId, node, triggerType, triggerConfig, template
               <Field label="Contact field">
                 <select
                   className={selectClass}
-                  value={
-                    ['name', 'email', 'source', 'status'].includes(String(config.field ?? ''))
-                      ? String(config.field)
-                      : '_custom'
-                  }
+                  value={isCustomCondField ? '_custom' : (condField || 'name')}
                   onChange={(event) => {
                     const next = event.target.value
-                    set('field', next === '_custom' ? '' : next)
+                    if (next === '_custom') {
+                      onConfig({
+                        ...node.config,
+                        fieldMode: 'custom',
+                        field: stdCondFields.includes(condField) ? '' : condField,
+                      })
+                    } else {
+                      onConfig({
+                        ...node.config,
+                        fieldMode: 'standard',
+                        field: next,
+                      })
+                    }
                   }}
                 >
                   <option value="name">Name</option>
@@ -926,12 +966,18 @@ function StepSettings({ automationId, node, triggerType, triggerConfig, template
                   <option value="_custom">Custom attribute…</option>
                 </select>
               </Field>
-              {!['name', 'email', 'source', 'status'].includes(String(config.field ?? '')) && (
+              {isCustomCondField && (
                 <Field label="Custom attribute key">
                   <Input
-                    value={String(config.field ?? '')}
+                    value={condField}
                     placeholder="e.g. company, plan, city"
-                    onChange={(event) => set('field', event.target.value)}
+                    onChange={(event) =>
+                      onConfig({
+                        ...node.config,
+                        fieldMode: 'custom',
+                        field: event.target.value,
+                      })
+                    }
                   />
                 </Field>
               )}
@@ -939,7 +985,13 @@ function StepSettings({ automationId, node, triggerType, triggerConfig, template
                 <Input
                   value={String(config.value ?? '')}
                   placeholder="Value to match (case-insensitive)"
-                  onChange={(event) => set('value', event.target.value)}
+                  onChange={(event) =>
+                    onConfig({
+                      ...node.config,
+                      field: isCustomCondField ? condField : (condField || 'name'),
+                      value: event.target.value,
+                    })
+                  }
                 />
               </Field>
             </div>
@@ -947,6 +999,7 @@ function StepSettings({ automationId, node, triggerType, triggerConfig, template
           <p className="text-xs text-muted-foreground">“Previous email” is the last email this contact got from this automation. Yes and No each continue on their own path.</p>
         </>
       )
+    }
     case 'Add tag':
     case 'Remove tag':
       return (
@@ -960,47 +1013,136 @@ function StepSettings({ automationId, node, triggerType, triggerConfig, template
           />
         </Field>
       )
-    case 'Update field':
+    case 'Update field': {
+      const stdFields = ['name', 'source', 'status']
+      const currentField = config.field === undefined ? 'name' : String(config.field)
+      const isCustomField =
+        config.fieldMode === 'custom' || (currentField !== '' && !stdFields.includes(currentField))
+      const effectiveField = isCustomField ? currentField : (currentField || 'name')
       return (
         <div className="space-y-3">
           <Field label="Contact field">
             <select
               className={selectClass}
-              value={
-                ['name', 'source'].includes(String(config.field ?? 'name'))
-                  ? String(config.field ?? 'name')
-                  : '_custom'
-              }
+              value={isCustomField ? '_custom' : effectiveField}
               onChange={(event) => {
                 const next = event.target.value
-                set('field', next === '_custom' ? '' : next)
+                if (next === '_custom') {
+                  onConfig({
+                    ...node.config,
+                    fieldMode: 'custom',
+                    field: stdFields.includes(currentField) ? '' : currentField,
+                  })
+                } else if (next === 'status') {
+                  const curVal = String(config.value ?? '')
+                  onConfig({
+                    ...node.config,
+                    fieldMode: 'standard',
+                    field: 'status',
+                    value: ['Subscribed', 'Pending', 'Unsubscribed'].includes(curVal)
+                      ? curVal
+                      : 'Subscribed',
+                  })
+                } else {
+                  onConfig({
+                    ...node.config,
+                    fieldMode: 'standard',
+                    field: next,
+                  })
+                }
               }}
             >
               <option value="name">Name</option>
               <option value="source">Source</option>
+              <option value="status">Subscription Status</option>
               <option value="_custom">Custom attribute…</option>
             </select>
           </Field>
-          {!['name', 'source'].includes(String(config.field ?? '')) && (
+          {isCustomField && (
             <Field label="Custom attribute key">
               <Input
-                value={String(config.field ?? '')}
+                value={currentField}
                 placeholder="e.g. plan, lifecycle_stage, city"
-                onChange={(event) => set('field', event.target.value)}
+                onChange={(event) =>
+                  onConfig({
+                    ...node.config,
+                    fieldMode: 'custom',
+                    field: event.target.value,
+                  })
+                }
               />
             </Field>
           )}
           <Field label="New value">
-            <Input
-              value={String(config.value ?? '')}
-              placeholder="e.g. Qualified"
-              onChange={(event) => set('value', event.target.value)}
-            />
+            {!isCustomField && effectiveField === 'status' ? (
+              <select
+                className={selectClass}
+                value={
+                  ['Subscribed', 'Pending', 'Unsubscribed'].includes(String(config.value ?? ''))
+                    ? String(config.value)
+                    : 'Subscribed'
+                }
+                onChange={(event) =>
+                  onConfig({
+                    ...node.config,
+                    fieldMode: 'standard',
+                    field: 'status',
+                    value: event.target.value,
+                  })
+                }
+              >
+                <option value="Subscribed">Subscribed</option>
+                <option value="Pending">Pending</option>
+                <option value="Unsubscribed">Unsubscribed</option>
+              </select>
+            ) : (
+              <Input
+                value={String(config.value ?? '')}
+                placeholder="e.g. Qualified"
+                onChange={(event) =>
+                  onConfig({
+                    ...node.config,
+                    field: effectiveField,
+                    value: event.target.value,
+                  })
+                }
+              />
+            )}
           </Field>
+          <p className="text-xs text-muted-foreground">
+            Updates the contact profile as soon as they reach this step. Custom attributes can be used in emails (e.g. <code>{'{{plan}}'}</code>) and checked in If/else conditions.
+          </p>
         </div>
       )
+    }
     case 'Goal':
-      return <p className="text-sm text-muted-foreground">The step name is recorded in the activity log, then the contact continues.</p>
+      return (
+        <div className="space-y-3">
+          <Field label="Tag contact on goal (optional)">
+            <TagSelect
+              tags={tags}
+              onTagsChanged={onTagsChanged}
+              value={String(config.tag ?? '')}
+              emptyLabel="No tag"
+              placeholder="Optional milestone tag…"
+              onChange={(tag) => set('tag', tag)}
+            />
+          </Field>
+          <Field label="After goal is reached">
+            <select
+              className={selectClass}
+              value={String(config.afterGoal ?? 'continue')}
+              onChange={(event) => set('afterGoal', event.target.value)}
+            >
+              <option value="continue">Continue to next step</option>
+              <option value="exit">Complete &amp; exit automation</option>
+            </select>
+          </Field>
+          <p className="text-xs text-muted-foreground">
+            Records this milestone in Activity &amp; Reports (Goals Reached) and saves <code>last_goal</code> on the contact profile when reached.
+          </p>
+        </div>
+      )
     default:
       return <p className="text-sm text-muted-foreground">Contacts who reach this step leave the automation.</p>
   }

@@ -118,6 +118,10 @@ async def create_segment(session: AsyncSession, data: SegmentCreate) -> tuple[Se
         source=source_val,
     )
     session.add(segment)
+    await session.flush()
+    from app.services import automation_service
+
+    await automation_service.evaluate_segment_triggers_for_segment(session, segment)
     await session.commit()
     count = await count_contacts_for_segment(session, segment)
     return segment, count
@@ -151,6 +155,10 @@ async def update_segment(
     if "source" in data.model_fields_set:
         segment.source = data.source.strip() or None if isinstance(data.source, str) else None
 
+    await session.flush()
+    from app.services import automation_service
+
+    await automation_service.evaluate_segment_triggers_for_segment(session, segment)
     await session.commit()
     count = await count_contacts_for_segment(session, segment)
     return segment, count

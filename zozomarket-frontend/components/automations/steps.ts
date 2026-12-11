@@ -9,10 +9,7 @@ export const TRIGGERS = [
   { type: 'list_added', label: 'Added to list / segment', needs: 'segment' },
   { type: 'link_clicked', label: 'Email link clicked', needs: 'url' },
   { type: 'form_submitted', label: 'Form is submitted', needs: 'form' },
-  { type: 'manual', label: 'Added by hand', needs: null },
 ] as const
-
-export const LATER_TRIGGERS = ['Order completed', 'Cart abandoned', 'Purchase made', 'Website visit']
 
 export const PICKER: { group: string; kinds: StepKind[] }[] = [
   { group: 'Messages', kinds: ['Email'] },
@@ -121,8 +118,13 @@ export function summary(
       const value = String(config.value || '').trim()
       return field ? `Set ${field} = ${value || '""'}` : 'Choose a contact field'
     }
-    case 'Goal':
-      return node.label || 'Goal reached'
+    case 'Goal': {
+      const goalLabel = node.label || 'Goal reached'
+      const tag = String(config.tag || '').trim()
+      const exit = config.afterGoal === 'exit'
+      const extras = [tag ? `Tag: ${tag}` : null, exit ? 'Exits flow' : null].filter(Boolean)
+      return extras.length > 0 ? `${goalLabel} · ${extras.join(' · ')}` : goalLabel
+    }
     default:
       return 'Exit the automation'
   }

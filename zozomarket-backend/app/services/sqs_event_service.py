@@ -306,8 +306,22 @@ async def process_sqs_event_payload(
                 session, message.campaign_id, workspace_id=message.workspace_id, clicks=1
             )
 
-        # Trigger click-based automation actions
+        # Trigger click-based automation actions (both active waiting flows and link_clicked triggers)
         await automation_service.handle_email_clicked(session, message, clicked_url)
+        if message.contact_id:
+            from app.core.tenancy import workspace_scope
+            from app.models.automation import TriggerType
+            from app.models.contact import Contact
+
+            with workspace_scope(message.workspace_id):
+                contact = await session.get(Contact, message.contact_id)
+                if contact is not None:
+                    await automation_service.handle_event(
+                        session,
+                        TriggerType.LINK_CLICKED,
+                        contact,
+                        {"url": clicked_url or ""},
+                    )
         result["action_taken"] = f"click_recorded (url={clicked_url})"
 
     elif event_type == "Bounce":

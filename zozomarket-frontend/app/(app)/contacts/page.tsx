@@ -578,6 +578,22 @@ export default function ContactsPage() {
               />
               <p className="text-xs text-muted-foreground">Pick from existing tags or type a new name to create one.</p>
             </div>
+            {current && Object.keys(current.attributes ?? {}).length > 0 && (
+              <div className="flex flex-col gap-1.5">
+                <Label>Custom attributes &amp; milestones</Label>
+                <div className="flex flex-wrap gap-1.5 rounded-lg border border-border bg-muted/40 p-2.5">
+                  {Object.entries(current.attributes).map(([k, v]) => (
+                    <span
+                      key={k}
+                      className="inline-flex items-center gap-1 rounded-md border border-border bg-background px-2 py-0.5 text-xs"
+                    >
+                      <span className="font-medium text-muted-foreground">{k}:</span>
+                      <span className="font-semibold text-foreground">{String(v)}</span>
+                    </span>
+                  ))}
+                </div>
+              </div>
+            )}
             <label className="flex items-start gap-2 text-sm">
               <input
                 type="checkbox"

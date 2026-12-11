@@ -253,12 +253,17 @@ async def record_open(session: AsyncSession, message_id: str) -> bool:
     return bool(first.rowcount)
 
 
-async def record_click(session: AsyncSession, message_id: str) -> None:
+async def record_click(
+    session: AsyncSession, message_id: str, *, url: str | None = None
+) -> None:
     now = utcnow()
+    click_values: dict[str, Any] = {"click_count": EmailMessage.click_count + 1}
+    if url:
+        click_values["last_clicked_url"] = url[:2000]
     await session.execute(
         update(EmailMessage)
         .where(EmailMessage.id == message_id)
-        .values(click_count=EmailMessage.click_count + 1)
+        .values(**click_values)
     )
     first = await session.execute(
         update(EmailMessage)

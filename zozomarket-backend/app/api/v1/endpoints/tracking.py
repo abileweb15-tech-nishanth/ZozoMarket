@@ -51,7 +51,7 @@ async def track_click(db: DbSession, token: str):
         # Signed tokens make this a non-open redirect; reject anything else.
         raise NotFoundError("Link not found")
     try:
-        await analytics_service.record_click(db, payload["m"])
+        await analytics_service.record_click(db, payload["m"], url=url)
         msg = await db.get(EmailMessage, payload["m"])
         if msg and msg.contact_id:
             with workspace_scope(msg.workspace_id):

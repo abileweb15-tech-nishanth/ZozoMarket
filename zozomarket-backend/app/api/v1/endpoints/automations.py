@@ -229,13 +229,8 @@ async def activate_automation(
 ):
     automation = await automation_service.set_status(db, automation_id, AutomationStatus.ACTIVE)
     if enroll_existing:
-        contacts = list(
-            await db.scalars(
-                select(Contact.id).where(
-                    Contact.workspace_id == automation.workspace_id,
-                    Contact.status == SubscriptionStatus.SUBSCRIBED,
-                )
-            )
+        contacts = await automation_service.matching_contact_ids_for_automation(
+            db, automation, restart=False
         )
         if contacts:
             await automation_service.enroll(db, automation, contacts)
@@ -251,15 +246,10 @@ async def enroll_subscribers(
     background_tasks: BackgroundTasks,
     restart: bool = Query(default=False),
 ):
-    """Enroll all subscribed contacts in the workspace (resetting completed if restart=True)."""
+    """Enroll subscribed contacts matching this automation's trigger (resetting completed if restart=True)."""
     automation = await automation_service.get_automation(db, automation_id)
-    contacts = list(
-        await db.scalars(
-            select(Contact.id).where(
-                Contact.workspace_id == automation.workspace_id,
-                Contact.status == SubscriptionStatus.SUBSCRIBED,
-            )
-        )
+    contacts = await automation_service.matching_contact_ids_for_automation(
+        db, automation, restart=restart
     )
     enrolled = 0
     if contacts:

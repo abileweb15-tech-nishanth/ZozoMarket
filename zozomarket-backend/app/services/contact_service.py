@@ -272,6 +272,7 @@ async def _fire_contact_events(
         await automation_service.handle_event(session, TriggerType.TAG_ADDED, contact, {"tag": tag})
     for tag in removed_tags:
         await automation_service.handle_event(session, TriggerType.TAG_REMOVED, contact, {"tag": tag})
+    await automation_service.evaluate_segment_triggers_for_contact(session, contact)
 
 
 async def update_contact(session: AsyncSession, contact_id: str, data: ContactUpdate) -> Contact:
@@ -338,14 +339,28 @@ async def bulk_add_tag(session: AsyncSession, ids: Sequence[str], tag_name: str)
 
 
 async def bulk_remove_tag(session: AsyncSession, ids: Sequence[str], tag_name: str) -> int:
-    tag_id = await session.scalar(select(Tag.id).where(Tag.name == tag_name))
-    if tag_id is None:
+    tag = await session.scalar(select(Tag).where(func.lower(Tag.name) == tag_name.strip().lower()))
+    if tag is None:
+        return 0
+    has_tag = select(contact_tags.c.contact_id).where(contact_tags.c.tag_id == tag.id)
+    targets = list(
+        await session.scalars(
+            select(Contact).where(Contact.id.in_(list(ids)), Contact.id.in_(has_tag))
+        )
+    )
+    if not targets:
         return 0
     result = await session.execute(
         delete(contact_tags).where(
-            contact_tags.c.tag_id == tag_id, contact_tags.c.contact_id.in_(list(ids))
+            contact_tags.c.tag_id == tag.id,
+            contact_tags.c.contact_id.in_([c.id for c in targets]),
         )
     )
+    for contact in targets:
+        await session.refresh(contact, ["tags"])
+        await _fire_contact_events(
+            session, contact, [], newly_subscribed=False, removed_tags=[tag.name]
+        )
     await session.commit()
     session.expire_all()
     return result.rowcount or 0
@@ -418,6 +433,7 @@ async def import_csv(
 
         existing = await get_by_email(session, email)
         if existing is None:
+            clean_new_tags = [t.strip() for t in tags if t and t.strip()]
             contact = Contact(
                 email=email,
                 name=get("name"),
@@ -425,18 +441,38 @@ async def import_csv(
                 status=status or SubscriptionStatus.SUBSCRIBED,
             )
             _apply_status(contact, contact.status)
-            contact.tags = await get_or_create_tags(session, tags)
+            contact.tags = await get_or_create_tags(session, clean_new_tags)
             session.add(contact)
+            await session.flush()
+            await _fire_contact_events(
+                session,
+                contact,
+                [t.name for t in contact.tags],
+                newly_subscribed=contact.status is SubscriptionStatus.SUBSCRIBED,
+            )
             created += 1
         elif update_existing:
+            was_subscribed = existing.status is SubscriptionStatus.SUBSCRIBED
+            previous_tags = {t.lower(): t for t in existing.tag_names}
             if get("name"):
                 existing.name = get("name")
             # Never resubscribe someone who opted out just because they appear in an import.
             if status and existing.status is not SubscriptionStatus.UNSUBSCRIBED:
                 _apply_status(existing, status)
+            added_tag_names: list[str] = []
             if tags:
-                merged = {*existing.tag_names, *(t.strip() for t in tags)}
+                merged = {*existing.tag_names, *(t.strip() for t in tags if t and t.strip())}
                 existing.tags = await get_or_create_tags(session, sorted(merged))
+                added_tag_names = [
+                    t.name for t in existing.tags if t.name.lower() not in previous_tags
+                ]
+            await session.flush()
+            await _fire_contact_events(
+                session,
+                existing,
+                added_tag_names,
+                newly_subscribed=not was_subscribed and existing.status is SubscriptionStatus.SUBSCRIBED,
+            )
             updated += 1
         else:
             skipped += 1

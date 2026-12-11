@@ -50,7 +50,13 @@ const ACTIONS: Record<string, string> = {
   condition: 'Checked condition',
   add_tag: 'Added tag',
   remove_tag: 'Removed tag',
+  update_field: 'Updated field',
   goal: 'Goal reached',
+  opened: 'Opened email',
+  clicked: 'Clicked link',
+  approved: 'Approved',
+  rejected: 'Rejected',
+  pending_approval: 'Pending approval',
   completed: 'Finished',
   exited: 'Left the automation',
   failed: 'Failed',
@@ -117,10 +123,12 @@ export default function AutomationActivityPage({ params }: { params: Promise<{ i
   }
 
   const enrolled = (stats.active ?? 0) + (stats.completed ?? 0) + (stats.exited ?? 0) + (stats.failed ?? 0)
+  const goalsReached = stats.goals_reached ?? stats.goalsReached ?? 0
   const counts = [
     ['Enrolled', enrolled],
     ['Active', stats.active ?? 0],
     ['Completed', stats.completed ?? 0],
+    ['Goals reached', goalsReached],
     ['Exited', stats.exited ?? 0],
   ] as const
 
@@ -219,7 +227,7 @@ export default function AutomationActivityPage({ params }: { params: Promise<{ i
         </div>
       ) : (
         <div className="space-y-4">
-          <div className="grid grid-cols-2 gap-4 sm:grid-cols-4">
+          <div className="grid grid-cols-2 gap-4 sm:grid-cols-5">
             {counts.map(([label, value]) => (
               <KpiCard key={label} label={label} value={String(value)} />
             ))}

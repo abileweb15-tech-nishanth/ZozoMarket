@@ -14,9 +14,10 @@ import uuid
 from collections.abc import Sequence
 from typing import Any, Literal
 
-from sqlalchemy import func, select, update
+from sqlalchemy import func, or_, select, update
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.ext.asyncio import AsyncSession
+from sqlalchemy.orm.attributes import flag_modified
 
 from app.core.config import settings
 from app.core.exceptions import InvalidStateError, NotFoundError
@@ -176,13 +177,39 @@ def graph_problems(automation: Automation) -> list[dict[str, str | None]]:
             )
     for node in nodes:
         config = node.get("config") or {}
-        needs_tag = node.get("kind") in (NodeKind.ADD_TAG.value, NodeKind.REMOVE_TAG.value) or (
-            node.get("kind") == NodeKind.CONDITION.value
+        kind = node.get("kind")
+        label = node.get("label") or kind or "Step"
+        needs_tag = kind in (NodeKind.ADD_TAG.value, NodeKind.REMOVE_TAG.value) or (
+            kind == NodeKind.CONDITION.value
             and config.get("type") in ("has_tag", "not_has_tag")
         )
         if needs_tag and not str(config.get("tag", "")).strip():
             problems.append(
-                {"node_id": node.get("id"), "message": f"Step '{node.get('label')}' needs a tag"}
+                {"node_id": node.get("id"), "message": f"Step '{label}' needs a tag"}
+            )
+        if (
+            kind == NodeKind.CONDITION.value
+            and config.get("type") in ("in_segment", "not_in_segment")
+            and not str(config.get("segmentId", "")).strip()
+        ):
+            problems.append(
+                {"node_id": node.get("id"), "message": f"Step '{label}' needs a list / segment"}
+            )
+        if (
+            kind == NodeKind.CONDITION.value
+            and config.get("type") in ("field_equals", "field_contains")
+            and not str(config.get("field", "")).strip()
+        ):
+            problems.append(
+                {"node_id": node.get("id"), "message": f"Step '{label}' needs a contact field"}
+            )
+        if kind == NodeKind.UPDATE_FIELD.value and not str(config.get("field", "")).strip():
+            problems.append(
+                {"node_id": node.get("id"), "message": f"Step '{label}' needs a contact field"}
+            )
+        if kind == NodeKind.GOAL.value and not str(node.get("label", "")).strip():
+            problems.append(
+                {"node_id": node.get("id"), "message": "Give this goal step a milestone name"}
             )
     walking = edges or linear_edges(nodes)
     for edge in walking:
@@ -382,14 +409,256 @@ async def duplicate_automation(session: AsyncSession, automation_id: str) -> Aut
 def _matches(automation: Automation, data: dict[str, Any]) -> bool:
     config = automation.trigger_config or {}
     if automation.trigger_type in (TriggerType.TAG_ADDED, TriggerType.TAG_REMOVED) and config.get("tag"):
-        return str(config["tag"]).lower() == str(data.get("tag", "")).lower()
+        return str(config["tag"]).strip().lower() == str(data.get("tag", "")).strip().lower()
     if automation.trigger_type is TriggerType.LIST_ADDED and config.get("segmentId"):
         return config["segmentId"] == data.get("segmentId")
     if automation.trigger_type is TriggerType.FORM_SUBMITTED and config.get("formId"):
         return config["formId"] == data.get("formId")
     if automation.trigger_type is TriggerType.LINK_CLICKED and config.get("urlContains"):
-        return str(config["urlContains"]).lower() in str(data.get("url", "")).lower()
+        return str(config["urlContains"]).strip().lower() in str(data.get("url", "")).lower()
     return True
+
+
+async def matching_contact_ids_for_automation(
+    session: AsyncSession, automation: Automation, *, restart: bool = False
+) -> list[str]:
+    """Return subscribed contact IDs in the workspace that qualify for this automation's trigger."""
+    from app.models.contact import Tag, contact_tags
+    from app.models.form import FormSubmissionRecord
+    from app.models.segment import Segment
+    from app.services import segment_service
+
+    wid = automation.workspace_id
+    config = automation.trigger_config or {}
+    ttype = automation.trigger_type
+
+    with workspace_scope(wid):
+        if ttype is TriggerType.CONTACT_SUBSCRIBED:
+            return list(
+                await session.scalars(
+                    select(Contact.id).where(
+                        Contact.workspace_id == wid,
+                        Contact.status == SubscriptionStatus.SUBSCRIBED,
+                    )
+                )
+            )
+
+        if ttype is TriggerType.TAG_ADDED:
+            tag_name = str(config.get("tag") or "").strip()
+            stmt = (
+                select(Contact.id)
+                .join(contact_tags, contact_tags.c.contact_id == Contact.id)
+                .where(
+                    Contact.workspace_id == wid,
+                    Contact.status == SubscriptionStatus.SUBSCRIBED,
+                )
+            )
+            if tag_name:
+                stmt = stmt.join(Tag, Tag.id == contact_tags.c.tag_id).where(
+                    func.lower(Tag.name) == tag_name.lower()
+                )
+            return list(await session.scalars(stmt.distinct()))
+
+        if ttype is TriggerType.LIST_ADDED:
+            seg_id = str(config.get("segmentId") or "").strip()
+            if seg_id:
+                seg = await session.get(Segment, seg_id)
+                if seg is None or seg.workspace_id != wid:
+                    return []
+                stmt = (
+                    segment_service.segment_query(seg)
+                    .where(
+                        Contact.workspace_id == wid,
+                        Contact.status == SubscriptionStatus.SUBSCRIBED,
+                    )
+                    .with_only_columns(Contact.id)
+                )
+                return list(await session.scalars(stmt))
+            segments = list(
+                await session.scalars(select(Segment).where(Segment.workspace_id == wid))
+            )
+            matched_ids: set[str] = set()
+            for seg in segments:
+                stmt = (
+                    segment_service.segment_query(seg)
+                    .where(
+                        Contact.workspace_id == wid,
+                        Contact.status == SubscriptionStatus.SUBSCRIBED,
+                    )
+                    .with_only_columns(Contact.id)
+                )
+                matched_ids.update(await session.scalars(stmt))
+            return list(matched_ids)
+
+        if ttype is TriggerType.FORM_SUBMITTED:
+            form_id = str(config.get("formId") or "").strip()
+            sub_filters = [FormSubmissionRecord.workspace_id == wid]
+            if form_id:
+                sub_filters.append(FormSubmissionRecord.form_id == form_id)
+            by_contact_id = select(FormSubmissionRecord.contact_id).where(
+                *sub_filters, FormSubmissionRecord.contact_id.is_not(None)
+            )
+            by_email = select(func.lower(FormSubmissionRecord.email)).where(*sub_filters)
+            stmt = select(Contact.id).where(
+                Contact.workspace_id == wid,
+                Contact.status == SubscriptionStatus.SUBSCRIBED,
+                or_(
+                    Contact.id.in_(by_contact_id),
+                    func.lower(Contact.email).in_(by_email),
+                ),
+            )
+            return list(await session.scalars(stmt.distinct()))
+
+        if ttype is TriggerType.LINK_CLICKED:
+            url_sub = str(config.get("urlContains") or "").strip().lower()
+            msg_filters = [
+                EmailMessage.workspace_id == wid,
+                EmailMessage.contact_id.is_not(None),
+                EmailMessage.first_clicked_at.is_not(None),
+            ]
+            if url_sub:
+                msg_filters.append(
+                    func.lower(func.coalesce(EmailMessage.last_clicked_url, "")).contains(url_sub)
+                )
+            clicked_contacts = select(EmailMessage.contact_id).where(*msg_filters)
+            stmt = select(Contact.id).where(
+                Contact.workspace_id == wid,
+                Contact.status == SubscriptionStatus.SUBSCRIBED,
+                Contact.id.in_(clicked_contacts),
+            )
+            return list(await session.scalars(stmt.distinct()))
+
+        # Event-transition triggers (e.g. TAG_REMOVED, MANUAL): do not mass-enroll workspace
+        # contacts on activation. When re-running (restart=True), re-run already-enrolled contacts.
+        if restart:
+            return list(
+                await session.scalars(
+                    select(Contact.id)
+                    .join(AutomationEnrollment, AutomationEnrollment.contact_id == Contact.id)
+                    .where(
+                        AutomationEnrollment.automation_id == automation.id,
+                        Contact.workspace_id == wid,
+                        Contact.status == SubscriptionStatus.SUBSCRIBED,
+                    )
+                )
+            )
+        return []
+
+
+async def evaluate_segment_triggers_for_contact(
+    session: AsyncSession, contact: Contact
+) -> int:
+    """Enroll `contact` into any active `list_added` automations whose segment rules they match."""
+    if contact.status is not SubscriptionStatus.SUBSCRIBED:
+        return 0
+    from app.models.segment import Segment
+    from app.services import segment_service
+
+    with workspace_scope(contact.workspace_id):
+        automations = list(
+            await session.scalars(
+                select(Automation).where(
+                    Automation.workspace_id == contact.workspace_id,
+                    Automation.trigger_type == TriggerType.LIST_ADDED,
+                    Automation.status == AutomationStatus.ACTIVE,
+                )
+            )
+        )
+        if not automations:
+            return 0
+
+        segments_cache: dict[str, Segment] | None = None
+        total = 0
+        for automation in automations:
+            seg_id = str((automation.trigger_config or {}).get("segmentId") or "").strip()
+            matched_seg_id: str | None = None
+            if seg_id:
+                seg = await session.get(Segment, seg_id)
+                if seg is not None and seg.workspace_id == contact.workspace_id:
+                    hit = await session.scalar(
+                        segment_service.segment_query(seg)
+                        .where(Contact.id == contact.id)
+                        .with_only_columns(Contact.id)
+                    )
+                    if hit is not None:
+                        matched_seg_id = seg.id
+            else:
+                if segments_cache is None:
+                    rows = list(
+                        await session.scalars(
+                            select(Segment).where(Segment.workspace_id == contact.workspace_id)
+                        )
+                    )
+                    segments_cache = {s.id: s for s in rows}
+                for seg in segments_cache.values():
+                    hit = await session.scalar(
+                        segment_service.segment_query(seg)
+                        .where(Contact.id == contact.id)
+                        .with_only_columns(Contact.id)
+                    )
+                    if hit is not None:
+                        matched_seg_id = seg.id
+                        break
+
+            if matched_seg_id is not None:
+                total += await enroll(
+                    session,
+                    automation,
+                    [contact.id],
+                    {"event": TriggerType.LIST_ADDED.value, "segmentId": matched_seg_id},
+                    require_approval=_requires_approval(automation, TriggerType.LIST_ADDED),
+                )
+        return total
+
+
+async def evaluate_segment_triggers_for_segment(
+    session: AsyncSession, segment: Any
+) -> int:
+    """When a segment is created or updated, enroll matching contacts into active list_added flows."""
+    from app.services import segment_service
+
+    with workspace_scope(segment.workspace_id):
+        automations = list(
+            await session.scalars(
+                select(Automation).where(
+                    Automation.workspace_id == segment.workspace_id,
+                    Automation.trigger_type == TriggerType.LIST_ADDED,
+                    Automation.status == AutomationStatus.ACTIVE,
+                )
+            )
+        )
+        if not automations:
+            return 0
+        target_autos = [
+            a
+            for a in automations
+            if not str((a.trigger_config or {}).get("segmentId") or "").strip()
+            or str((a.trigger_config or {}).get("segmentId")).strip() == segment.id
+        ]
+        if not target_autos:
+            return 0
+        contact_ids = list(
+            await session.scalars(
+                segment_service.segment_query(segment)
+                .where(
+                    Contact.workspace_id == segment.workspace_id,
+                    Contact.status == SubscriptionStatus.SUBSCRIBED,
+                )
+                .with_only_columns(Contact.id)
+            )
+        )
+        if not contact_ids:
+            return 0
+        total = 0
+        for automation in target_autos:
+            total += await enroll(
+                session,
+                automation,
+                contact_ids,
+                {"event": TriggerType.LIST_ADDED.value, "segmentId": segment.id},
+                require_approval=_requires_approval(automation, TriggerType.LIST_ADDED),
+            )
+        return total
 
 
 def _is_pending_approval(enrollment: AutomationEnrollment) -> bool:
@@ -1014,6 +1283,7 @@ async def advance(session: AsyncSession, enrollment: AutomationEnrollment) -> No
                 session, contact, str((node.get("config") or {}).get("tag", "")), remove=False
             )
             await _log(session, enrollment, node["id"], "add_tag", result)
+            await evaluate_segment_triggers_for_contact(session, contact)
         elif kind == NodeKind.REMOVE_TAG.value:
             result = await _apply_tag(
                 session, contact, str((node.get("config") or {}).get("tag", "")), remove=True
@@ -1027,18 +1297,60 @@ async def advance(session: AsyncSession, enrollment: AutomationEnrollment) -> No
                 result = "No field was configured"
             elif field == "name":
                 contact.name = value[:200]
+                contact.updated_at = utcnow()
                 result = f"Updated name to {contact.name}"
             elif field == "source":
                 contact.source = value[:64]
+                contact.updated_at = utcnow()
                 result = f"Updated source to {contact.source}"
+                await evaluate_segment_triggers_for_contact(session, contact)
+            elif field == "status":
+                matched_status = next(
+                    (s for s in SubscriptionStatus if s.value.lower() == value.lower()),
+                    None,
+                )
+                if matched_status is not None:
+                    contact.status = matched_status
+                    if matched_status is SubscriptionStatus.UNSUBSCRIBED:
+                        contact.unsubscribed_at = contact.unsubscribed_at or utcnow()
+                    elif matched_status is SubscriptionStatus.SUBSCRIBED:
+                        contact.unsubscribed_at = None
+                    contact.updated_at = utcnow()
+                    result = f"Updated status to {matched_status.value}"
+                    await evaluate_segment_triggers_for_contact(session, contact)
+                else:
+                    result = f"Invalid status '{value}' (expected Subscribed, Pending, or Unsubscribed)"
             else:
+                key = field[:64]
                 attrs = dict(contact.attributes or {})
-                attrs[field[:64]] = value[:500]
+                attrs[key] = value[:500]
                 contact.attributes = attrs
-                result = f"Updated {field} to {value}"
+                flag_modified(contact, "attributes")
+                contact.updated_at = utcnow()
+                result = f"Updated {key} to {value[:500]}"
             await _log(session, enrollment, node["id"], "update_field", result)
         elif kind == NodeKind.GOAL.value:
-            await _log(session, enrollment, node["id"], "goal", node.get("label") or "Goal reached")
+            cfg = node.get("config") or {}
+            goal_name = str(node.get("label") or "").strip() or "Goal reached"
+            goal_tag = str(cfg.get("tag") or "").strip()
+            after_goal = str(cfg.get("afterGoal") or "continue").strip().lower()
+
+            attrs = dict(contact.attributes or {})
+            attrs["last_goal"] = goal_name[:200]
+            contact.attributes = attrs
+            flag_modified(contact, "attributes")
+            contact.updated_at = utcnow()
+
+            goal_result = goal_name
+            if goal_tag:
+                tag_res = await _apply_tag(session, contact, goal_tag, remove=False)
+                goal_result = f"{goal_name} ({tag_res})"
+                await evaluate_segment_triggers_for_contact(session, contact)
+
+            await _log(session, enrollment, node["id"], "goal", goal_result)
+            if after_goal == "exit":
+                await _finish(session, enrollment, EnrollmentStatus.COMPLETED)
+                return
         else:
             await _log(session, enrollment, node["id"], "started", node.get("label") or kind or "")
         node_id = _follow(edges, node["id"], None)
@@ -1264,6 +1576,13 @@ async def enrollment_stats(session: AsyncSession, automation_id: str) -> dict[st
     for row in enrollments:
         key = "pending_approval" if _is_pending_approval(row) else row.status.value
         counts[key] = counts.get(key, 0) + 1
+    goal_hits = await session.scalar(
+        select(func.count(AutomationStep.id)).where(
+            AutomationStep.automation_id == automation_id,
+            AutomationStep.action == "goal",
+        )
+    )
+    counts["goals_reached"] = int(goal_hits or 0)
     return counts
 
 

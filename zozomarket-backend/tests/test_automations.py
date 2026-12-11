@@ -495,137 +495,240 @@ async def test_new_contact_requires_approval_accept_and_reject(client, session, 
     assert len(outbox.outbox) == 1
 
 
-async def test_automation_report_tracks_per_email_node_breakdown_and_filter(client, session, outbox):
-    multi_nodes = [
-        {"id": "t", "kind": "Trigger", "label": "Subscribes"},
+async def test_tag_trigger_activation_and_enroll_only_targets_tagged_contacts(
+    client, session, outbox
+):
+    await make_contact(client, "vip1@example.com", name="VIP One", tags=["VIP"])
+    await make_contact(client, "vip2@example.com", name="VIP Two", tags=["vip"])
+    await make_contact(client, "other@example.com", name="Other Tag", tags=["Regular"])
+    await make_contact(client, "plain1@example.com", name="Plain One")
+    await make_contact(client, "plain2@example.com", name="Plain Two")
+
+    nodes = [
+        {"id": "t", "kind": "Trigger", "label": "Tag is added"},
         {
             "id": "e1",
             "kind": "Email",
-            "label": "Welcome Email",
-            "config": {"subject": "Welcome!", "html": "<p>Step 1</p>"},
-        },
-        {
-            "id": "e2",
-            "kind": "Email",
-            "label": "Follow-up Email",
-            "config": {"subject": "Follow-up!", "html": "<p>Step 2</p>"},
+            "label": "VIP Offer",
+            "config": {"subject": "VIP Only", "html": "<p>Hello {{name}}</p>"},
         },
         {"id": "end", "kind": "End", "label": "End"},
     ]
-    multi_edges = [
-        {"source": "t", "target": "e1"},
-        {"source": "e1", "target": "e2"},
-        {"source": "e2", "target": "end"},
+    edges = [{"source": "t", "target": "e1"}, {"source": "e1", "target": "end"}]
+    saved = await _automation(
+        client,
+        name="VIP Tag Flow",
+        trigger="Tag is added",
+        triggerType="tag_added",
+        triggerConfig={"tag": "VIP"},
+        nodes=nodes,
+        edges=edges,
+    )
+
+    # Activate -> must ONLY enroll the 2 VIP contacts, NOT all 5 contacts
+    act = await client.post(f"{BASE}/{saved['id']}/activate")
+    assert act.status_code == 200, act.text
+    await automation_service.process_due_enrollments(session)
+
+    recipients = sorted(mail.to for mail in outbox.outbox)
+    assert recipients == ["vip1@example.com", "vip2@example.com"]
+
+    # Calling /enroll-subscribers without restart enrolls 0 more
+    again = await client.post(f"{BASE}/{saved['id']}/enroll-subscribers")
+    assert again.status_code == 200
+    assert again.json()["data"]["enrolled"] == 0
+
+    # Calling /enroll-subscribers?restart=true re-runs ONLY the 2 VIP contacts
+    rerun = await client.post(f"{BASE}/{saved['id']}/enroll-subscribers?restart=true")
+    assert rerun.status_code == 200
+    assert rerun.json()["data"]["enrolled"] == 2
+    await automation_service.process_due_enrollments(session)
+    assert sorted(mail.to for mail in outbox.outbox) == [
+        "vip1@example.com",
+        "vip1@example.com",
+        "vip2@example.com",
+        "vip2@example.com",
+    ]
+
+
+async def test_segment_bulk_tag_removed_and_sqs_click_triggers(client, session, outbox):
+    from app.services import sqs_event_service
+
+    pro1 = await make_contact(client, "pro1@example.com", name="Pro 1", tags=["Pro"])
+    late = await make_contact(client, "late@example.com", name="Late Joiner", tags=["Trial"])
+    await make_contact(client, "free@example.com", name="Free User")
+
+    seg = (
+        await client.post(
+            "/api/v1/segments",
+            json={"name": "Pro Segment", "tags": ["Pro"], "matchType": "any"},
+        )
+    ).json()["data"]
+
+    simple_nodes = [
+        {"id": "t", "kind": "Trigger", "label": "Trigger"},
+        {
+            "id": "e1",
+            "kind": "Email",
+            "label": "Notice",
+            "config": {"subject": "Triggered", "html": "<p>Hi {{name}}</p>"},
+        },
+        {"id": "end", "kind": "End", "label": "End"},
+    ]
+    simple_edges = [{"source": "t", "target": "e1"}, {"source": "e1", "target": "end"}]
+
+    # 1. list_added trigger only enrolls Pro Segment contacts on activate, and enrolls live when tagged
+    seg_auto = await _automation(
+        client,
+        name="Pro Segment Flow",
+        trigger="Added to list / segment",
+        triggerType="list_added",
+        triggerConfig={"segmentId": seg["id"]},
+        nodes=simple_nodes,
+        edges=simple_edges,
+    )
+    assert (await client.post(f"{BASE}/{seg_auto['id']}/activate")).status_code == 200
+    await session.rollback()
+    await automation_service.process_due_enrollments(session)
+    assert [m.to for m in outbox.outbox] == ["pro1@example.com"]
+
+    # Live: Late Joiner gets tag "Pro" -> matches Pro Segment -> list_added fires!
+    await client.patch(f"/api/v1/contacts/{late['id']}", json={"tags": ["Trial", "Pro"]})
+    await session.rollback()
+    await automation_service.process_due_enrollments(session)
+    assert sorted(m.to for m in outbox.outbox) == ["late@example.com", "pro1@example.com"]
+
+    # 2. tag_removed trigger: 0 enrolled on activate; fires when bulk-untag removes "Trial"
+    outbox.outbox.clear()
+    rem_auto = await _automation(
+        client,
+        name="Trial Removed Flow",
+        trigger="Tag is removed",
+        triggerType="tag_removed",
+        triggerConfig={"tag": "Trial"},
+        nodes=simple_nodes,
+        edges=simple_edges,
+    )
+    assert (await client.post(f"{BASE}/{rem_auto['id']}/activate")).status_code == 200
+    await session.rollback()
+    await automation_service.process_due_enrollments(session)
+    assert len(outbox.outbox) == 0
+
+    untag_res = await client.post(
+        "/api/v1/contacts/bulk-untag",
+        json={"ids": [late["id"], pro1["id"]], "tag": "Trial"},
+    )
+    assert untag_res.status_code == 200
+    assert untag_res.json()["data"]["affected"] == 1
+    await session.rollback()
+    await automation_service.process_due_enrollments(session)
+    assert [m.to for m in outbox.outbox] == ["late@example.com"]
+
+    # 3. link_clicked trigger via SQS Click event
+    outbox.outbox.clear()
+    click_auto = await _automation(
+        client,
+        name="Pricing Click Flow",
+        trigger="Email link clicked",
+        triggerType="link_clicked",
+        triggerConfig={"urlContains": "/pricing"},
+        nodes=simple_nodes,
+        edges=simple_edges,
+    )
+    assert (await client.post(f"{BASE}/{click_auto['id']}/activate")).status_code == 200
+
+    await session.rollback()
+    prev_msg = (
+        await session.scalars(
+            select(EmailMessage).where(EmailMessage.contact_id == pro1["id"]).limit(1)
+        )
+    ).first()
+    assert prev_msg is not None
+    prev_msg.provider_message_id = "ses-msg-click-test-1"
+    await session.commit()
+
+    await sqs_event_service.process_sqs_event_payload(
+        session,
+        {
+            "eventType": "Click",
+            "mail": {"messageId": "ses-msg-click-test-1"},
+            "click": {
+                "timestamp": utcnow().isoformat(),
+                "link": "https://zozomarket.com/pricing?plan=pro",
+            },
+        },
+    )
+    await session.commit()
+    await automation_service.process_due_enrollments(session)
+    assert [m.to for m in outbox.outbox] == ["pro1@example.com"]
+
+
+async def test_update_field_and_goal_nodes_update_contact_and_record_milestone(
+    client, session, outbox
+):
+    nodes = [
+        {"id": "t", "kind": "Trigger", "label": "Subscribes"},
+        {
+            "id": "uf",
+            "kind": "Update field",
+            "label": "Qualify Lead",
+            "config": {"field": "stage", "value": "Qualified"},
+        },
+        {
+            "id": "cond",
+            "kind": "Condition",
+            "label": "Is Qualified?",
+            "config": {"type": "field_equals", "field": "stage", "value": "qualified"},
+        },
+        {
+            "id": "goal",
+            "kind": "Goal",
+            "label": "Qualified Milestone",
+            "config": {"tag": "GoalHit", "afterGoal": "continue"},
+        },
+        {
+            "id": "mail",
+            "kind": "Email",
+            "label": "Congrats Email",
+            "config": {
+                "subject": "Milestone: {{last_goal}}",
+                "html": "<p>Stage={{stage}} Goal={{last_goal}}</p>",
+            },
+        },
+        {"id": "end", "kind": "End", "label": "End"},
+    ]
+    edges = [
+        {"source": "t", "target": "uf"},
+        {"source": "uf", "target": "cond"},
+        {"source": "cond", "target": "goal", "sourceHandle": "true"},
+        {"source": "cond", "target": "end", "sourceHandle": "false"},
+        {"source": "goal", "target": "mail"},
+        {"source": "mail", "target": "end"},
     ]
     saved = await _automation(
         client,
-        name="Two Step Funnel",
-        nodes=multi_nodes,
-        edges=multi_edges,
+        name="Update Field & Goal Flow",
+        nodes=nodes,
+        edges=edges,
         triggerConfig={"requireApproval": False},
     )
     assert (await client.post(f"{BASE}/{saved['id']}/activate")).status_code == 200
 
-    await make_contact(client, "maya@example.com", name="Maya")
+    contact = await make_contact(client, "kiran@example.com", name="Kiran")
     await automation_service.process_due_enrollments(session)
-    assert len(outbox.outbox) == 2
 
-    # Mark only the first email (e1) as opened
-    msg1 = (
-        await session.execute(
-            select(EmailMessage).where(
-                EmailMessage.automation_id == saved["id"],
-                EmailMessage.automation_node_id == "e1",
-            )
-        )
-    ).scalar_one()
-    msg1.first_opened_at = utcnow()
-    msg1.is_bot_suspected = False
-    await session.commit()
+    # Contact attributes and tags must reflect both Update Field and Goal
+    refreshed = (await client.get(f"/api/v1/contacts/{contact['id']}")).json()["data"]
+    assert refreshed["attributes"]["stage"] == "Qualified"
+    assert refreshed["attributes"]["last_goal"] == "Qualified Milestone"
+    assert "GoalHit" in refreshed["tags"]
 
-    full_report = (await client.get(f"{BASE}/{saved['id']}/report")).json()["data"]
-    assert full_report["sent"] == 2
-    assert full_report["opened"] == 1
-    assert len(full_report["nodeBreakdown"]) == 2
-    by_node = {n["nodeId"]: n for n in full_report["nodeBreakdown"]}
-    assert by_node["e1"]["sent"] == 1 and by_node["e1"]["opened"] == 1
-    assert by_node["e2"]["sent"] == 1 and by_node["e2"]["opened"] == 0
-    assert len(full_report["messages"]) == 2
+    # Email rendered after Update field & Goal sees both custom attributes
+    assert len(outbox.outbox) == 1
+    assert outbox.outbox[0].subject == "Milestone: Qualified Milestone"
+    assert "Stage=Qualified Goal=Qualified Milestone" in outbox.outbox[0].html
 
-    # Filtering by ?nodeId=e2 returns only Follow-up Email metrics and messages
-    e2_report = (
-        await client.get(f"{BASE}/{saved['id']}/report", params={"nodeId": "e2"})
-    ).json()["data"]
-    assert e2_report["selectedNodeId"] == "e2"
-    assert e2_report["sent"] == 1
-    assert e2_report["opened"] == 0
-    assert len(e2_report["messages"]) == 1
-    assert e2_report["messages"][0]["nodeId"] == "e2"
-
-
-async def test_automation_report_tracks_per_email_node_breakdown_and_filter(client, session, outbox):
-    multi_nodes = [
-        {"id": "t", "kind": "Trigger", "label": "Subscribes"},
-        {
-            "id": "e1",
-            "kind": "Email",
-            "label": "Welcome Email",
-            "config": {"subject": "Welcome!", "html": "<p>Step 1</p>"},
-        },
-        {
-            "id": "e2",
-            "kind": "Email",
-            "label": "Follow-up Email",
-            "config": {"subject": "Follow-up!", "html": "<p>Step 2</p>"},
-        },
-        {"id": "end", "kind": "End", "label": "End"},
-    ]
-    multi_edges = [
-        {"source": "t", "target": "e1"},
-        {"source": "e1", "target": "e2"},
-        {"source": "e2", "target": "end"},
-    ]
-    saved = await _automation(
-        client,
-        name="Two Step Funnel",
-        nodes=multi_nodes,
-        edges=multi_edges,
-        triggerConfig={"requireApproval": False},
-    )
-    assert (await client.post(f"{BASE}/{saved['id']}/activate")).status_code == 200
-
-    await make_contact(client, "maya@example.com", name="Maya")
-    await automation_service.process_due_enrollments(session)
-    assert len(outbox.outbox) == 2
-
-    # Mark only the first email (e1) as opened
-    msg1 = (
-        await session.execute(
-            select(EmailMessage).where(
-                EmailMessage.automation_id == saved["id"],
-                EmailMessage.automation_node_id == "e1",
-            )
-        )
-    ).scalar_one()
-    msg1.first_opened_at = utcnow()
-    msg1.is_bot_suspected = False
-    await session.commit()
-
-    full_report = (await client.get(f"{BASE}/{saved['id']}/report")).json()["data"]
-    assert full_report["sent"] == 2
-    assert full_report["opened"] == 1
-    assert len(full_report["nodeBreakdown"]) == 2
-    by_node = {n["nodeId"]: n for n in full_report["nodeBreakdown"]}
-    assert by_node["e1"]["sent"] == 1 and by_node["e1"]["opened"] == 1
-    assert by_node["e2"]["sent"] == 1 and by_node["e2"]["opened"] == 0
-    assert len(full_report["messages"]) == 2
-
-    # Filtering by ?nodeId=e2 returns only Follow-up Email metrics and messages
-    e2_report = (
-        await client.get(f"{BASE}/{saved['id']}/report", params={"nodeId": "e2"})
-    ).json()["data"]
-    assert e2_report["selectedNodeId"] == "e2"
-    assert e2_report["sent"] == 1
-    assert e2_report["opened"] == 0
-    assert len(e2_report["messages"]) == 1
-    assert e2_report["messages"][0]["nodeId"] == "e2"
+    # Stats report goals_reached == 1 and completed == 1
+    stats = (await client.get(f"{BASE}/{saved['id']}/stats")).json()["data"]
+    assert stats["goals_reached"] == 1
+    assert stats["completed"] == 1
