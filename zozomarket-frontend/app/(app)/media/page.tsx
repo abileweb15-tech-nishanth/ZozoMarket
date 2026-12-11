@@ -1,7 +1,7 @@
 'use client'
 
 import { useEffect, useState } from 'react'
-import { Download, FileImage, FileVideo, Loader2, Pencil, Search, Trash2, Upload } from 'lucide-react'
+import { Download, FileImage, FileVideo, Loader2, Maximize2, Pencil, Search, Trash2, Upload, X } from 'lucide-react'
 import { toast } from 'sonner'
 import { Button } from '@/components/ui/button'
 import { Input } from '@/components/ui/input'
@@ -46,6 +46,7 @@ export default function MediaLibraryPage() {
   const [deleteTarget, setDeleteTarget] = useState<string | null>(null)
   const [renameTarget, setRenameTarget] = useState<MediaAsset | null>(null)
   const [renameName, setRenameName] = useState('')
+  const [preview, setPreview] = useState<MediaAsset | null>(null)
 
   useEffect(() => {
     let active = true
@@ -56,6 +57,21 @@ export default function MediaLibraryPage() {
       .finally(() => { if (active) setLoading(false) })
     return () => { active = false }
   }, [])
+
+  // Full-screen preview: close on Escape and lock page scrolling while open.
+  useEffect(() => {
+    if (!preview) return
+    const onKeyDown = (event: KeyboardEvent) => {
+      if (event.key === 'Escape') setPreview(null)
+    }
+    document.addEventListener('keydown', onKeyDown)
+    const previousOverflow = document.body.style.overflow
+    document.body.style.overflow = 'hidden'
+    return () => {
+      document.removeEventListener('keydown', onKeyDown)
+      document.body.style.overflow = previousOverflow
+    }
+  }, [preview])
 
   const filtered = assets.filter((a) =>
     a.name.toLowerCase().includes(search.toLowerCase()),
@@ -240,7 +256,20 @@ export default function MediaLibraryPage() {
                     ;(e.target as HTMLImageElement).style.display = 'none'
                   }}
                 />
-                <div className="absolute inset-x-2 bottom-2 flex justify-center opacity-0 transition-opacity duration-150 group-hover:opacity-100 group-focus-within:opacity-100">
+                {asset.type === 'Image' && (
+                  <>
+                    <button
+                      type="button"
+                      onClick={() => setPreview(asset)}
+                      aria-label={`View ${asset.name} full screen`}
+                      className="absolute inset-0 cursor-zoom-in focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring"
+                    />
+                    <div className="pointer-events-none absolute top-2 right-2 z-10 rounded-md border border-border/80 bg-background/90 p-1.5 text-muted-foreground opacity-0 shadow-sm backdrop-blur-xs transition-opacity duration-150 group-hover:opacity-100 group-focus-within:opacity-100">
+                      <Maximize2 className="size-3.5" />
+                    </div>
+                  </>
+                )}
+                <div className="absolute inset-x-2 bottom-2 z-10 flex justify-center opacity-0 transition-opacity duration-150 group-hover:opacity-100 group-focus-within:opacity-100">
                   <div className="flex items-center gap-1 rounded-lg border border-border/80 bg-background/90 p-1 shadow-sm backdrop-blur-xs">
                     <Button
                       variant="ghost"
@@ -303,7 +332,18 @@ export default function MediaLibraryPage() {
                   <td className={`${td} font-medium`}>
                     <span className="flex items-center gap-2">
                       <TypeIcon type={asset.type} />
-                      {asset.name}
+                      {asset.type === 'Image' ? (
+                        <button
+                          type="button"
+                          onClick={() => setPreview(asset)}
+                          className="cursor-zoom-in truncate text-left hover:text-primary hover:underline underline-offset-4 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring focus-visible:rounded-sm"
+                          aria-label={`View ${asset.name} full screen`}
+                        >
+                          {asset.name}
+                        </button>
+                      ) : (
+                        asset.name
+                      )}
                     </span>
                   </td>
                   <td className={`${td} text-muted-foreground`}>{asset.type}</td>
@@ -335,6 +375,45 @@ export default function MediaLibraryPage() {
             </tbody>
           </table>
         </TableWrap>
+      )}
+
+      {/* Full-screen image preview */}
+      {preview && (
+        <div
+          role="dialog"
+          aria-modal="true"
+          aria-label={`Preview ${preview.name}`}
+          onClick={() => setPreview(null)}
+          className="fixed inset-0 z-50 flex flex-col bg-black/95 text-white backdrop-blur-sm animate-in fade-in-0 duration-150"
+        >
+          <div
+            className="flex items-center justify-between gap-3 border-b border-white/10 bg-black/40 px-4 py-3 sm:px-6"
+            onClick={(e) => e.stopPropagation()}
+          >
+            <p className="truncate text-sm font-medium text-white/85">{preview.name}</p>
+            <Button
+              variant="ghost"
+              size="icon"
+              autoFocus
+              onClick={() => setPreview(null)}
+              aria-label="Close full-screen preview"
+              title="Close (Esc)"
+              className="shrink-0 text-white/85 hover:bg-white/10 hover:text-white focus-visible:border-white/40 focus-visible:ring-white/30"
+            >
+              <X className="size-4" />
+            </Button>
+          </div>
+
+          <div className="flex flex-1 items-center justify-center overflow-hidden p-4 pb-6 sm:p-8">
+            {/* eslint-disable-next-line @next/next/no-img-element */}
+            <img
+              src={preview.src}
+              alt={preview.name}
+              onClick={(e) => e.stopPropagation()}
+              className="max-h-[calc(100dvh-8rem)] max-w-[92vw] rounded-lg border border-white/10 bg-background object-contain shadow-2xl select-none"
+            />
+          </div>
+        </div>
       )}
 
       <ConfirmDialog
