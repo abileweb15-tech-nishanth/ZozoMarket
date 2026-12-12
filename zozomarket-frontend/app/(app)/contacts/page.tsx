@@ -69,6 +69,8 @@ export default function ContactsPage() {
   const [q, setQ] = useState('')
   const [status, setStatus] = useState('All statuses')
   const [tag, setTag] = useState('All tags')
+  const [attrKey, setAttrKey] = useState('All attributes')
+  const [attrValue, setAttrValue] = useState('All values')
   const [sel, setSel] = useState<string[]>([])
   const [editing, setEditing] = useState<Contact | 'new' | null>(null)
   const [formTags, setFormTags] = useState<string[]>([])
@@ -94,22 +96,46 @@ export default function ContactsPage() {
     const params = new URLSearchParams(window.location.search)
     const initialTag = params.get('tag')
     const initialSegment = params.get('segment')
+    const initialAttr = params.get('attribute')
+    const initialAttrValue = params.get('attributeValue')
     if (initialTag) setTag(initialTag)
     if (initialSegment) setActiveSegmentId(initialSegment)
+    if (initialAttr) setAttrKey(initialAttr)
+    if (initialAttrValue) setAttrValue(initialAttrValue)
     reloadData()
   }, [])
 
   const allTags = Array.from(new Set(rows.flatMap((r) => r.tags)))
+  const allAttrKeys = Array.from(
+    new Set(rows.flatMap((r) => Object.keys(r.attributes ?? {}))),
+  ).sort((a, b) => a.localeCompare(b))
+  const allAttrValues =
+    attrKey === 'All attributes'
+      ? []
+      : Array.from(
+          new Set(
+            rows
+              .map((r) => r.attributes?.[attrKey])
+              .filter((v) => v != null && String(v).trim() !== '')
+              .map((v) => String(v)),
+          ),
+        ).sort((a, b) => a.localeCompare(b))
   const activeSegment = segments.find((s) => s.id === activeSegmentId) ?? null
 
-  // Contacts filtering: search + status + tag + active segment rules
+  // Contacts filtering: search + status + tag + attribute + active segment rules
   const list = rows.filter((r) => {
     // Basic search and dropdown filters
     const matchesSearch = (r.name + r.email).toLowerCase().includes(q.toLowerCase())
     const matchesStatus = status === 'All statuses' || r.status === status
     const matchesTag = tag === 'All tags' || r.tags.includes(tag)
+    const rawAttr = r.attributes?.[attrKey]
+    const matchesAttr =
+      attrKey === 'All attributes' ||
+      (rawAttr != null &&
+        String(rawAttr).trim() !== '' &&
+        (attrValue === 'All values' || String(rawAttr) === attrValue))
 
-    if (!matchesSearch || !matchesStatus || !matchesTag) return false
+    if (!matchesSearch || !matchesStatus || !matchesTag || !matchesAttr) return false
 
     // Segment rule filtering if a segment is currently selected
     if (activeSegment) {
@@ -365,6 +391,23 @@ export default function ContactsPage() {
           options={['All statuses', 'Subscribed', 'Pending', 'Unsubscribed']}
         />
         <NativeSelect label="Tag" value={tag} onChange={setTag} options={['All tags', ...allTags]} />
+        <NativeSelect
+          label="Attribute"
+          value={attrKey}
+          onChange={(next) => {
+            setAttrKey(next)
+            setAttrValue('All values')
+          }}
+          options={['All attributes', ...allAttrKeys]}
+        />
+        {attrKey !== 'All attributes' && (
+          <NativeSelect
+            label="Attribute value"
+            value={attrValue}
+            onChange={setAttrValue}
+            options={['All values', ...allAttrValues]}
+          />
+        )}
 
         {activeSegment && (
           <div className="flex items-center gap-1.5 rounded-md border border-primary/30 bg-primary/10 px-2.5 py-1 text-xs text-primary">

@@ -47,6 +47,28 @@ async def test_list_filters_and_pagination(client):
     assert stats == {"total": 3, "subscribed": 2, "unsubscribed": 1, "pending": 0}
 
 
+async def test_list_filters_by_contact_attributes(client):
+    await make_contact(
+        client, "alice@example.com", name="Alice", attributes={"company": "Acme", "plan": "Pro"}
+    )
+    await make_contact(
+        client, "bob@example.com", name="Bob", attributes={"company": "Zozo", "plan": "Pro"}
+    )
+    await make_contact(client, "carol@example.com", name="Carol", attributes={"source_form": "signup"})
+
+    by_key = (await client.get(BASE, params={"attribute": "plan"})).json()
+    assert by_key["total"] == 2
+    assert {row["name"] for row in by_key["data"]} == {"Alice", "Bob"}
+
+    by_value = (
+        await client.get(BASE, params={"attribute": "company", "attributeValue": "Acme"})
+    ).json()
+    assert by_value["total"] == 1 and by_value["data"][0]["name"] == "Alice"
+
+    missing = (await client.get(BASE, params={"attribute": "plan", "attributeValue": "Free"})).json()
+    assert missing["total"] == 0
+
+
 async def test_bulk_operations(client):
     ids = [(await make_contact(client, f"u{i}@example.com"))["id"] for i in range(3)]
 

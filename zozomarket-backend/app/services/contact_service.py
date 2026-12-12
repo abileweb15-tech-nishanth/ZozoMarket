@@ -142,12 +142,24 @@ def _has_any_tag(tags: Sequence[str]) -> Any:
     )
 
 
+def attribute_filter_clause(key: str | None, value: str | None = None) -> Any | None:
+    """Match contacts that have a custom attribute key, optionally with an exact value."""
+    if not key:
+        return None
+    extracted = Contact.attributes[key].as_string()
+    if value:
+        return extracted == value
+    return extracted.is_not(None)
+
+
 def filtered_query(
     *,
     q: str | None = None,
     status: SubscriptionStatus | None = None,
     tag: str | None = None,
     source: str | None = None,
+    attribute: str | None = None,
+    attribute_value: str | None = None,
 ) -> Select[tuple[Contact]]:
     stmt = select(Contact)
     if q:
@@ -160,6 +172,9 @@ def filtered_query(
         clause = source_filter_clause(source)
         if clause is not None:
             stmt = stmt.where(clause)
+    attr_clause = attribute_filter_clause(attribute, attribute_value)
+    if attr_clause is not None:
+        stmt = stmt.where(attr_clause)
     return stmt
 
 
@@ -183,13 +198,20 @@ async def list_contacts(
     status: SubscriptionStatus | None,
     tag: str | None,
     source: str | None,
+    attribute: str | None = None,
+    attribute_value: str | None = None,
     sort: SortField,
     offset: int,
     limit: int,
 ) -> tuple[list[Contact], int]:
-    stmt = filtered_query(q=q, status=status, tag=tag, source=source).order_by(
-        _SORTS[sort], Contact.id
-    )
+    stmt = filtered_query(
+        q=q,
+        status=status,
+        tag=tag,
+        source=source,
+        attribute=attribute,
+        attribute_value=attribute_value,
+    ).order_by(_SORTS[sort], Contact.id)
     return await paginate(session, stmt, offset=offset, limit=limit)
 
 

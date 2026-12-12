@@ -66,3 +66,11 @@
 - **Context**: A new account stored only a name and an optional workspace name. The mailing address, time zone, and from address — the details a campaign needs — were left blank until Workspace Settings.
 - **Decision**: `POST /auth/signup` requires the workspace name, physical mailing address, from name, and from email, and accepts website, time zone, and reply-to. Brand color, font, logo, and tracking stay at their defaults and are still edited in Workspace Settings.
 - **Consequences**: A signup that omits those fields is rejected. Existing accounts are unchanged.
+
+## ADR-007: Filter contacts by custom attributes
+
+- **Date**: 2026-12-12
+- **Status**: Accepted
+- **Context**: Contacts store form and automation answers in `attributes`, and the contacts table shows them, but the list could only be filtered by search, subscription status, tag, and segment.
+- **Decision**: Keep existing CRM filters and actions. Add an optional `attribute` / `attributeValue` query on `GET /contacts`, and matching Attribute / Attribute value dropdowns on the contacts page using the same NativeSelect theme. Unset filters still return the full list.
+- **Consequences**: Choosing a key shows contacts that have that attribute. Choosing a value requires an exact match. Create, update, bulk, import, export, and segment rules are unchanged.

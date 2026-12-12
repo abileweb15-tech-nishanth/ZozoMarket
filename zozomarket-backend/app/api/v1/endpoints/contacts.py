@@ -33,6 +33,8 @@ async def list_contacts(
     status_: SubscriptionStatus | None = Query(default=None, alias="status"),
     tag: str | None = Query(default=None, max_length=64),
     source: str | None = Query(default=None, max_length=64),
+    attribute: str | None = Query(default=None, max_length=64),
+    attribute_value: str | None = Query(default=None, alias="attributeValue", max_length=200),
     sort: SortField = "-added",
 ):
     items, total = await contact_service.list_contacts(
@@ -41,6 +43,8 @@ async def list_contacts(
         status=status_,
         tag=tag,
         source=source,
+        attribute=attribute,
+        attribute_value=attribute_value,
         sort=sort,
         offset=page.offset,
         limit=page.limit,
