@@ -36,6 +36,7 @@ import {
   PageHeader,
   SearchInput,
   Segmented,
+  ShowMoreButton,
   StatusBadge,
   TableSkeleton,
   TableWrap,
@@ -65,6 +66,7 @@ import {
   type LeadForm,
 } from '@/lib/api'
 import { cn } from '@/lib/utils'
+import { useDebouncedValue, usePagedList } from '@/lib/use-paged-list'
 
 const kindFilters = ['All Forms', 'Signup Forms', 'Embedded Forms', 'Popup Forms'] as const
 type KindFilter = (typeof kindFilters)[number]
@@ -94,11 +96,6 @@ const FIELD_TYPES: Array<{ value: FormField['type']; label: string }> = [
   { value: 'radio', label: 'Multiple choice' },
   { value: 'checkbox', label: 'Checkbox' },
 ]
-
-function sameKind(kind: LeadForm['kind'], filter: KindFilter) {
-  if (filter === 'All Forms') return true
-  return (kind === 'Landing Pages' ? 'Signup Forms' : kind) === filter
-}
 
 function visitorLink(slug: string) {
   if (typeof window === 'undefined') return `/f/${slug}`
@@ -138,9 +135,8 @@ function FormsPageContent() {
   const searchParams = useSearchParams()
   const urlFormId = searchParams.get('form')
 
-  const [items, setItems] = useState<LeadForm[]>([])
-  const [loading, setLoading] = useState(true)
   const [kindFilter, setKindFilter] = useState<KindFilter>('All Forms')
+  const [statusFilter, setStatusFilter] = useState('All statuses')
   const [q, setQ] = useState('')
   const [selectedId, setSelectedId] = useState<string | null>(null)
   const [toDelete, setToDelete] = useState<LeadForm | null>(null)
@@ -178,9 +174,37 @@ function FormsPageContent() {
   const [draggedIdx, setDraggedIdx] = useState<number | null>(null)
   const [dragOverIdx, setDragOverIdx] = useState<number | null>(null)
 
-  // Submissions state
-  const [submissions, setSubmissions] = useState<FormSubmission[]>([])
-  const [loadingSubmissions, setLoadingSubmissions] = useState(false)
+  // Submissions paging
+  const [submissionsEpoch, setSubmissionsEpoch] = useState(0)
+
+  const dq = useDebouncedValue(q, 300)
+  const { rows: items, setRows: setItems, total, loading, loadingMore, error, loadMore } = usePagedList<LeadForm>(
+    (page) =>
+      api.forms.listPage({
+        page,
+        q: dq || undefined,
+        kind: kindFilter === 'All Forms' ? undefined : kindFilter,
+        status: statusFilter === 'All statuses' ? undefined : statusFilter,
+      }),
+    [dq, kindFilter, statusFilter],
+  )
+
+  const {
+    rows: submissions,
+    total: submissionsTotal,
+    loading: loadingSubmissions,
+    loadingMore: loadingMoreSubmissions,
+    loadMore: loadMoreSubmissions,
+  } = usePagedList<FormSubmission>(
+    (page) =>
+      selectedId
+        ? api.forms.submissionsPage(selectedId, { page }).then((res) => ({
+            ...res,
+            data: (res.data ?? []).filter((sub): sub is FormSubmission => Boolean(sub && sub.id)),
+          }))
+        : Promise.resolve({ data: [], total: 0, page: 1, pageSize: 25, pages: 0 }),
+    [selectedId, submissionsEpoch],
+  )
 
   const hydrateBuilder = (form: LeadForm) => {
     if (!form?.id) return
@@ -201,24 +225,10 @@ function FormsPageContent() {
     setViewMode('builder')
   }
 
-  const loadSubmissions = async (formId: string) => {
-    if (!formId) return
-    setLoadingSubmissions(true)
-    try {
-      const list = await api.forms.submissions(formId)
-      setSubmissions((list ?? []).filter((sub): sub is FormSubmission => Boolean(sub && sub.id)))
-    } catch (error) {
-      console.error('[Forms] loadSubmissions failed:', error)
-      toast.error(error instanceof Error ? error.message : 'Could not load submissions')
-    } finally {
-      setLoadingSubmissions(false)
-    }
-  }
-
   const openForm = (form: LeadForm, syncUrl = true) => {
     if (!form?.id) return
     hydrateBuilder(form)
-    void loadSubmissions(form.id)
+    setSubmissionsEpoch((n) => n + 1)
     if (syncUrl) {
       router.replace(`/forms?form=${encodeURIComponent(form.id)}`, { scroll: false })
     }
@@ -230,32 +240,17 @@ function FormsPageContent() {
   }
 
   useEffect(() => {
-    api.forms
-      .list()
-      .then((rows) => {
-        const validRows = (rows ?? []).filter((item): item is LeadForm => Boolean(item && item.id))
-        setItems(validRows)
-        if (urlFormId) {
-          const match = validRows.find((item) => item.id === urlFormId)
-          if (match) {
-            hydrateBuilder(match)
-            void loadSubmissions(match.id)
-          }
-        }
-      })
-      .catch((error: Error) => {
-        console.error('[Forms] list failed:', error)
-        toast.error(error.message)
-      })
-      .finally(() => setLoading(false))
+    if (error) toast.error(error)
+  }, [error])
+
+  useEffect(() => {
+    if (!urlFormId) return
+    api.forms.get(urlFormId).then(hydrateBuilder).catch(() => {})
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [])
+  }, [urlFormId])
 
   const selected = (selectedId ? items.find((item) => item?.id === selectedId) : null) ?? null
-  const filteredList = items.filter(
-    (item): item is LeadForm =>
-      Boolean(item && item.id) && sameKind(item.kind, kindFilter) && item.name.toLowerCase().includes(q.toLowerCase()),
-  )
+  const filteredList = items
 
   const patchDesign = (patch: Partial<FormDesign>) => {
     setDesign((prev) => ({ ...prev, ...patch }))
@@ -492,16 +487,13 @@ function FormsPageContent() {
               </button>
               <button
                 type="button"
-                onClick={() => {
-                  setViewMode('submissions')
-                  void loadSubmissions(selected.id)
-                }}
+                onClick={() => setViewMode('submissions')}
                 className={cn(
                   'rounded-md px-2.5 py-1 text-xs font-medium transition-colors',
                   viewMode === 'submissions' ? 'bg-background text-foreground shadow-xs' : 'text-muted-foreground hover:text-foreground',
                 )}
               >
-                Submissions ({submissions.length})
+                Submissions ({submissionsTotal || submissions.length})
               </button>
             </div>
 
@@ -1230,7 +1222,7 @@ function FormsPageContent() {
                   variant="outline"
                   size="sm"
                   disabled={loadingSubmissions}
-                  onClick={() => void loadSubmissions(selected.id)}
+                  onClick={() => setSubmissionsEpoch((n) => n + 1)}
                 >
                   <RefreshCw className={cn('mr-1 size-3.5', loadingSubmissions && 'animate-spin')} /> Refresh
                 </Button>
@@ -1317,6 +1309,12 @@ function FormsPageContent() {
                 </tbody>
               </table>
             </TableWrap>
+            <ShowMoreButton
+              shown={submissions.length}
+              total={submissionsTotal}
+              loading={loadingMoreSubmissions}
+              onClick={() => void loadMoreSubmissions()}
+            />
           </div>
         )}
 
@@ -1349,6 +1347,7 @@ function FormsPageContent() {
 
       <FilterBar>
         <Segmented label="Type" value={kindFilter} onChange={setKindFilter} options={kindFilters} />
+        <NativeSelect label="Status" value={statusFilter} onChange={setStatusFilter} options={['All statuses', 'Live', 'Draft', 'Paused']} />
         <SearchInput value={q} onChange={setQ} placeholder="Search forms" className="sm:ml-auto" />
       </FilterBar>
 
@@ -1423,6 +1422,7 @@ function FormsPageContent() {
           )}
         </TableWrap>
       )}
+      <ShowMoreButton shown={filteredList.length} total={total} loading={loadingMore} onClick={() => void loadMore()} />
 
       <Dialog open={createDialogOpen} onOpenChange={setCreateDialogOpen}>
         <DialogContent className="sm:max-w-md">

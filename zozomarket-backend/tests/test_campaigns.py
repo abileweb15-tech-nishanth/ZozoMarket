@@ -339,4 +339,24 @@ async def test_campaign_estimate_schedule_and_send_with_segment(client, outbox):
     assert rdata["sent"] == 1
     assert rdata["delivered"] == 1
     assert len(rdata["messages"]) == 1
+    assert rdata["messagesTotal"] == 1
     assert rdata["messages"][0]["toEmail"] == "vip-csv@example.com"
+
+
+async def test_list_campaigns_search_subject_and_date(client):
+    await make_campaign(client, name="Alpha blast", subject="Welcome offer")
+    await make_campaign(client, name="Beta blast", subject="Invoice reminder")
+
+    by_subject = (await client.get(BASE, params={"q": "invoice"})).json()
+    assert by_subject["total"] == 1
+    assert by_subject["data"][0]["name"] == "Beta blast"
+
+    by_name = (await client.get(BASE, params={"q": "Alpha"})).json()
+    assert by_name["total"] == 1
+
+    page = (await client.get(BASE, params={"page": 1, "pageSize": 25})).json()
+    assert page["page"] == 1 and page["pageSize"] == 25 and page["pages"] >= 1
+
+    future = (dt.date.today() + dt.timedelta(days=1)).isoformat()
+    later = (await client.get(BASE, params={"from": future})).json()
+    assert later["total"] == 0

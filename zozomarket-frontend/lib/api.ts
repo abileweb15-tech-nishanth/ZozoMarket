@@ -421,6 +421,10 @@ export type CampaignReport = {
   clickRate: number
   bounceRate: number
   complaintRate: number
+  messagesTotal?: number
+  messagesPage?: number
+  messagesPageSize?: number
+  messagesPages?: number
   messages: CampaignReportMessage[]
 }
 
@@ -696,6 +700,26 @@ type Envelope<T> = { success: boolean; data?: T; error?: string }
 /** List response envelope: { success, data: T[], total, page, pageSize, pages } */
 type ListEnvelope<T> = { success: boolean; data: T[]; total: number; page: number; pageSize: number; pages: number; error?: string }
 
+export const PAGE_SIZE = 25
+export const GRID_PAGE_SIZE = 12
+
+export type PagedResult<T> = {
+  data: T[]
+  total: number
+  page: number
+  pageSize: number
+  pages: number
+}
+
+function queryString(params: Record<string, string | number | boolean | undefined | null>) {
+  const qs = new URLSearchParams()
+  for (const [key, value] of Object.entries(params)) {
+    if (value === undefined || value === null || value === '') continue
+    qs.set(key, String(value))
+  }
+  return qs.toString()
+}
+
 export async function refreshAccessToken() {
   const refreshToken = getRefreshToken()
   if (!refreshToken) return false
@@ -770,6 +794,41 @@ async function listRequest<T>(path: string, init?: RequestInit, retry = true): P
     throw new Error(body?.error || 'Something went wrong. Please try again.')
   }
   return body.data ?? []
+}
+
+async function listPage<T>(path: string, init?: RequestInit, retry = true): Promise<PagedResult<T>> {
+  const token = getAccessToken()
+  let response: Response
+  try {
+    response = await fetch(`${API_BASE}${path}`, {
+      ...init,
+      headers: {
+        ...(init?.body instanceof FormData ? {} : { 'Content-Type': 'application/json' }),
+        ...(token ? { Authorization: `Bearer ${token}` } : {}),
+        ...init?.headers,
+      },
+    })
+  } catch {
+    throw new Error('Unable to connect to the server. Please check your connection and try again.')
+  }
+  if (response.status === 401 && retry && !path.startsWith('/auth/')) {
+    if (await refreshAccessToken()) return listPage(path, init, false)
+    clearSession()
+    if (typeof window !== 'undefined' && !window.location.pathname.startsWith('/login')) {
+      window.location.assign('/login')
+    }
+  }
+  const body = (await response.json().catch(() => null)) as ListEnvelope<T> | null
+  if (!response.ok || !body?.success) {
+    throw new Error(body?.error || 'Something went wrong. Please try again.')
+  }
+  return {
+    data: body.data ?? [],
+    total: body.total ?? 0,
+    page: body.page ?? 1,
+    pageSize: body.pageSize ?? 0,
+    pages: body.pages ?? 0,
+  }
 }
 
 async function publicRequest<T>(path: string, init?: RequestInit): Promise<T> {
@@ -882,8 +941,36 @@ export const api = {
   campaigns: {
     /** Returns all campaigns (up to 200). Uses listRequest to unwrap the ListResponse envelope. */
     list: () => listRequest<EmailCampaign>(`/campaigns?${page}`),
+    listPage: (params?: {
+      page?: number
+      pageSize?: number
+      q?: string
+      status?: string
+      type?: string
+      from?: string
+      to?: string
+    }) =>
+      listPage<EmailCampaign>(
+        `/campaigns?${queryString({
+          page: params?.page ?? 1,
+          pageSize: params?.pageSize ?? PAGE_SIZE,
+          q: params?.q,
+          status: params?.status,
+          type: params?.type,
+          from: params?.from,
+          to: params?.to,
+        })}`,
+      ),
     get: (id: string) => request<CampaignDraft>(`/campaigns/${id}`),
-    report: (id: string) => request<CampaignReport>(`/campaigns/${id}/report`),
+    report: (id: string, params?: { page?: number; pageSize?: number; status?: string; q?: string }) =>
+      request<CampaignReport>(
+        `/campaigns/${id}/report?${queryString({
+          page: params?.page ?? 1,
+          pageSize: params?.pageSize ?? PAGE_SIZE,
+          status: params?.status,
+          q: params?.q,
+        })}`,
+      ),
     create: (data: {
       name: string
       audience?: string
@@ -956,6 +1043,33 @@ export const api = {
   contacts: {
     /** Returns all contacts (up to 200). Uses listRequest to unwrap the ListResponse envelope. */
     list: () => listRequest<Contact>(`/contacts?${page}`).then((rows) => rows.map((row) => ({ ...row, tags: row.tags ?? [], attributes: row.attributes ?? {} }))),
+    listPage: (params?: {
+      page?: number
+      pageSize?: number
+      q?: string
+      status?: string
+      tag?: string
+      source?: string
+      attribute?: string
+      attributeValue?: string
+      sort?: string
+    }) =>
+      listPage<Contact>(
+        `/contacts?${queryString({
+          page: params?.page ?? 1,
+          pageSize: params?.pageSize ?? PAGE_SIZE,
+          q: params?.q,
+          status: params?.status,
+          tag: params?.tag,
+          source: params?.source,
+          attribute: params?.attribute,
+          attributeValue: params?.attributeValue,
+          sort: params?.sort,
+        })}`,
+      ).then((res) => ({
+        ...res,
+        data: res.data.map((row) => ({ ...row, tags: row.tags ?? [], attributes: row.attributes ?? {} })),
+      })),
     tags: () => request<{ name: string; count: number }[]>('/contacts/tags').then((rows) => rows ?? []),
     stats: () => request<{ total: number; subscribed: number; unsubscribed: number; pending: number }>('/contacts/stats'),
     get: (id: string) => request<Contact>(`/contacts/${id}`),
@@ -1072,6 +1186,13 @@ export const api = {
         }),
       }),
     contacts: (id: string) => listRequest<Contact>(`/segments/${id}/contacts?${page}`),
+    contactsPage: (id: string, params?: { page?: number; pageSize?: number }) =>
+      listPage<Contact>(
+        `/segments/${id}/contacts?${queryString({
+          page: params?.page ?? 1,
+          pageSize: params?.pageSize ?? PAGE_SIZE,
+        })}`,
+      ),
   },
 
   calendar: {
@@ -1127,6 +1248,18 @@ export const api = {
       listRequest<Template>(`/templates?${page}`).then((rows) =>
         rows.map((t) => ({ ...t, image: t.image ?? '' })),
       ),
+    listPage: (params?: { page?: number; pageSize?: number; q?: string; category?: string }) =>
+      listPage<Template>(
+        `/templates?${queryString({
+          page: params?.page ?? 1,
+          pageSize: params?.pageSize ?? GRID_PAGE_SIZE,
+          q: params?.q,
+          category: params?.category,
+        })}`,
+      ).then((res) => ({
+        ...res,
+        data: res.data.map((t) => ({ ...t, image: t.image ?? '' })),
+      })),
     get: (id: string) => request<TemplateDetail>(`/templates/${id}`),
     create: (data: { name: string; category?: string; subject?: string; preheader?: string; design?: EmailBlock[]; globalStyle?: Partial<TemplateGlobalStyle>; html?: string }) =>
       request<TemplateDetail>('/templates', { method: 'POST', body: JSON.stringify(data) }),
@@ -1149,6 +1282,15 @@ export const api = {
   media: {
     /** Returns all media assets (up to 200). Uses listRequest to unwrap the ListResponse envelope. */
     list: () => listRequest<MediaAsset>(`/media?${page}`),
+    listPage: (params?: { page?: number; pageSize?: number; q?: string; type?: string }) =>
+      listPage<MediaAsset>(
+        `/media?${queryString({
+          page: params?.page ?? 1,
+          pageSize: params?.pageSize ?? GRID_PAGE_SIZE,
+          q: params?.q,
+          type: params?.type,
+        })}`,
+      ),
     upload: async (file: File) => {
       const body = new FormData()
       body.append('files', file)
@@ -1166,6 +1308,22 @@ export const api = {
       listRequest<LeadForm>(`/forms?${page}`).then((rows) =>
         (rows ?? []).filter((r): r is LeadForm => Boolean(r && typeof r === 'object' && r.id)).map(asForm),
       ),
+    listPage: (params?: { page?: number; pageSize?: number; q?: string; kind?: string; status?: string }) =>
+      listPage<LeadForm>(
+        `/forms?${queryString({
+          page: params?.page ?? 1,
+          pageSize: params?.pageSize ?? PAGE_SIZE,
+          q: params?.q,
+          kind: params?.kind,
+          status: params?.status,
+        })}`,
+      ).then((res) => ({
+        ...res,
+        data: (res.data ?? [])
+          .filter((r): r is LeadForm => Boolean(r && typeof r === 'object' && r.id))
+          .map(asForm),
+      })),
+    get: (id: string) => request<LeadForm>(`/forms/${id}`).then(asForm),
     create: (data: {
       name: string
       kind: LeadForm['kind']
@@ -1207,7 +1365,14 @@ export const api = {
     submit: (slug: string, data: { name: string; email: string; consent: boolean; fields?: Record<string, string> }) =>
       publicRequest<{ message: string; redirectUrl: string | null; requiresConfirmation: boolean }>(`/public/forms/${slug}/submit`, { method: 'POST', body: JSON.stringify(data) }),
     submissions: (formId: string, limit = 100) =>
-      listRequest<FormSubmission>(`/forms/${formId}/submissions?limit=${limit}`),
+      listRequest<FormSubmission>(`/forms/${formId}/submissions?pageSize=${limit}`),
+    submissionsPage: (formId: string, params?: { page?: number; pageSize?: number }) =>
+      listPage<FormSubmission>(
+        `/forms/${formId}/submissions?${queryString({
+          page: params?.page ?? 1,
+          pageSize: params?.pageSize ?? PAGE_SIZE,
+        })}`,
+      ),
     exportCsvUrl: (formId: string) => `${API_BASE}/forms/${formId}/export`,
     exportCsv: async (formId: string, formName?: string) => {
       const token = getAccessToken()
@@ -1248,6 +1413,15 @@ export const api = {
     },
     /** Returns all automations (up to 200). Uses listRequest to unwrap the ListResponse envelope. */
     list: () => listRequest<Automation>(`/automations?${page}`),
+    listPage: (params?: { page?: number; pageSize?: number; q?: string; status?: string }) =>
+      listPage<Automation>(
+        `/automations?${queryString({
+          page: params?.page ?? 1,
+          pageSize: params?.pageSize ?? PAGE_SIZE,
+          q: params?.q,
+          status: params?.status,
+        })}`,
+      ),
     get: (id: string) => request<Automation>(`/automations/${id}`),
     create: (data: { name: string; description?: string; trigger?: string; triggerType?: string; triggerConfig?: Record<string, unknown>; nodes?: Omit<FlowNode, 'id'>[]; edges?: Omit<FlowEdge, 'id'>[] }) =>
       request<Automation>('/automations', { method: 'POST', body: JSON.stringify(data) }),
@@ -1286,6 +1460,24 @@ export const api = {
         `/automations/${id}/report${nodeId ? `?nodeId=${encodeURIComponent(nodeId)}` : ''}`,
       ),
     enrollments: (id: string) => listRequest<AutomationEnrollment>(`/automations/${id}/enrollments?${page}`),
+    enrollmentsPage: (id: string, params?: { page?: number; pageSize?: number; status?: string; q?: string }) =>
+      listPage<AutomationEnrollment>(
+        `/automations/${id}/enrollments?${queryString({
+          page: params?.page ?? 1,
+          pageSize: params?.pageSize ?? PAGE_SIZE,
+          status: params?.status,
+          q: params?.q,
+        })}`,
+      ),
     steps: (id: string) => listRequest<AutomationStep>(`/automations/${id}/steps?${page}`),
+    stepsPage: (id: string, params?: { page?: number; pageSize?: number; action?: string; q?: string }) =>
+      listPage<AutomationStep>(
+        `/automations/${id}/steps?${queryString({
+          page: params?.page ?? 1,
+          pageSize: params?.pageSize ?? PAGE_SIZE,
+          action: params?.action,
+          q: params?.q,
+        })}`,
+      ),
   },
 }

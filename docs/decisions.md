@@ -74,3 +74,11 @@
 - **Context**: Contacts store form and automation answers in `attributes`, and the contacts table shows them, but the list could only be filtered by search, subscription status, tag, and segment.
 - **Decision**: Keep existing CRM filters and actions. Add an optional `attribute` / `attributeValue` query on `GET /contacts`, and matching Attribute / Attribute value dropdowns on the contacts page using the same NativeSelect theme. Unset filters still return the full list.
 - **Consequences**: Choosing a key shows contacts that have that attribute. Choosing a value requires an exact match. Create, update, bulk, import, export, and segment rules are unchanged.
+
+## ADR-008: Server-paginated lists with Show More
+
+- **Date**: 2026-12-12
+- **Status**: Accepted
+- **Context**: List APIs already returned `ListResponse` with `page`/`total`/`pages`, but the Next.js client requested `pageSize=200` and dropped pagination metadata. Pages then filtered in the browser, so workspaces larger than 200 looked complete and Show More could not work.
+- **Decision**: Keep existing list routes. Add `listPage` and `usePagedList` so filters are query params, the first page replaces rows, and Show More appends. Tables use 25 rows; template and media grids use 12. Campaign `q` matches name or subject, with optional `from`/`to`. Campaign reports keep full KPIs and page recipient messages. Tags, segment definitions, calendar month grid, and dashboard KPIs stay unpaged.
+- **Consequences**: Contact select-all means loaded rows only. CSV export from Contacts exports the loaded page set. Template starters stay local; Show More is for saved templates.

@@ -181,9 +181,11 @@ async def test_form_submissions_and_export(client, anon_client):
     assert submit_res.status_code == 200
 
     # Query admin submissions endpoint
-    sub_res = await client.get(f"{BASE}/{form_id}/submissions")
+    sub_res = await client.get(f"{BASE}/{form_id}/submissions", params={"page": 1, "pageSize": 25})
     assert sub_res.status_code == 200
-    data = sub_res.json()["data"]
+    body = sub_res.json()
+    data = body["data"]
+    assert body["total"] == 1 and body["page"] == 1 and body["pageSize"] == 25
     assert len(data) == 1
     first_sub = data[0]
     assert first_sub["email"] == "user1@example.com"

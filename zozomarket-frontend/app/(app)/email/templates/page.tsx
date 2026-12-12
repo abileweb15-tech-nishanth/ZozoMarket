@@ -23,6 +23,7 @@ import {
   ConfirmDialog,
   CardGridSkeleton,
   NativeSelect,
+  ShowMoreButton,
 } from '@/components/app/shared'
 import { Skeleton } from '@/components/ui/skeleton'
 import { api, type EmailBlock, type TemplateGlobalStyle, type WorkspaceSettings } from '@/lib/api'
@@ -35,6 +36,7 @@ import {
   type Brand,
 } from '@/lib/email-design'
 import { cn } from '@/lib/utils'
+import { useDebouncedValue, usePagedList } from '@/lib/use-paged-list'
 
 type Card = {
   id: string
@@ -118,9 +120,7 @@ function SavedTemplateThumb({
 
 export default function TemplatesPage() {
   const router = useRouter()
-  const [saved, setSaved] = useState<Card[]>([])
   const [workspace, setWorkspace] = useState<WorkspaceSettings | null>(null)
-  const [loading, setLoading] = useState(true)
   const [q, setQ] = useState('')
   const [cat, setCat] = useState('All')
   const [preview, setPreview] = useState<Card | null>(null)
@@ -134,37 +134,37 @@ export default function TemplatesPage() {
   const [newSubject, setNewSubject] = useState('')
   const [creating, setCreating] = useState(false)
 
-  useEffect(() => {
-    let active = true
-    Promise.allSettled([api.templates.list(), api.workspace.get()])
-      .then(([tplRes, wsRes]) => {
-        if (!active) return
-        const ws = wsRes.status === 'fulfilled' ? wsRes.value : null
-        if (ws) setWorkspace(ws)
+  const dq = useDebouncedValue(q, 300)
+  const { rows: saved, setRows: setSaved, total: savedTotal, loading, loadingMore, error, loadMore } =
+    usePagedList<Card>(
+      (page) =>
+        api.templates
+          .listPage({
+            page,
+            q: dq || undefined,
+            category: cat === 'All' ? undefined : cat,
+          })
+          .then((res) => ({
+            ...res,
+            data: res.data.map((row) => ({
+              id: row.id,
+              name: row.name,
+              category: row.category,
+              subject: row.subject || '',
+              preheader: row.preheader || '',
+              saved: true,
+            })),
+          })),
+      [dq, cat],
+    )
 
-        if (tplRes.status === 'fulfilled') {
-          const cards: Card[] = tplRes.value.map((row) => ({
-            id: row.id,
-            name: row.name,
-            category: row.category,
-            subject: row.subject || '',
-            preheader: row.preheader || '',
-            saved: true,
-          }))
-          setSaved(cards)
-        } else {
-          toast.error(
-            tplRes.reason instanceof Error ? tplRes.reason.message : 'Could not load templates',
-          )
-        }
-      })
-      .finally(() => {
-        if (active) setLoading(false)
-      })
-    return () => {
-      active = false
-    }
+  useEffect(() => {
+    api.workspace.get().then(setWorkspace).catch(() => {})
   }, [])
+
+  useEffect(() => {
+    if (error) toast.error(error)
+  }, [error])
 
   const brand: Partial<Brand> | undefined = workspace ?? undefined
 
@@ -200,7 +200,7 @@ export default function TemplatesPage() {
     return base
   }, [saved])
 
-  const query = q.trim().toLowerCase()
+  const query = dq.trim().toLowerCase()
   const matchesFilter = (item: Card) => {
     if (cat !== 'All' && item.category !== cat) return false
     if (!query) return true
@@ -212,7 +212,7 @@ export default function TemplatesPage() {
     )
   }
 
-  const filteredSaved = saved.filter(matchesFilter)
+  const filteredSaved = saved
   const filteredStarters = starters.filter(matchesFilter)
   const list = [...filteredSaved, ...filteredStarters]
 
@@ -460,11 +460,12 @@ export default function TemplatesPage() {
                 id="saved-templates-heading"
                 className="mb-3 text-xs font-semibold uppercase tracking-wider text-muted-foreground"
               >
-                Saved Templates ({filteredSaved.length})
+                Saved Templates ({savedTotal})
               </h2>
               <ul className="grid grid-cols-1 gap-6 sm:grid-cols-2 lg:grid-cols-3 xl:grid-cols-4">
                 {filteredSaved.map(renderCard)}
               </ul>
+              <ShowMoreButton shown={saved.length} total={savedTotal} loading={loadingMore} onClick={() => void loadMore()} />
             </section>
           )}
           {filteredStarters.length > 0 && (

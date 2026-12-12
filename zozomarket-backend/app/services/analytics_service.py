@@ -19,6 +19,7 @@ from app.models.base import utcnow
 from app.models.campaign import Campaign, CampaignStatus
 from app.models.contact import Contact, SubscriptionStatus
 from app.models.message import EmailMessage, EmailStatDaily, MessageStatus
+from app.services.query import ilike, paginate
 
 _STAT_COLUMNS = ("sent", "delivered", "opens", "clicks", "bounces", "complaints", "unsubscribes")
 MailSource = Literal["all", "campaigns", "automations"]
@@ -818,29 +819,68 @@ async def dashboard_kpis(
     return kpis
 
 
-async def campaign_report(session: AsyncSession, campaign_id: str) -> dict[str, Any]:
-    """Return full platform delivery/engagement report and recipient log for one campaign."""
+async def campaign_report(
+    session: AsyncSession,
+    campaign_id: str,
+    *,
+    message_offset: int = 0,
+    message_limit: int = 25,
+    message_status: str | None = None,
+    message_q: str | None = None,
+) -> dict[str, Any]:
+    """Return campaign KPIs plus one page of recipient rows."""
     campaign = await session.get(Campaign, campaign_id)
     if campaign is None:
         raise NotFoundError("Campaign not found")
 
-    msgs = list(
-        await session.scalars(
-            select(EmailMessage)
-            .where(EmailMessage.campaign_id == campaign_id)
-            .order_by(EmailMessage.created_at.desc())
-            .limit(500)
+    msg_stmt = select(EmailMessage).where(EmailMessage.campaign_id == campaign_id)
+    if message_status:
+        msg_stmt = msg_stmt.where(EmailMessage.status == MessageStatus(message_status))
+    if message_q:
+        msg_stmt = msg_stmt.where(ilike(EmailMessage.to_email, message_q))
+    msgs, message_total = await paginate(
+        session,
+        msg_stmt.order_by(EmailMessage.created_at.desc()),
+        offset=message_offset,
+        limit=message_limit,
+    )
+    complained_count = int(
+        await session.scalar(
+            select(func.count())
+            .select_from(EmailMessage)
+            .where(
+                EmailMessage.campaign_id == campaign_id,
+                EmailMessage.status == MessageStatus.COMPLAINED,
+            )
         )
+        or 0
     )
-    complained_count = sum(1 for m in msgs if m.status is MessageStatus.COMPLAINED)
-    sent = campaign.sent_count or sum(1 for m in msgs if m.sent_at is not None)
-    delivered = campaign.delivered_count or sum(
-        1 for m in msgs if m.status in (MessageStatus.DELIVERED, MessageStatus.SENT, MessageStatus.HUMAN_OPENED)
+    sent = campaign.sent_count or int(
+        await session.scalar(
+            select(func.count())
+            .select_from(EmailMessage)
+            .where(EmailMessage.campaign_id == campaign_id, EmailMessage.sent_at.is_not(None))
+        )
+        or 0
     )
-    opened = campaign.opened_count or sum(1 for m in msgs if m.opened)
-    clicked = campaign.clicked_count or sum(1 for m in msgs if m.clicked)
-    bounced = campaign.bounced_count or sum(1 for m in msgs if m.status is MessageStatus.BOUNCED)
+    delivered = campaign.delivered_count or int(
+        await session.scalar(
+            select(func.count())
+            .select_from(EmailMessage)
+            .where(
+                EmailMessage.campaign_id == campaign_id,
+                EmailMessage.status.in_(
+                    (MessageStatus.DELIVERED, MessageStatus.SENT, MessageStatus.HUMAN_OPENED)
+                ),
+            )
+        )
+        or 0
+    )
+    opened = campaign.opened_count or 0
+    clicked = campaign.clicked_count or 0
+    bounced = campaign.bounced_count or 0
     unsubscribed = campaign.unsubscribed_count
+    pages = (message_total + message_limit - 1) // message_limit if message_limit else 0
 
     return {
         "id": campaign.id,
@@ -866,6 +906,10 @@ async def campaign_report(session: AsyncSession, campaign_id: str) -> dict[str, 
         "click_rate": _pct(clicked, delivered) or 0.0,
         "bounce_rate": _pct(bounced, sent) or 0.0,
         "complaint_rate": _pct(complained_count, delivered) or 0.0,
+        "messages_total": message_total,
+        "messages_page": (message_offset // message_limit) + 1 if message_limit else 1,
+        "messages_page_size": message_limit,
+        "messages_pages": pages,
         "messages": [
             {
                 "id": m.id,

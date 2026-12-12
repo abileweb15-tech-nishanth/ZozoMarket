@@ -152,3 +152,20 @@
 - **Tests performed**:
   - `.venv\Scripts\python.exe -m pytest tests/test_insights.py tests/test_core.py -q`
 - **Verification result**: `pytest tests/test_insights.py tests/test_core.py -q` — 20 passed. Seven open events and four deliveries produce an open rate of 100%, and the performance series reports 4 opens for that day.
+
+## Entry: 2026-12-12 - Form submissions ignored `limit` and lists capped at 200
+
+- **Date**: 2026-12-12
+- **Error or symptom**: The forms page requested `/forms/{id}/submissions?limit=100` while the API only reads `page`/`pageSize`. Campaign, contact, and other list pages requested `pageSize=200` and discarded `total`/`pages`, so filters ran only on the first 200 rows.
+- **Root cause**: `listRequest` unwrapped `data` only. The submissions client used a query the backend does not define.
+- **Solution**: `listPage` keeps pagination metadata. List screens send filters on the same routes and append with Show More. Submissions use `page`/`pageSize`. Campaign `q` matches subject; `from`/`to` filter by effective date. Report messages are paged; KPIs stay on campaign counters.
+- **Files affected**:
+  - `zozomarket-frontend/lib/api.ts`
+  - `zozomarket-frontend/lib/use-paged-list.ts`
+  - `zozomarket-backend/app/services/campaign_service.py`
+  - `zozomarket-backend/app/services/analytics_service.py`
+  - `zozomarket-backend/tests/test_campaigns.py`
+  - `zozomarket-backend/tests/test_forms.py`
+- **Tests performed**:
+  - `.venv\Scripts\python.exe -m pytest tests/test_contacts.py tests/test_campaigns.py tests/test_forms.py tests/test_automations.py tests/test_templates_media.py -q`
+- **Verification result**: 56 passed in 19.16s.

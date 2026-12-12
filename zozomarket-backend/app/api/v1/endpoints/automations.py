@@ -4,7 +4,7 @@ from fastapi import APIRouter, BackgroundTasks, Query, status
 from sqlalchemy import select
 
 from app.api.deps import DbSession, PageParams
-from app.models.automation import AutomationStatus
+from app.models.automation import AutomationStatus, EnrollmentStatus
 from app.models.contact import Contact, SubscriptionStatus
 from app.models.message import EmailMessage, MessageStatus
 from app.schemas.automation import (
@@ -357,10 +357,16 @@ async def test_automation(db: DbSession, automation_id: str, body: TestSendReque
 
 
 @router.get("/{automation_id}/enrollments", response_model=ListResponse[EnrollmentRead])
-async def list_enrollments(db: DbSession, automation_id: str, page: PageParams):
+async def list_enrollments(
+    db: DbSession,
+    automation_id: str,
+    page: PageParams,
+    status_: EnrollmentStatus | None = Query(default=None, alias="status"),
+    q: str | None = Query(default=None, max_length=200),
+):
     await automation_service.get_automation(db, automation_id)
     rows, total = await automation_service.list_enrollments(
-        db, automation_id, offset=page.offset, limit=page.limit
+        db, automation_id, offset=page.offset, limit=page.limit, status=status_, q=q
     )
     data = [
         EnrollmentRead(
@@ -380,10 +386,16 @@ async def list_enrollments(db: DbSession, automation_id: str, page: PageParams):
 
 
 @router.get("/{automation_id}/steps", response_model=ListResponse[StepRead])
-async def list_steps(db: DbSession, automation_id: str, page: PageParams):
+async def list_steps(
+    db: DbSession,
+    automation_id: str,
+    page: PageParams,
+    action: str | None = Query(default=None, max_length=64),
+    q: str | None = Query(default=None, max_length=200),
+):
     await automation_service.get_automation(db, automation_id)
     rows, total = await automation_service.list_steps(
-        db, automation_id, offset=page.offset, limit=page.limit
+        db, automation_id, offset=page.offset, limit=page.limit, action=action, q=q
     )
     return page.response(
         [

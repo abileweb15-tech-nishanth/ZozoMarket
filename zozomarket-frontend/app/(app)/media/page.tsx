@@ -14,6 +14,8 @@ import {
   ConfirmDialog,
   FilterBar,
   Segmented,
+  NativeSelect,
+  ShowMoreButton,
   CardGridSkeleton,
   TableSkeleton,
   TableWrap,
@@ -23,6 +25,7 @@ import {
   tdRight,
 } from '@/components/app/shared'
 import { api, type MediaAsset } from '@/lib/api'
+import { useDebouncedValue, usePagedList } from '@/lib/use-paged-list'
 import { cn } from '@/lib/utils'
 import {
   Dialog,
@@ -36,27 +39,31 @@ import {
 type View = 'Grid' | 'List'
 
 export default function MediaLibraryPage() {
-  const [assets, setAssets] = useState<MediaAsset[]>([])
-  const [loading, setLoading] = useState(true)
   const [uploadingFiles, setUploadingFiles] = useState<{ id: string; name: string }[]>([])
   const [isDragging, setIsDragging] = useState(false)
   const [loadedImages, setLoadedImages] = useState<Record<string, boolean>>({})
   const [search, setSearch] = useState('')
+  const [typeFilter, setTypeFilter] = useState('All types')
   const [view, setView] = useState<View>('Grid')
   const [deleteTarget, setDeleteTarget] = useState<string | null>(null)
   const [renameTarget, setRenameTarget] = useState<MediaAsset | null>(null)
   const [renameName, setRenameName] = useState('')
   const [preview, setPreview] = useState<MediaAsset | null>(null)
 
+  const dq = useDebouncedValue(search, 300)
+  const { rows: assets, setRows: setAssets, total, loading, loadingMore, error, loadMore } = usePagedList<MediaAsset>(
+    (page) =>
+      api.media.listPage({
+        page,
+        q: dq || undefined,
+        type: typeFilter === 'All types' ? undefined : typeFilter,
+      }),
+    [dq, typeFilter],
+  )
+
   useEffect(() => {
-    let active = true
-    api.media
-      .list()
-      .then((rows) => { if (active) setAssets(rows) })
-      .catch((err: Error) => toast.error(err.message))
-      .finally(() => { if (active) setLoading(false) })
-    return () => { active = false }
-  }, [])
+    if (error) toast.error(error)
+  }, [error])
 
   // Full-screen preview: close on Escape and lock page scrolling while open.
   useEffect(() => {
@@ -73,9 +80,7 @@ export default function MediaLibraryPage() {
     }
   }, [preview])
 
-  const filtered = assets.filter((a) =>
-    a.name.toLowerCase().includes(search.toLowerCase()),
-  )
+  const filtered = assets
 
   const handleUpload = async (fileList: FileList | File[] | undefined) => {
     const files = fileList ? Array.from(fileList) : []
@@ -196,6 +201,7 @@ export default function MediaLibraryPage() {
 
       <FilterBar>
         <SearchInput value={search} onChange={setSearch} placeholder="Search assets…" />
+        <NativeSelect label="Type" value={typeFilter} onChange={setTypeFilter} options={['All types', 'Image', 'Video']} />
         <div className="ml-auto">
           <Segmented label="View" value={view} onChange={setView} options={['Grid', 'List'] as const} />
         </div>
@@ -376,6 +382,7 @@ export default function MediaLibraryPage() {
           </table>
         </TableWrap>
       )}
+      <ShowMoreButton shown={assets.length} total={total} loading={loadingMore} onClick={() => void loadMore()} />
 
       {/* Full-screen image preview */}
       {preview && (

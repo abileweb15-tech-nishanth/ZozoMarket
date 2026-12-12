@@ -49,20 +49,23 @@ import {
   TableSkeleton,
   TableWrap,
   ConfirmDialog,
+  ShowMoreButton,
   th,
   td,
 } from '@/components/app/shared'
 import { TagSelect } from '@/components/app/tag-select'
 import { api, type Contact, type Segment, type WorkspaceTag } from '@/lib/api'
 import { fmtDate } from '@/lib/format'
+import { useDebouncedValue, usePagedList } from '@/lib/use-paged-list'
 
 const emailRe = /^[^\s@]+@[^\s@]+\.[^\s@]+$/
 
 export default function ContactsPage() {
   const router = useRouter()
-  const [rows, setRows] = useState<Contact[]>([])
   const [segments, setSegments] = useState<Segment[]>([])
-  const [loading, setLoading] = useState(true)
+  const [contactStats, setContactStats] = useState({ total: 0, subscribed: 0, unsubscribed: 0, pending: 0 })
+  const [metaLoading, setMetaLoading] = useState(true)
+  const [listEpoch, setListEpoch] = useState(0)
   const [activeSegmentId, setActiveSegmentId] = useState<string | null>(null)
   const [tagCount, setTagCount] = useState(0)
   const [importFile, setImportFile] = useState<File | null>(null)
@@ -82,15 +85,39 @@ export default function ContactsPage() {
   const [segmentToDelete, setSegmentToDelete] = useState<Segment | null>(null)
   const [, startTransition] = useTransition()
 
-  const reloadData = () => {
-    setLoading(true)
+  const reloadMeta = () => {
+    setMetaLoading(true)
     Promise.allSettled([
-      api.contacts.list().then(setRows).catch((err: Error) => toast.error(err.message)),
+      api.contacts.stats().then(setContactStats).catch(() => {}),
       api.contacts.tags().then((tags) => setTagCount(tags.length)).catch(() => {}),
       api.tags.list().then(setWorkspaceTags).catch(() => {}),
       api.segments.list().then(setSegments).catch(() => {}),
-    ]).finally(() => setLoading(false))
+    ]).finally(() => setMetaLoading(false))
   }
+
+  const dq = useDebouncedValue(q, 300)
+  const {
+    rows,
+    setRows,
+    total,
+    loading,
+    loadingMore,
+    error,
+    loadMore,
+  } = usePagedList<Contact>((page) => {
+    if (activeSegmentId) {
+      return api.segments.contactsPage(activeSegmentId, { page })
+    }
+    return api.contacts.listPage({
+      page,
+      q: dq || undefined,
+      status: status === 'All statuses' ? undefined : status,
+      tag: tag === 'All tags' ? undefined : tag,
+      attribute: attrKey === 'All attributes' ? undefined : attrKey,
+      attributeValue:
+        attrKey === 'All attributes' || attrValue === 'All values' ? undefined : attrValue,
+    })
+  }, [dq, status, tag, attrKey, attrValue, activeSegmentId, listEpoch])
 
   useEffect(() => {
     const params = new URLSearchParams(window.location.search)
@@ -102,10 +129,14 @@ export default function ContactsPage() {
     if (initialSegment) setActiveSegmentId(initialSegment)
     if (initialAttr) setAttrKey(initialAttr)
     if (initialAttrValue) setAttrValue(initialAttrValue)
-    reloadData()
+    reloadMeta()
   }, [])
 
-  const allTags = Array.from(new Set(rows.flatMap((r) => r.tags)))
+  useEffect(() => {
+    if (error) toast.error(error)
+  }, [error])
+
+  const allTags = Array.from(new Set(workspaceTags.map((t) => t.name).concat(rows.flatMap((r) => r.tags))))
   const allAttrKeys = Array.from(
     new Set(rows.flatMap((r) => Object.keys(r.attributes ?? {}))),
   ).sort((a, b) => a.localeCompare(b))
@@ -122,48 +153,7 @@ export default function ContactsPage() {
         ).sort((a, b) => a.localeCompare(b))
   const activeSegment = segments.find((s) => s.id === activeSegmentId) ?? null
 
-  // Contacts filtering: search + status + tag + attribute + active segment rules
-  const list = rows.filter((r) => {
-    // Basic search and dropdown filters
-    const matchesSearch = (r.name + r.email).toLowerCase().includes(q.toLowerCase())
-    const matchesStatus = status === 'All statuses' || r.status === status
-    const matchesTag = tag === 'All tags' || r.tags.includes(tag)
-    const rawAttr = r.attributes?.[attrKey]
-    const matchesAttr =
-      attrKey === 'All attributes' ||
-      (rawAttr != null &&
-        String(rawAttr).trim() !== '' &&
-        (attrValue === 'All values' || String(rawAttr) === attrValue))
-
-    if (!matchesSearch || !matchesStatus || !matchesTag || !matchesAttr) return false
-
-    // Segment rule filtering if a segment is currently selected
-    if (activeSegment) {
-      if (activeSegment.status && r.status.toLowerCase() !== activeSegment.status.toLowerCase()) return false
-      if (activeSegment.source) {
-        const wanted = activeSegment.source.trim().toLowerCase()
-        const actual = (r.source || '').trim().toLowerCase()
-        const sourceOk =
-          wanted === 'csv' || wanted === 'csv import'
-            ? actual.includes('csv')
-            : wanted === 'form' || wanted === 'forms'
-              ? actual.includes('form') || actual.includes('landing page')
-              : actual === wanted
-        if (!sourceOk) return false
-      }
-      if (activeSegment.tags && activeSegment.tags.length > 0) {
-        if (activeSegment.matchType === 'all') {
-          const hasAll = activeSegment.tags.every((t) => r.tags.includes(t))
-          if (!hasAll) return false
-        } else {
-          const hasAny = activeSegment.tags.some((t) => r.tags.includes(t))
-          if (!hasAny) return false
-        }
-      }
-    }
-
-    return true
-  })
+  const list = rows
 
   const allSelected = list.length > 0 && list.every((r) => sel.includes(r.id))
 
@@ -226,6 +216,7 @@ export default function ContactsPage() {
       api.contacts.tags().then((t) => setTagCount(t.length)).catch(() => {})
       // Refresh segments to reflect updated counts
       api.segments.list().then(setSegments).catch(() => {})
+      api.contacts.stats().then(setContactStats).catch(() => {})
     } catch (err) {
       toast.error(err instanceof Error ? err.message : 'Could not save the contact')
     }
@@ -241,7 +232,7 @@ export default function ContactsPage() {
     a.href = URL.createObjectURL(new Blob([csv], { type: 'text/csv' }))
     a.download = activeSegment ? `contacts-${activeSegment.name.toLowerCase().replace(/\s+/g, '-')}.csv` : 'contacts.csv'
     a.click()
-    toast.success(`Exported ${exportRows.length} contacts`)
+    toast.success(`Exported ${exportRows.length} loaded contacts`)
   }
 
   const current = editing && editing !== 'new' ? editing : null
@@ -271,7 +262,7 @@ export default function ContactsPage() {
         }
       />
 
-      {loading ? (
+      {metaLoading ? (
         <div className="mb-6 grid grid-cols-2 gap-4 lg:grid-cols-4">
           <KpiCardSkeleton />
           <KpiCardSkeleton />
@@ -280,9 +271,9 @@ export default function ContactsPage() {
         </div>
       ) : (
         <div className="mb-6 grid grid-cols-2 gap-4 lg:grid-cols-4">
-          <KpiCard label="Total Contacts" value={String(rows.length)} icon={Users} />
-          <KpiCard label="Subscribed" value={String(rows.filter((r) => r.status === 'Subscribed').length)} icon={UserCheck} />
-          <KpiCard label="Unsubscribed" value={String(rows.filter((r) => r.status === 'Unsubscribed').length)} icon={UserX} />
+          <KpiCard label="Total Contacts" value={String(contactStats.total)} icon={Users} />
+          <KpiCard label="Subscribed" value={String(contactStats.subscribed)} icon={UserCheck} />
+          <KpiCard label="Unsubscribed" value={String(contactStats.unsubscribed)} icon={UserX} />
           <KpiCard label="Audience Segments" value={String(segments.length)} icon={Layers} />
         </div>
       )}
@@ -319,7 +310,7 @@ export default function ContactsPage() {
           >
             <span>All Contacts</span>
             <span className="rounded-full bg-muted px-1.5 py-0.2 text-[11px] font-semibold">
-              {rows.length}
+              {contactStats.total}
             </span>
           </button>
 
@@ -568,6 +559,7 @@ export default function ContactsPage() {
         )}
       </TableWrap>
       )}
+      <ShowMoreButton shown={list.length} total={total} loading={loadingMore} onClick={() => void loadMore()} />
 
       {/* Delete Segment Confirmation */}
       <ConfirmDialog
@@ -683,7 +675,8 @@ export default function ContactsPage() {
                 }
                 try {
                   const result = await api.contacts.importCsv(importFile)
-                  setRows(await api.contacts.list())
+                  setListEpoch((n) => n + 1)
+                  reloadMeta()
                   api.segments.list().then(setSegments).catch(() => {})
                   toast.success(`Imported ${result.created} new, updated ${result.updated}`)
                   setImportFile(null)
@@ -768,6 +761,7 @@ export default function ContactsPage() {
           setRows((r) => r.filter((x) => !toDelete.includes(x.id)))
           setSel([])
           api.segments.list().then(setSegments).catch(() => {})
+          api.contacts.stats().then(setContactStats).catch(() => {})
           toast.success('Deleted')
         }}
       />

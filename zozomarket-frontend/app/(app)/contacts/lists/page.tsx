@@ -25,6 +25,7 @@ import {
   NativeSelect,
   PageHeader,
   SearchInput,
+  ShowMoreButton,
   StatusBadge,
   TableSkeleton,
   TableWrap,
@@ -67,7 +68,10 @@ export default function ListsSegmentsPage() {
 
   const [viewingSegment, setViewingSegment] = useState<Segment | null>(null)
   const [viewingContacts, setViewingContacts] = useState<Contact[]>([])
+  const [contactsTotal, setContactsTotal] = useState(0)
+  const [contactsPage, setContactsPage] = useState(1)
   const [loadingContacts, setLoadingContacts] = useState(false)
+  const [loadingMoreContacts, setLoadingMoreContacts] = useState(false)
 
   const loadData = () => {
     setLoading(true)
@@ -186,12 +190,33 @@ export default function ListsSegmentsPage() {
     setViewingContacts([])
     setLoadingContacts(true)
     try {
-      const rows = await api.segments.contacts(seg.id)
-      setViewingContacts(rows)
+      const res = await api.segments.contactsPage(seg.id, { page: 1 })
+      setViewingContacts(res.data)
+      setContactsTotal(res.total)
+      setContactsPage(1)
     } catch (err) {
       toast.error(err instanceof Error ? err.message : 'Failed to load list contacts')
     } finally {
       setLoadingContacts(false)
+    }
+  }
+
+  const loadMoreContacts = async () => {
+    if (!viewingSegment) return
+    setLoadingMoreContacts(true)
+    try {
+      const next = contactsPage + 1
+      const res = await api.segments.contactsPage(viewingSegment.id, { page: next })
+      setViewingContacts((prev) => {
+        const seen = new Set(prev.map((c) => c.id))
+        return [...prev, ...res.data.filter((c) => !seen.has(c.id))]
+      })
+      setContactsTotal(res.total)
+      setContactsPage(next)
+    } catch (err) {
+      toast.error(err instanceof Error ? err.message : 'Failed to load more contacts')
+    } finally {
+      setLoadingMoreContacts(false)
     }
   }
 
@@ -500,6 +525,12 @@ export default function ListsSegmentsPage() {
                 </div>
               ))
             )}
+            <ShowMoreButton
+              shown={viewingContacts.length}
+              total={contactsTotal}
+              loading={loadingMoreContacts}
+              onClick={() => void loadMoreContacts()}
+            />
           </div>
           <DialogFooter>
             {viewingSegment && (

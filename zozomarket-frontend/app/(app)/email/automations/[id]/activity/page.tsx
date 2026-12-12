@@ -7,11 +7,14 @@ import { Button } from '@/components/ui/button'
 import { ExportReportMenu } from '@/components/app/export-report-menu'
 import {
   EmptyState,
+  FilterBar,
   KpiCard,
   KpiCardSkeleton,
   NativeSelect,
   PageHeader,
   Panel,
+  SearchInput,
+  ShowMoreButton,
   StatusBadge,
   TableSkeleton,
   TableWrap,
@@ -21,6 +24,7 @@ import {
   thRight,
 } from '@/components/app/shared'
 import { api, type AutomationEnrollment, type AutomationReport, type AutomationStep, type FlowNode } from '@/lib/api'
+import { useDebouncedValue, usePagedList } from '@/lib/use-paged-list'
 import { fmtDate } from '@/lib/format'
 import { buildAutomationReportDocument } from '@/lib/automation-export'
 import { AlertTriangle, ListChecks, MailCheck, MailOpen, MousePointerClick, Send, Users } from 'lucide-react'
@@ -78,12 +82,48 @@ export default function AutomationActivityPage({ params }: { params: Promise<{ i
   const [name, setName] = useState('Automation')
   const [nodes, setNodes] = useState<FlowNode[]>([])
   const [stats, setStats] = useState<Record<string, number>>({})
-  const [enrollments, setEnrollments] = useState<AutomationEnrollment[]>([])
-  const [steps, setSteps] = useState<AutomationStep[]>([])
   const [emailReport, setEmailReport] = useState<AutomationReport | null>(null)
   const [selectedNodeId, setSelectedNodeId] = useState<string>('all')
   const [loading, setLoading] = useState(true)
   const [loadingReport, setLoadingReport] = useState(false)
+  const [enrollmentStatus, setEnrollmentStatus] = useState('All statuses')
+  const [enrollmentQ, setEnrollmentQ] = useState('')
+  const [stepAction, setStepAction] = useState('All actions')
+  const [stepQ, setStepQ] = useState('')
+  const dqEnrollment = useDebouncedValue(enrollmentQ, 300)
+  const dqStep = useDebouncedValue(stepQ, 300)
+
+  const {
+    rows: enrollments,
+    total: enrollmentsTotal,
+    loading: loadingEnrollments,
+    loadingMore: loadingMoreEnrollments,
+    loadMore: loadMoreEnrollments,
+  } = usePagedList<AutomationEnrollment>(
+    (page) =>
+      api.automations.enrollmentsPage(id, {
+        page,
+        q: dqEnrollment || undefined,
+        status: enrollmentStatus === 'All statuses' ? undefined : enrollmentStatus,
+      }),
+    [id, dqEnrollment, enrollmentStatus],
+  )
+
+  const {
+    rows: steps,
+    total: stepsTotal,
+    loading: loadingSteps,
+    loadingMore: loadingMoreSteps,
+    loadMore: loadMoreSteps,
+  } = usePagedList<AutomationStep>(
+    (page) =>
+      api.automations.stepsPage(id, {
+        page,
+        q: dqStep || undefined,
+        action: stepAction === 'All actions' ? undefined : stepAction,
+      }),
+    [id, dqStep, stepAction],
+  )
 
   useEffect(() => {
     const queryNode = new URLSearchParams(window.location.search).get('nodeId')
@@ -96,16 +136,12 @@ export default function AutomationActivityPage({ params }: { params: Promise<{ i
     Promise.all([
       api.automations.get(id),
       api.automations.stats(id),
-      api.automations.enrollments(id),
-      api.automations.steps(id),
       api.automations.report(id, initialNode).catch(() => null),
-    ]).then(([automation, counts, people, log, mailStats]) => {
+    ]).then(([automation, counts, mailStats]) => {
       if (!active) return
       setName(automation.name)
       setNodes(automation.nodes ?? [])
       setStats(counts)
-      setEnrollments(people)
-      setSteps(log)
       setEmailReport(mailStats)
     }).catch((err: Error) => toast.error(err.message))
       .finally(() => { if (active) setLoading(false) })
@@ -360,7 +396,24 @@ export default function AutomationActivityPage({ params }: { params: Promise<{ i
       </Panel>
 
       <Panel title="Enrollments" description="Contacts currently moving through or finished with this automation" bodyClassName="p-0">
-        {loading ? (
+        <div className="px-5 pt-4">
+          <FilterBar>
+            <SearchInput value={enrollmentQ} onChange={setEnrollmentQ} placeholder="Search enrollments" />
+            <NativeSelect
+              label="Status"
+              value={enrollmentStatus}
+              onChange={setEnrollmentStatus}
+              options={[
+                { label: 'All statuses', value: 'All statuses' },
+                { label: 'In progress', value: 'active' },
+                { label: 'Completed', value: 'completed' },
+                { label: 'Exited', value: 'exited' },
+                { label: 'Failed', value: 'failed' },
+              ]}
+            />
+          </FilterBar>
+        </div>
+        {loading || loadingEnrollments ? (
           <TableSkeleton columns={5} rows={4} />
         ) : enrollments.length === 0 ? (
           <EmptyState icon={Users} title="No enrollments yet" description="Nobody has entered this funnel yet." />
@@ -386,10 +439,24 @@ export default function AutomationActivityPage({ params }: { params: Promise<{ i
             </table>
           </TableWrap>
         )}
+        <div className="px-5 pb-4">
+          <ShowMoreButton shown={enrollments.length} total={enrollmentsTotal} loading={loadingMoreEnrollments} onClick={() => void loadMoreEnrollments()} />
+        </div>
       </Panel>
 
       <Panel title="Step log" description="Chronological execution history for every automation action" bodyClassName="p-0">
-        {loading ? (
+        <div className="px-5 pt-4">
+          <FilterBar>
+            <SearchInput value={stepQ} onChange={setStepQ} placeholder="Search by contact" />
+            <NativeSelect
+              label="Action"
+              value={stepAction}
+              onChange={setStepAction}
+              options={['All actions', ...Object.keys(ACTIONS)]}
+            />
+          </FilterBar>
+        </div>
+        {loading || loadingSteps ? (
           <TableSkeleton columns={5} rows={4} />
         ) : steps.length === 0 ? (
           <EmptyState icon={ListChecks} title="No step activity yet" description="Steps appear here as contacts move through the funnel." />
@@ -415,6 +482,9 @@ export default function AutomationActivityPage({ params }: { params: Promise<{ i
             </table>
           </TableWrap>
         )}
+        <div className="px-5 pb-4">
+          <ShowMoreButton shown={steps.length} total={stepsTotal} loading={loadingMoreSteps} onClick={() => void loadMoreSteps()} />
+        </div>
       </Panel>
     </div>
   )

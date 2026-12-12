@@ -14,7 +14,7 @@ import logging
 import re
 from collections.abc import Sequence
 
-from sqlalchemy import Select, delete, func, select, update
+from sqlalchemy import Select, delete, func, or_, select, update
 from sqlalchemy.exc import IntegrityError, OperationalError
 from sqlalchemy.ext.asyncio import AsyncSession
 
@@ -76,16 +76,24 @@ async def list_campaigns(
     q: str | None,
     status: CampaignStatus | None,
     type_: CampaignType | None,
+    from_date: dt.date | None = None,
+    to_date: dt.date | None = None,
     offset: int,
     limit: int,
 ) -> tuple[list[Campaign], int]:
     stmt = select(Campaign)
     if q:
-        stmt = stmt.where(ilike(Campaign.name, q))
+        stmt = stmt.where(or_(ilike(Campaign.name, q), ilike(Campaign.subject, q)))
     if status:
         stmt = stmt.where(Campaign.status == status)
     if type_:
         stmt = stmt.where(Campaign.type == type_)
+    if from_date:
+        start = dt.datetime.combine(from_date, dt.time.min, tzinfo=dt.UTC)
+        stmt = stmt.where(_effective_at >= start)
+    if to_date:
+        end = dt.datetime.combine(to_date, dt.time.max, tzinfo=dt.UTC)
+        stmt = stmt.where(_effective_at <= end)
     stmt = stmt.order_by(_effective_at.desc(), Campaign.id)
     return await paginate(session, stmt, offset=offset, limit=limit)
 

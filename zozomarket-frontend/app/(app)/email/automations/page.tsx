@@ -2,43 +2,42 @@
 
 import Link from 'next/link'
 import { useRouter } from 'next/navigation'
-import { useEffect, useMemo, useState } from 'react'
+import { useEffect, useState } from 'react'
 import { MoreHorizontal, Plus, Workflow } from 'lucide-react'
 import { toast } from 'sonner'
 import { Button } from '@/components/ui/button'
 import { DropdownMenu, DropdownMenuContent, DropdownMenuItem, DropdownMenuSeparator, DropdownMenuTrigger } from '@/components/ui/dropdown-menu'
 import { Dialog, DialogContent, DialogDescription, DialogFooter, DialogHeader, DialogTitle } from '@/components/ui/dialog'
 import { Input } from '@/components/ui/input'
-import { ConfirmDialog, EmptyState, FilterBar, NativeSelect, PageHeader, SearchInput, StatusBadge, TableSkeleton, TableWrap, td, th, thRight, tdRight } from '@/components/app/shared'
+import { ConfirmDialog, EmptyState, FilterBar, NativeSelect, PageHeader, SearchInput, ShowMoreButton, StatusBadge, TableSkeleton, TableWrap, td, th, thRight, tdRight } from '@/components/app/shared'
 import { api, type Automation } from '@/lib/api'
 import { fmtDate } from '@/lib/format'
+import { useDebouncedValue, usePagedList } from '@/lib/use-paged-list'
 
 const STATUSES = ['All statuses', 'Draft', 'Active', 'Paused', 'Archived']
 
 export default function AutomationsPage() {
   const router = useRouter()
-  const [rows, setRows] = useState<Automation[]>([])
-  const [loading, setLoading] = useState(true)
   const [q, setQ] = useState('')
   const [status, setStatus] = useState('All statuses')
+  const [listEpoch, setListEpoch] = useState(0)
   const [toDelete, setToDelete] = useState<Automation | null>(null)
   const [testing, setTesting] = useState<Automation | null>(null)
 
-  function load() {
-    setLoading(true)
-    api.automations
-      .list()
-      .then(setRows)
-      .catch((err: Error) => toast.error(err.message))
-      .finally(() => setLoading(false))
-  }
+  const dq = useDebouncedValue(q, 300)
+  const { rows, setRows, total, loading, loadingMore, error, loadMore } = usePagedList<Automation>(
+    (page) =>
+      api.automations.listPage({
+        page,
+        q: dq || undefined,
+        status: status === 'All statuses' ? undefined : status,
+      }),
+    [dq, status, listEpoch],
+  )
 
-  useEffect(() => { load() }, [])
-
-  const filtered = useMemo(() => rows.filter((row) =>
-    row.name.toLowerCase().includes(q.toLowerCase()) &&
-    (status === 'All statuses' || row.status === status),
-  ), [q, rows, status])
+  useEffect(() => {
+    if (error) toast.error(error)
+  }, [error])
 
   async function create() {
     try {
@@ -100,7 +99,7 @@ export default function AutomationsPage() {
             </tr>
           </thead>
           <tbody className="divide-y divide-border">
-            {filtered.map((row) => (
+            {rows.map((row) => (
               <tr key={row.id} className="transition-colors hover:bg-muted/40">
                 <td className={`${td} font-medium`}><Link href={`/email/automations/${row.id}`} className="hover:text-primary hover:underline">{row.name}</Link></td>
                 <td className={`${td} text-muted-foreground`}>{row.trigger || '—'}</td>
@@ -121,7 +120,7 @@ export default function AutomationsPage() {
                           try {
                             const res = await api.automations.enrollSubscribers(row.id)
                             toast.success(`Enrolled ${res.enrolled} subscriber(s)`)
-                            load()
+                            setListEpoch((n) => n + 1)
                           } catch (err) {
                             toast.error(err instanceof Error ? err.message : 'Could not enroll subscribers')
                           }
@@ -141,9 +140,10 @@ export default function AutomationsPage() {
             ))}
           </tbody>
         </table>
-        {filtered.length === 0 && <EmptyState icon={Workflow} title="No automations yet" description="Create a funnel, then connect a trigger to an email and a delay." />}
+        {rows.length === 0 && <EmptyState icon={Workflow} title="No automations yet" description="Create a funnel, then connect a trigger to an email and a delay." />}
       </TableWrap>
       )}
+      <ShowMoreButton shown={rows.length} total={total} loading={loadingMore} onClick={() => void loadMore()} />
       <Dialog open={!!testing} onOpenChange={(open) => !open && setTesting(null)}>
         <DialogContent>
           <form className="flex flex-col gap-4" onSubmit={(event) => {

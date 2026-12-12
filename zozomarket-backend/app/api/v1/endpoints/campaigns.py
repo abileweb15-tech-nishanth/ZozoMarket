@@ -1,7 +1,10 @@
+import datetime as dt
+
 from fastapi import APIRouter, BackgroundTasks, Query, status
 
 from app.api.deps import DbSession, PageParams
 from app.models.campaign import CampaignStatus, CampaignType
+from app.models.message import MessageStatus
 from app.schemas.campaign import (
     CampaignCreate,
     CampaignDetail,
@@ -26,9 +29,18 @@ async def list_campaigns(
     q: str | None = Query(default=None, max_length=200),
     status_: CampaignStatus | None = Query(default=None, alias="status"),
     type_: CampaignType | None = Query(default=None, alias="type"),
+    from_date: dt.date | None = Query(default=None, alias="from"),
+    to_date: dt.date | None = Query(default=None, alias="to"),
 ):
     items, total = await campaign_service.list_campaigns(
-        db, q=q, status=status_, type_=type_, offset=page.offset, limit=page.limit
+        db,
+        q=q,
+        status=status_,
+        type_=type_,
+        from_date=from_date,
+        to_date=to_date,
+        offset=page.offset,
+        limit=page.limit,
     )
     return page.response([CampaignRead.from_model(c) for c in items], total)
 
@@ -77,11 +89,24 @@ async def get_campaign(db: DbSession, campaign_id: str):
 
 
 @router.get("/{campaign_id}/report")
-async def get_campaign_report(db: DbSession, campaign_id: str):
+async def get_campaign_report(
+    db: DbSession,
+    campaign_id: str,
+    page: PageParams,
+    status_: MessageStatus | None = Query(default=None, alias="status"),
+    q: str | None = Query(default=None, max_length=200),
+):
     """Individual campaign delivery, engagement, and recipient-level report."""
     from app.schemas.common import CamelModel
 
-    report = await analytics_service.campaign_report(db, campaign_id)
+    report = await analytics_service.campaign_report(
+        db,
+        campaign_id,
+        message_offset=page.offset,
+        message_limit=page.limit,
+        message_status=status_.value if status_ else None,
+        message_q=q,
+    )
 
     class _ReportMsg(CamelModel):
         id: str
@@ -121,6 +146,10 @@ async def get_campaign_report(db: DbSession, campaign_id: str):
         click_rate: float
         bounce_rate: float
         complaint_rate: float
+        messages_total: int = 0
+        messages_page: int = 1
+        messages_page_size: int = 25
+        messages_pages: int = 0
         messages: list[_ReportMsg]
 
     return ApiResponse(data=_CampaignReport(**report))

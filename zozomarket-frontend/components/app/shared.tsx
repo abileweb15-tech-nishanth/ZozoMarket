@@ -144,6 +144,30 @@ export function FilterBar({ children }: { children: React.ReactNode }) {
   return <div className="mb-4 flex flex-col gap-2 sm:flex-row sm:flex-wrap sm:items-center">{children}</div>
 }
 
+export function ShowMoreButton({
+  shown,
+  total,
+  loading,
+  onClick,
+}: {
+  shown: number
+  total: number
+  loading?: boolean
+  onClick: () => void
+}) {
+  if (total <= 0 || shown >= total) return null
+  return (
+    <div className="mt-4 flex flex-col items-center gap-1.5">
+      <Button variant="outline" onClick={onClick} disabled={loading}>
+        {loading ? 'Loading…' : 'Show more'}
+      </Button>
+      <p className="text-xs text-muted-foreground">
+        {shown} of {total}
+      </p>
+    </div>
+  )
+}
+
 export function EmptyState({ icon: Icon, title, description, action }: { icon: LucideIcon; title: string; description: string; action?: React.ReactNode }) {
   return (
     <div className="flex flex-col items-center gap-2 px-6 py-12 text-center">

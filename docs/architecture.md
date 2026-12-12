@@ -29,7 +29,7 @@ ZozoMarket is an enterprise-grade marketing SaaS application focused on automate
 |                                     |                                         |
 |  +-------------------------------------------------------------------------+  |
 |  |                    Data Layer (Decoupled Client API)                    |  |
-|  |  - lib/api.ts: REST client for the FastAPI /api/v1 routes               |  |
+|  |  - lib/api.ts: REST client; listPage keeps ListResponse total/pages     |  |
 |  |  - JWT session in the browser; rows come from PostgreSQL                |  |
 |  +-------------------------------------------------------------------------+  |
 +-------------------------------------------------------------------------------+

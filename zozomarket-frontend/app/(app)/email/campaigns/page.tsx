@@ -2,24 +2,39 @@
 
 import Link from 'next/link'
 import { useRouter } from 'next/navigation'
-import { useEffect, useMemo, useState } from 'react'
+import { useEffect, useState } from 'react'
 import { MoreHorizontal, Plus, Inbox } from 'lucide-react'
 import { toast } from 'sonner'
 import { Button } from '@/components/ui/button'
 import { DropdownMenu, DropdownMenuContent, DropdownMenuItem, DropdownMenuSeparator, DropdownMenuTrigger } from '@/components/ui/dropdown-menu'
 import { Dialog, DialogContent, DialogFooter, DialogHeader, DialogTitle, DialogDescription } from '@/components/ui/dialog'
 import { Input } from '@/components/ui/input'
-import { PageHeader, SearchInput, NativeSelect, FilterBar, StatusBadge, TableSkeleton, TableWrap, ConfirmDialog, EmptyState, th, td, thRight, tdRight } from '@/components/app/shared'
+import { PageHeader, SearchInput, NativeSelect, FilterBar, StatusBadge, TableSkeleton, TableWrap, ConfirmDialog, EmptyState, ShowMoreButton, th, td, thRight, tdRight } from '@/components/app/shared'
 import { SegmentSelect } from '@/components/app/segment-select'
 import { api, type EmailCampaign, type Segment } from '@/lib/api'
 import { fmt, fmtDate } from '@/lib/format'
+import { useDebouncedValue, usePagedList } from '@/lib/use-paged-list'
+
+function periodRange(period: string): { from?: string; to?: string } {
+  if (period === 'All time') return {}
+  const today = new Date()
+  const to = today.toISOString().slice(0, 10)
+  if (period === 'Last 30 days') {
+    const from = new Date(today.getTime() - 30 * 86400_000).toISOString().slice(0, 10)
+    return { from, to }
+  }
+  if (period === 'Last 90 days') {
+    const from = new Date(today.getTime() - 90 * 86400_000).toISOString().slice(0, 10)
+    return { from, to }
+  }
+  if (period === 'This year') return { from: `${today.getFullYear()}-01-01`, to }
+  return {}
+}
 
 const pct = (v: number | null) => (v === null ? '—' : `${v}%`)
 
 export default function CampaignsPage() {
   const router = useRouter()
-  const [rows, setRows] = useState<EmailCampaign[]>([])
-  const [loading, setLoading] = useState(true)
   const [q, setQ] = useState('')
   const [status, setStatus] = useState('All statuses')
   const [period, setPeriod] = useState('All time')
@@ -32,40 +47,23 @@ export default function CampaignsPage() {
   const [scheduleAudienceMode, setScheduleAudienceMode] = useState<'keep' | 'all' | 'segment'>('keep')
   const [scheduleSegmentId, setScheduleSegmentId] = useState('')
 
-  useEffect(() => {
-    let active = true
-    api.campaigns
-      .list()
-      .then((data) => {
-        if (active) setRows(data)
-      })
-      .catch((err: Error) => toast.error(err.message))
-      .finally(() => {
-        if (active) setLoading(false)
-      })
-    return () => {
-      active = false
-    }
-  }, [])
+  const dq = useDebouncedValue(q, 300)
+  const range = periodRange(period)
+  const { rows, setRows, total, loading, loadingMore, error, loadMore } = usePagedList<EmailCampaign>(
+    (page) =>
+      api.campaigns.listPage({
+        page,
+        q: dq || undefined,
+        status: status === 'All statuses' ? undefined : status,
+        from: range.from,
+        to: range.to,
+      }),
+    [dq, status, period],
+  )
 
-  const filtered = useMemo(() => {
-    const now = Date.now()
-    const startOfYear = new Date(new Date().getFullYear(), 0, 1).getTime()
-    return rows.filter((r) => {
-      const matchesQuery = r.name.toLowerCase().includes(q.toLowerCase()) || (r.subject || '').toLowerCase().includes(q.toLowerCase())
-      const matchesStatus = status === 'All statuses' || r.status === status
-      let matchesPeriod = true
-      if (period !== 'All time' && r.date) {
-        const ts = new Date(r.date).getTime()
-        if (!Number.isNaN(ts)) {
-          if (period === 'Last 30 days') matchesPeriod = now - ts <= 30 * 86400_000
-          else if (period === 'Last 90 days') matchesPeriod = now - ts <= 90 * 86400_000
-          else if (period === 'This year') matchesPeriod = ts >= startOfYear
-        }
-      }
-      return matchesQuery && matchesStatus && matchesPeriod
-    })
-  }, [rows, q, status, period])
+  useEffect(() => {
+    if (error) toast.error(error)
+  }, [error])
 
   return (
     <div>
@@ -97,7 +95,7 @@ export default function CampaignsPage() {
             </tr>
           </thead>
           <tbody className="divide-y divide-border">
-            {filtered.map((c) => (
+            {rows.map((c) => (
               <tr key={c.id} className="transition-colors hover:bg-muted/40">
                 <td className={`${td} font-medium`}><Link href={`/email/builder?campaign=${c.id}`} className="hover:text-primary hover:underline">{c.name}</Link></td>
                 <td className={`${td} max-w-52 truncate text-muted-foreground`}>{c.subject || '—'}</td>
@@ -154,9 +152,10 @@ export default function CampaignsPage() {
             ))}
           </tbody>
         </table>
-        {filtered.length === 0 && <EmptyState icon={Inbox} title="No campaigns found" description="Try adjusting your search or filters." />}
+        {rows.length === 0 && <EmptyState icon={Inbox} title="No campaigns found" description="Try adjusting your search or filters." />}
       </TableWrap>
       )}
+      <ShowMoreButton shown={rows.length} total={total} loading={loadingMore} onClick={() => void loadMore()} />
 
       <Dialog open={!!statusEdit} onOpenChange={(open) => !open && setStatusEdit(null)}>
         <DialogContent>

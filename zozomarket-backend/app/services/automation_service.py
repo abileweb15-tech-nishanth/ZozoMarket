@@ -1407,13 +1407,24 @@ async def process_due_enrollments(session: AsyncSession, *, limit: int = 200) ->
 
 
 async def list_enrollments(
-    session: AsyncSession, automation_id: str, *, offset: int, limit: int
+    session: AsyncSession,
+    automation_id: str,
+    *,
+    offset: int,
+    limit: int,
+    status: EnrollmentStatus | None = None,
+    q: str | None = None,
 ) -> tuple[list[tuple[AutomationEnrollment, Contact | None]], int]:
+    stmt = select(AutomationEnrollment).where(AutomationEnrollment.automation_id == automation_id)
+    if status:
+        stmt = stmt.where(AutomationEnrollment.status == status)
+    if q:
+        stmt = stmt.join(Contact, Contact.id == AutomationEnrollment.contact_id).where(
+            or_(ilike(Contact.email, q), ilike(Contact.name, q))
+        )
     rows, total = await paginate(
         session,
-        select(AutomationEnrollment)
-        .where(AutomationEnrollment.automation_id == automation_id)
-        .order_by(AutomationEnrollment.created_at.desc()),
+        stmt.order_by(AutomationEnrollment.created_at.desc()),
         offset=offset,
         limit=limit,
     )
@@ -1430,13 +1441,24 @@ async def list_enrollments(
 
 
 async def list_steps(
-    session: AsyncSession, automation_id: str, *, offset: int, limit: int
+    session: AsyncSession,
+    automation_id: str,
+    *,
+    offset: int,
+    limit: int,
+    action: str | None = None,
+    q: str | None = None,
 ) -> tuple[list[AutomationStep], int]:
-    stmt = (
-        select(AutomationStep)
-        .where(AutomationStep.automation_id == automation_id)
-        .order_by(AutomationStep.created_at.desc())
-    )
+    stmt = select(AutomationStep).where(AutomationStep.automation_id == automation_id)
+    if action:
+        stmt = stmt.where(AutomationStep.action == action)
+    if q:
+        stmt = (
+            stmt.join(AutomationEnrollment, AutomationEnrollment.id == AutomationStep.enrollment_id)
+            .join(Contact, Contact.id == AutomationEnrollment.contact_id)
+            .where(or_(ilike(Contact.email, q), ilike(Contact.name, q)))
+        )
+    stmt = stmt.order_by(AutomationStep.created_at.desc())
     return await paginate(session, stmt, offset=offset, limit=limit)
 
 
