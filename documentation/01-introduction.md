@@ -87,9 +87,15 @@ flowchart TB
 ## Where to go next
 
 - **New to ZozoMarket?** Start with the [Quick Start](02-quick-start) guide to configure your workspace and send your first campaign in about 15 minutes.
-- **Capturing leads on your website or WordPress?** Read the step-by-step [Forms & Landing Pages Guide](06-forms-and-landing-pages).
 - **Connecting Amazon SES?** Follow [AWS Setup & Configuration](03-aws-setup-and-configuration) and copy a ready-made policy from [AWS IAM Policies](04-aws-iam-policies).
-- **Exploring every screen in detail?** Read the [User Guide: Every Feature Explained](05-user-guide-features).
+- **Explore dedicated User Guides:**
+  - [User Guide Overview](05-user-guide-features)
+  - [Forms & Landing Pages](06-forms-and-landing-pages)
+  - [Dashboard & Campaign Calendar](08-dashboard-and-calendar)
+  - [Contacts, Lists & Segments, and Tags](09-contacts-segments-and-tags)
+  - [Email Campaigns, Builder & Templates](10-email-campaigns-builder-and-templates)
+  - [Email Automation](11-email-automation)
+  - [Analytics, Media & Settings](12-analytics-media-and-settings)
 - **Running locally or integrating with the API?** Open the [Developer Guide](07-developer-guide).
 
 > [!NOTE]

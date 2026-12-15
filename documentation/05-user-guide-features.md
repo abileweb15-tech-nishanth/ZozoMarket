@@ -10,17 +10,20 @@ This guide walks through every screen in ZozoMarket from a daily user's point of
 Your home screen presents live engagement and delivery metrics scoped to your workspace and active AWS region:
 
 - **Status Pills:** Jump straight to Draft, Scheduled, and Sent campaign counts.
-- **6 KPI Cards:** Emails delivered, Avg. open rate, Avg. click rate, Delivery rate, Total subscribers, and Scheduled campaigns — all dynamically recalculated when you change the date range (`Last 7 days`, `Last 30 days`, `Last 90 days`, `This year`).
+- **KPI Cards:** Emails delivered, Avg. open rate, Avg. click rate, **Bounced**, **Complaints**, Total subscribers, and Scheduled campaigns — all dynamically recalculated when you change the date range (`Last 7 days`, `Last 30 days`, `Last 90 days`, `This year`).
 - **Mail Source & Synchronized Trend Charts:**
   - Switch **Mail source** between **`All mail`**, **`Campaigns only`**, and **`Automations only`** to separate one-off broadcast spikes from steady automated drip volume.
   - Group the trend chart by **`Daily`**, **`Weekly`**, or **`Monthly`** intervals.
-  - Toggle the **Campaign Comparison** bar chart between **`Delivery, Open & Click %`** (normalised percentage rates) and **`Email Counts`** (raw Sent, Delivered, Opened, and Clicked totals).
-- **Recent Campaigns & Upcoming Scheduled Emails:** Quick-access tables linking directly to active drafts, sent reports, and your schedule.
+  - Compare **both Email Campaigns and Email Automations** in the **Campaign Comparison** bar chart by **`Open & Click %`** or **`Email Counts`**.
+- **Recent Campaigns & Upcoming Scheduled Emails:** Quick-access tables linking directly to active drafts, individual campaign reports, and your schedule.
+
+> [!TIP]
+> For a full walkthrough of every KPI card, chart filter, and calendar workflow, read the dedicated **[Dashboard & Campaign Calendar Guide](08-dashboard-and-calendar)**.
 
 ![Email Marketing Dashboard](../zozomarket-frontend/public/documentation/dashboard.png)
 
 ### Campaign Calendar (`/calendar`)
-Visualise your entire outbound schedule in **Month Grid** or **List** view so broadcasts never overlap on the same day. Click any scheduled campaign to inspect details, reschedule, or jump back into the Email Builder.
+Visualise your entire outbound schedule — **both Scheduled and Completed** campaigns and automations — in **Month Grid** or **List** view so broadcasts never overlap on the same day. Click any entry to inspect its report, reschedule, or jump back into the Email Builder.
 
 ![Campaign Calendar](../zozomarket-frontend/public/documentation/campaign-calendar.png)
 
@@ -30,10 +33,13 @@ Visualise your entire outbound schedule in **Month Grid** or **List** view so br
 
 ZozoMarket organises audience management into three focused pages under **Audience & Tools**:
 
+> [!TIP]
+> For step-by-step instructions on tag suggestions, CSV imports, dynamic segments, and viewing custom contact attributes, read the dedicated **[Contacts, Lists & Segments, and Tags Guide](09-contacts-segments-and-tags)**.
+
 ### Contacts & Audience (`/contacts`)
-- Add subscribers individually, upload spreadsheets via **Import CSV**, or download filtered views via **Export CSV**.
+- Add subscribers individually (with live **Tag suggestions**), upload spreadsheets via **Import CSV**, or download filtered views via **Export CSV**.
 - Filter instantly by **Search**, **Subscription status** (`Subscribed`, `Pending`, `Unsubscribed`), **Tag**, or saved **Audience Segment** pills along the top bar.
-- Perform bulk actions (apply tags or remove contacts) across selected rows.
+- View **Custom attributes & milestones** updated by forms or automations inside the **Edit contact** dialog, and perform bulk actions across selected rows.
 
 ![Contacts & Audience](../zozomarket-frontend/public/documentation/contacts.png)
 
@@ -74,6 +80,9 @@ Capture new subscribers directly from your website, WordPress pages, or standalo
 ### Visual Email Builder (`/email/builder`)
 Design responsive, inbox-tested HTML emails visually without writing table markup:
 
+> [!TIP]
+> For a complete walkthrough of inline image uploads, template saving, segment scheduling, and individual campaign reports, read the dedicated **[Email Campaigns, Builder & Templates Guide](10-email-campaigns-builder-and-templates)**.
+
 ![Visual Email Builder](../zozomarket-frontend/public/documentation/email-builder.png)
 
 - **4-Tab Left Toolkit (`Blocks | Layouts | Style | Media`):**
@@ -87,14 +96,15 @@ Design responsive, inbox-tested HTML emails visually without writing table marku
 - **Desktop/Mobile Preview & Test Send:** Preview exact rendering across viewport sizes and send a live proof email before scheduling.
 
 ### Email Templates (`/email/templates`)
-Browse starter and saved workspace templates by category, preview full HTML, duplicate designs, or open any template directly in the Visual Email Builder.
+Click **+ Create Template** to design a new reusable layout, browse starter and saved workspace templates by category, preview full HTML, duplicate designs, or open any saved template in the Visual Email Builder (edits update that same template in place without creating duplicates).
 
 ---
 
 ## 5. Email Campaigns (`/email/campaigns`)
 
 - Create, edit, duplicate, test-send, schedule, or immediately dispatch **Newsletter**, **Promotional**, and **Announcement** broadcasts.
-- Target **All Subscribed Contacts**, specific **Tags**, or **Form** audiences with a real-time recipient count estimate before sending.
+- Target **All Subscribed Contacts**, specific **Tags**, or **Lists / Segments** directly in both Send Now and Schedule Campaign flows.
+- Click any sent campaign to open its dedicated **Individual Campaign Report** (`/email/campaigns/[id]`) with per-recipient delivery logs and unified **PDF / Excel (`.xlsx`) / CSV** exports.
 - Every dispatch is **idempotent** — if a network interruption occurs mid-send, ZozoMarket safely resumes without ever emailing the same subscriber twice.
 
 ---
@@ -103,28 +113,32 @@ Browse starter and saved workspace templates by category, preview full HTML, dup
 
 Turn subscriber actions into timely, personalised multi-step email journeys using the visual tree builder:
 
+> [!TIP]
+> For a complete step-by-step walkthrough of every trigger, Wait mode, Update Field, Goal node, per-email-node report, and automation playbook, read the dedicated **[Email Automation Guide](11-email-automation)**.
+
 ![Automation Builder](../zozomarket-frontend/public/documentation/automation-builder.png)
 
-- **Triggers:**
+- **6 Active Triggers (Trigger-Scoped Enrollment):**
   - `Contact subscribes`
   - `Form is submitted` (connects directly to your [Forms & Landing Pages](06-forms-and-landing-pages))
   - `Tag is added` / `Tag is removed`
   - `Added to list / segment`
   - `Email link clicked` (any tracked link or matching URL substring)
-  - `Added by hand` (manual or API enrollment)
 - **Workflow Steps:**
-  - **Send email:** Select a saved template or design the step email inline.
-  - **Wait (Delay):** Pause for minutes, hours, or days before the next action.
-  - **If / else (Condition):** Branch contacts dynamically based on email engagement (`Opened / Did not open`, `Clicked / Did not click`), `Has tag`, `Is in list / segment`, or custom contact attributes.
-  - **Contact actions:** `Add tag`, `Remove tag`, `Update field`, `Goal`, and `End`.
+  - **Send email:** Select a saved template, pick a starter layout, or write custom HTML inline.
+  - **Wait (Delay):** Pause **for a duration** (`Minutes`, `Hours`, or `Days`) **or until an exact date & time**.
+  - **If / else (Condition):** Branch contacts dynamically based on email engagement (`Opened / Did not open`, `Clicked / Did not click`), `Has tag`, `Is in list / segment`, or contact field rules (`equals` / `contains`).
+  - **Contact actions:** `Add tag`, `Remove tag`, `Update field` (updates Name, Source, Status, or custom attributes), `Goal` (records milestones, optional tag, and Continue vs. Exit), and `End`.
 - **Pending Trigger Approvals & Notification Bell:**
-  - Enable **Require admin approval before enrolling** (`requireApproval`) on sensitive or high-touch workflows so contacts wait in `Awaiting Approval` before receiving step 1.
-  - When new subscribers trigger the workflow, a real-time **Pending Trigger Approval** tray slides in at the bottom right (and badges the **Notification Bell** in the top header) so administrators can **Approve**, **Reject**, **Accept all**, or **Reject all** in one click.
-- **Execution Activity Logs:** Open any automation's **Activity** tab to inspect active enrollments, completed journeys, and step-by-step timestamps per contact.
+  - Enable **Require approval before enrolling** on high-touch workflows so incoming contacts wait in `Awaiting Approval` before receiving step 1, and review them from the top **Notification Bell** (`Approve`, `Reject`, `Accept all`, or `Reject all`).
+- **Activity & Per-Email-Node Reports:** Open any automation's **Activity** tab to inspect per-email-step open/click/bounce metrics, **Goals reached**, per-recipient logs, chronological step logs, and unified **PDF / Excel / CSV** exports.
 
 ---
 
 ## 7. Media Library (`/media`) & Email Analytics (`/analytics`)
+
+> [!TIP]
+> For full details on individual campaign/automation filters, unified PDF/Excel/CSV exports, AWS CloudWatch telemetry, and workspace settings, read the dedicated **[Analytics, Media Library & Settings Guide](12-analytics-media-and-settings)**.
 
 ### Media Library (`/media`)
 Drag and drop PNG, JPEG, GIF, or WebP images to store them in your provisioned Amazon S3 media bucket (or local storage with automatic inline MIME fallback). Copy asset URLs or rename/delete unused files at any time.

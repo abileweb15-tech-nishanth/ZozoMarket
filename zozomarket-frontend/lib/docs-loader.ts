@@ -20,15 +20,20 @@ export type DocPage = {
   content: string
 }
 
-const GROUP_MAP: Record<string, { label: string; group: string }> = {
-  '01-introduction': { label: 'Introduction', group: 'Getting Started' },
-  '02-quick-start': { label: 'Quick Start', group: 'Getting Started' },
-  '03-aws-setup-and-configuration': { label: 'AWS Setup & Config', group: 'AWS & IAM Setup' },
-  '04-aws-iam-policies': { label: 'AWS IAM Policies', group: 'AWS & IAM Setup' },
-  '05-user-guide-features': { label: 'User Guide', group: 'User Guides' },
-  '06-forms-and-landing-pages': { label: 'Forms & Landing Pages', group: 'User Guides' },
-  '07-developer-guide': { label: 'Developer Guide', group: 'Developer Docs' },
-  '06-developer-guide': { label: 'Developer Guide', group: 'Developer Docs' },
+const GROUP_MAP: Record<string, { label: string; group: string; order?: number }> = {
+  '01-introduction': { label: 'Introduction', group: 'Getting Started', order: 1 },
+  '02-quick-start': { label: 'Quick Start', group: 'Getting Started', order: 2 },
+  '03-aws-setup-and-configuration': { label: 'AWS Setup & Config', group: 'AWS & IAM Setup', order: 3 },
+  '04-aws-iam-policies': { label: 'AWS IAM Policies', group: 'AWS & IAM Setup', order: 4 },
+  '05-user-guide-features': { label: 'User Guide Overview', group: 'User Guides', order: 5 },
+  '06-forms-and-landing-pages': { label: 'Forms & Landing Pages', group: 'User Guides', order: 6 },
+  '08-dashboard-and-calendar': { label: 'Dashboard & Calendar', group: 'User Guides', order: 7 },
+  '09-contacts-segments-and-tags': { label: 'Contacts, Segments & Tags', group: 'User Guides', order: 8 },
+  '10-email-campaigns-builder-and-templates': { label: 'Campaigns, Builder & Templates', group: 'User Guides', order: 9 },
+  '11-email-automation': { label: 'Email Automation', group: 'User Guides', order: 10 },
+  '12-analytics-media-and-settings': { label: 'Analytics, Media & Settings', group: 'User Guides', order: 11 },
+  '07-developer-guide': { label: 'Developer Guide', group: 'Developer Docs', order: 99 },
+  '06-developer-guide': { label: 'Developer Guide', group: 'Developer Docs', order: 99 },
 }
 
 export function slugifyHeading(text: string): string {
@@ -121,7 +126,7 @@ export async function loadAllDocs(): Promise<DocPage[]> {
     const content = await fs.readFile(fullPath, 'utf-8')
     const meta = GROUP_MAP[slug]
     const orderMatch = /^(\d+)-/.exec(slug)
-    const order = orderMatch ? Number.parseInt(orderMatch[1], 10) : 99
+    const order = meta?.order ?? (orderMatch ? Number.parseInt(orderMatch[1], 10) : 99)
     const title = extractTitle(content, humanizeSlug(slug))
     const label = meta?.label ?? humanizeSlug(slug)
     const group = meta?.group ?? 'Guides'

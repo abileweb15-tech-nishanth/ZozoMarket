@@ -643,12 +643,12 @@ export function DocsViewer({
                         <button
                           type="button"
                           onClick={() => setLightbox({ src: resolvedSrc, alt: label })}
-                          className="group relative block w-full cursor-zoom-in text-left"
+                          className="group relative flex w-full cursor-zoom-in items-center justify-center bg-muted/15 p-2 text-left"
                         >
                           <img
                             src={resolvedSrc}
                             alt={label}
-                            className="max-h-[480px] w-full object-cover object-top transition-transform duration-200 group-hover:scale-[1.01]"
+                            className="mx-auto max-h-[540px] w-auto max-w-full rounded-lg object-contain transition-transform duration-200 group-hover:scale-[1.01]"
                           />
                           <span className="absolute right-3 bottom-3 inline-flex items-center gap-1 rounded-md border border-border bg-background/90 px-2 py-1 text-[11px] font-medium text-foreground shadow-xs backdrop-blur opacity-90 group-hover:opacity-100">
                             <Maximize2 className="size-3" /> Zoom

@@ -1,0 +1,34 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1200 580" width="1200" height="580">
+  <defs>
+    <pattern id="dots" width="22" height="22" patternUnits="userSpaceOnUse">
+      <circle cx="2" cy="2" r="1.1" fill="#232c3d"/>
+    </pattern>
+  </defs>
+  <rect width="1200" height="580" fill="#0d1118"/>
+  <rect width="720" height="580" fill="url(#dots)"/>
+
+  <rect x="28" y="24" width="210" height="30" rx="15" fill="#151c28" stroke="#253045"/>
+  <circle cx="46" cy="39" r="4.5" fill="#22c55e"/>
+  <text x="60" y="43" fill="#cbd5e1" font-size="12" font-weight="600" font-family="Inter,Segoe UI,sans-serif">Automation Flow Canvas</text>
+
+  <line x1="360" y1="130" x2="360" y2="212" stroke="#334155" stroke-width="2"/>
+  <circle cx="360" cy="168" r="13" fill="#151c28" stroke="#334155" stroke-width="1.5"/>
+  <text x="360" y="173" text-anchor="middle" fill="#94a3b8" font-size="16" font-weight="600" font-family="Inter,Segoe UI,sans-serif">+</text>
+
+  <rect x="170" y="212" width="380" height="96" rx="14" fill="#151b26" stroke="#f59e0b" stroke-width="2"/>
+  <rect x="188" y="232" width="44" height="44" rx="10" fill="#431407"/>
+  <text x="210" y="260" text-anchor="middle" fill="#fb923c" font-size="15" font-weight="700" font-family="Inter,Segoe UI,sans-serif">⑂</text>
+  <text x="246" y="245" fill="#fb923c" font-size="11" font-weight="700" letter-spacing="0.8" font-family="Inter,Segoe UI,sans-serif">IF / ELSE</text>
+  <text x="246" y="268" fill="#f8fafc" font-size="16" font-weight="700" font-family="Inter,Segoe UI,sans-serif">Clicked Welcome Link?</text>
+  <text x="246" y="290" fill="#94a3b8" font-size="12.5" font-family="Inter,Segoe UI,sans-serif">Clicked the previous email</text>
+
+  <line x1="360" y1="308" x2="360" y2="344" stroke="#334155" stroke-width="2"/><line x1="210" y1="344" x2="510" y2="344" stroke="#334155" stroke-width="2"/><line x1="210" y1="344" x2="210" y2="382" stroke="#22c55e" stroke-width="2"/><line x1="510" y1="344" x2="510" y2="382" stroke="#f43f5e" stroke-width="2"/><rect x="176" y="382" width="68" height="28" rx="14" fill="#064e3b" stroke="#10b981"/><text x="210" y="400" text-anchor="middle" fill="#6ee7b7" font-size="12" font-weight="700" font-family="Inter,Segoe UI,sans-serif">Yes</text><rect x="476" y="382" width="68" height="28" rx="14" fill="#4c0519" stroke="#f43f5e"/><text x="510" y="400" text-anchor="middle" fill="#fda4af" font-size="12" font-weight="700" font-family="Inter,Segoe UI,sans-serif">No</text>
+
+  <rect x="720" y="0" width="480" height="580" fill="#131924"/>
+  <line x1="720" y1="0" x2="720" y2="580" stroke="#253045" stroke-width="1.5"/>
+  <text x="752" y="48" fill="#f8fafc" font-size="20" font-weight="700" font-family="Inter,Segoe UI,sans-serif">If / else</text>
+  <text x="752" y="72" fill="#94a3b8" font-size="13" font-family="Inter,Segoe UI,sans-serif">Split contacts into Yes and No branches</text>
+  <line x1="720" y1="96" x2="1200" y2="96" stroke="#253045" stroke-width="1"/>
+
+  <text x="752" y="148" fill="#e2e8f0" font-size="12.5" font-weight="600" font-family="Inter,Segoe UI,sans-serif">Step name</text><rect x="752" y="158" width="404" height="38" rx="8" fill="#0f141e" stroke="#f59e0b" stroke-width="1.3"/><text x="766" y="182" fill="#f8fafc" font-size="13" font-family="Inter,Segoe UI,sans-serif">Clicked Welcome Link?</text><text x="752" y="216" fill="#e2e8f0" font-size="12.5" font-weight="600" font-family="Inter,Segoe UI,sans-serif">Check whether the contact</text><rect x="752" y="226" width="404" height="38" rx="8" fill="#0f141e" stroke="#334155" stroke-width="1.2"/><text x="766" y="250" fill="#f8fafc" font-size="13" font-family="Inter,Segoe UI,sans-serif">Clicked the previous email</text><path d="M1134 242 l5 5 l5 -5" fill="none" stroke="#94a3b8" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"/><rect x="752" y="284" width="404" height="54" rx="8" fill="#1a2232" stroke="#2b364d" stroke-width="1"/><text x="766" y="305" fill="#94a3b8" font-size="11.5" font-weight="600" font-family="Inter,Segoe UI,sans-serif">Supported checks</text><text x="766" y="324" fill="#cbd5e1" font-size="12" font-family="Inter,Segoe UI,sans-serif">Opened / Clicked · Has tag · In segment · Field equals / contains</text><text x="752" y="362" fill="#94a3b8" font-size="11.5" font-family="Inter,Segoe UI,sans-serif">Yes and No each continue independently on their own path.</text>
+</svg>

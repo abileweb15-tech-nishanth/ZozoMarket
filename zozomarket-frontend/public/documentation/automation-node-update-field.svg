@@ -1,0 +1,34 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1200 580" width="1200" height="580">
+  <defs>
+    <pattern id="dots" width="22" height="22" patternUnits="userSpaceOnUse">
+      <circle cx="2" cy="2" r="1.1" fill="#232c3d"/>
+    </pattern>
+  </defs>
+  <rect width="1200" height="580" fill="#0d1118"/>
+  <rect width="720" height="580" fill="url(#dots)"/>
+
+  <rect x="28" y="24" width="210" height="30" rx="15" fill="#151c28" stroke="#253045"/>
+  <circle cx="46" cy="39" r="4.5" fill="#22c55e"/>
+  <text x="60" y="43" fill="#cbd5e1" font-size="12" font-weight="600" font-family="Inter,Segoe UI,sans-serif">Automation Flow Canvas</text>
+
+  <line x1="360" y1="130" x2="360" y2="212" stroke="#334155" stroke-width="2"/>
+  <circle cx="360" cy="168" r="13" fill="#151c28" stroke="#334155" stroke-width="1.5"/>
+  <text x="360" y="173" text-anchor="middle" fill="#94a3b8" font-size="16" font-weight="600" font-family="Inter,Segoe UI,sans-serif">+</text>
+
+  <rect x="170" y="212" width="380" height="96" rx="14" fill="#151b26" stroke="#f59e0b" stroke-width="2"/>
+  <rect x="188" y="232" width="44" height="44" rx="10" fill="#1e1b4b"/>
+  <text x="210" y="260" text-anchor="middle" fill="#818cf8" font-size="15" font-weight="700" font-family="Inter,Segoe UI,sans-serif">✎</text>
+  <text x="246" y="245" fill="#818cf8" font-size="11" font-weight="700" letter-spacing="0.8" font-family="Inter,Segoe UI,sans-serif">UPDATE FIELD</text>
+  <text x="246" y="268" fill="#f8fafc" font-size="16" font-weight="700" font-family="Inter,Segoe UI,sans-serif">Qualify Lead</text>
+  <text x="246" y="290" fill="#94a3b8" font-size="12.5" font-family="Inter,Segoe UI,sans-serif">Set stage = Qualified</text>
+
+  <line x1="360" y1="308" x2="360" y2="400" stroke="#334155" stroke-width="2"/><circle cx="360" cy="354" r="13" fill="#151c28" stroke="#334155" stroke-width="1.5"/><text x="360" y="359" text-anchor="middle" fill="#94a3b8" font-size="16" font-weight="600" font-family="Inter,Segoe UI,sans-serif">+</text>
+
+  <rect x="720" y="0" width="480" height="580" fill="#131924"/>
+  <line x1="720" y1="0" x2="720" y2="580" stroke="#253045" stroke-width="1.5"/>
+  <text x="752" y="48" fill="#f8fafc" font-size="20" font-weight="700" font-family="Inter,Segoe UI,sans-serif">Update field</text>
+  <text x="752" y="72" fill="#94a3b8" font-size="13" font-family="Inter,Segoe UI,sans-serif">Set a standard or custom contact property</text>
+  <line x1="720" y1="96" x2="1200" y2="96" stroke="#253045" stroke-width="1"/>
+
+  <text x="752" y="148" fill="#e2e8f0" font-size="12.5" font-weight="600" font-family="Inter,Segoe UI,sans-serif">Step name</text><rect x="752" y="158" width="404" height="38" rx="8" fill="#0f141e" stroke="#f59e0b" stroke-width="1.3"/><text x="766" y="182" fill="#f8fafc" font-size="13" font-family="Inter,Segoe UI,sans-serif">Qualify Lead</text><text x="752" y="216" fill="#e2e8f0" font-size="12.5" font-weight="600" font-family="Inter,Segoe UI,sans-serif">Contact field</text><rect x="752" y="226" width="404" height="38" rx="8" fill="#0f141e" stroke="#334155" stroke-width="1.2"/><text x="766" y="250" fill="#f8fafc" font-size="13" font-family="Inter,Segoe UI,sans-serif">Custom attribute… (or Name · Source · Status)</text><path d="M1134 242 l5 5 l5 -5" fill="none" stroke="#94a3b8" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"/><text x="752" y="284" fill="#e2e8f0" font-size="12.5" font-weight="600" font-family="Inter,Segoe UI,sans-serif">Custom attribute key</text><rect x="752" y="294" width="404" height="38" rx="8" fill="#0f141e" stroke="#334155" stroke-width="1.3"/><text x="766" y="318" fill="#f8fafc" font-size="13" font-family="Inter,Segoe UI,sans-serif">stage</text><text x="752" y="352" fill="#e2e8f0" font-size="12.5" font-weight="600" font-family="Inter,Segoe UI,sans-serif">New value</text><rect x="752" y="362" width="404" height="38" rx="8" fill="#0f141e" stroke="#334155" stroke-width="1.3"/><text x="766" y="386" fill="#f8fafc" font-size="13" font-family="Inter,Segoe UI,sans-serif">Qualified</text><text x="752" y="430" fill="#94a3b8" font-size="11.5" font-family="Inter,Segoe UI,sans-serif">Visible in Contacts -&gt; Edit Contact and usable as {{stage}} in emails.</text>
+</svg>
