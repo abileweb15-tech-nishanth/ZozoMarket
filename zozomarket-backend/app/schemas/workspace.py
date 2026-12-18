@@ -58,6 +58,8 @@ class WorkspaceRead(CamelModel):
     has_aws_secret_key: bool
     aws_region: str
     aws_encryption_disabled: bool
+    aws_resource_prefix: str | None = None
+    ses_cloudwatch_dimension_value: str = "zozomarket"
     ses_configuration_set: str | None = None
     sqs_queue_url: str | None = None
     s3_bucket_name: str | None = None
@@ -75,6 +77,10 @@ class WorkspaceRead(CamelModel):
         owner_email: str,
         provisioning_warnings: list[str] | None = None,
     ) -> "WorkspaceRead":
+        from app.services.aws_provisioner import resolve_aws_resource_names
+
+        resource_prefix = getattr(workspace, "aws_resource_prefix", None)
+        names = resolve_aws_resource_names(resource_prefix)
         return cls(
             id=workspace.id,
             name=workspace.name,
@@ -93,6 +99,8 @@ class WorkspaceRead(CamelModel):
             has_aws_secret_key=bool((workspace.aws_secret_access_key or "").strip()),
             aws_region=workspace.aws_region or "us-east-1",
             aws_encryption_disabled=bool(workspace.aws_encryption_disabled),
+            aws_resource_prefix=resource_prefix,
+            ses_cloudwatch_dimension_value=names.dimension_value,
             ses_configuration_set=workspace.ses_configuration_set,
             sqs_queue_url=workspace.sqs_queue_url,
             s3_bucket_name=workspace.s3_bucket_name,

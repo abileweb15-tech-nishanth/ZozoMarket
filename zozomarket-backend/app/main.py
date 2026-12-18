@@ -37,6 +37,7 @@ async def _ensure_workspace_aws_columns() -> None:
         "ALTER TABLE workspaces ADD COLUMN aws_secret_access_key TEXT",
         "ALTER TABLE workspaces ADD COLUMN aws_region VARCHAR(64) NOT NULL DEFAULT 'us-east-1'",
         "ALTER TABLE workspaces ADD COLUMN aws_encryption_disabled BOOLEAN NOT NULL DEFAULT FALSE",
+        "ALTER TABLE workspaces ADD COLUMN aws_resource_prefix VARCHAR(64)",
         "ALTER TABLE workspaces ADD COLUMN ses_configuration_set VARCHAR(200)",
         "ALTER TABLE workspaces ADD COLUMN sqs_queue_url VARCHAR(1000)",
         "ALTER TABLE workspaces ADD COLUMN s3_bucket_name VARCHAR(255)",

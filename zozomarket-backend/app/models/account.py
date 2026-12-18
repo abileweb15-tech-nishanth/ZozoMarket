@@ -28,6 +28,7 @@ class Workspace(UUIDMixin, TimestampMixin, Base):
     aws_secret_access_key: Mapped[str | None] = mapped_column(Text, nullable=True)
     aws_region: Mapped[str] = mapped_column(String(64), default="us-east-1", nullable=False)
     aws_encryption_disabled: Mapped[bool] = mapped_column(Boolean, default=False, nullable=False)
+    aws_resource_prefix: Mapped[str | None] = mapped_column(String(64), nullable=True)
     ses_configuration_set: Mapped[str | None] = mapped_column(String(200), nullable=True)
     sqs_queue_url: Mapped[str | None] = mapped_column(String(1000), nullable=True)
     s3_bucket_name: Mapped[str | None] = mapped_column(String(255), nullable=True)

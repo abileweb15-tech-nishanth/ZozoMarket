@@ -122,12 +122,15 @@ def clear_aws_caches(workspace_id: str | None = None) -> None:
 
 def credentials_from_workspace(workspace: Workspace) -> AwsCredentials | None:
     """Build AwsCredentials from a Workspace row if both keys are present."""
+    from app.services.aws_provisioner import resolve_aws_resource_names
+
     access_key = decrypt_credential(workspace.aws_access_key_id)
     secret_key = decrypt_credential(workspace.aws_secret_access_key)
     region = (workspace.aws_region or "us-east-1").strip() or "us-east-1"
     if not access_key or not secret_key:
         return None
-    config_set = (workspace.ses_configuration_set or "").strip() or "zozomarket-tracking"
+    names = resolve_aws_resource_names(getattr(workspace, "aws_resource_prefix", None))
+    config_set = (workspace.ses_configuration_set or "").strip() or names.configuration_set
     sqs_url = (workspace.sqs_queue_url or "").strip()
     s3_enabled = bool(getattr(workspace, "aws_s3_media_enabled", True))
     s3_bucket = (workspace.s3_bucket_name or "").strip() if s3_enabled else ""
@@ -138,8 +141,8 @@ def credentials_from_workspace(workspace: Workspace) -> AwsCredentials | None:
         secret_access_key=secret_key,
         region=region,
         configuration_set=config_set,
-        cloudwatch_dimension_name="campaign",
-        cloudwatch_dimension_value="zozomarket",
+        cloudwatch_dimension_name=names.dimension_name,
+        cloudwatch_dimension_value=names.dimension_value,
         sqs_queue_url=sqs_url,
         s3_bucket_name=s3_bucket,
         s3_media_enabled=s3_enabled,

@@ -29,8 +29,70 @@ DEFAULT_DIMENSION_NAME = "campaign"
 DEFAULT_DIMENSION_VALUE = "zozomarket"
 DEFAULT_SNS_TOPIC_NAME = "zozomarket-ses-events"
 DEFAULT_SQS_QUEUE_NAME = "zozomarket-ses-events-queue"
+DEFAULT_S3_BUCKET_PREFIX = "zozomarket-media"
 _EVENT_TYPES = ["SEND", "DELIVERY", "OPEN", "CLICK", "BOUNCE", "COMPLAINT", "REJECT"]
 _ACCOUNT_ID_RE = re.compile(r"arn:aws:iam::(\d{12}):")
+_SLUG_INVALID_RE = re.compile(r"[^a-z0-9]+")
+
+
+@dataclass(frozen=True, slots=True)
+class AwsResourceNames:
+    configuration_set: str
+    dimension_name: str
+    dimension_value: str
+    sns_topic_name: str
+    sqs_queue_name: str
+    s3_bucket_prefix: str
+    cw_destination_name: str
+    sns_destination_name: str
+
+
+def build_workspace_aws_prefix(workspace_name: str, fallback_id: str = "") -> str:
+    """Build a sanitized AWS-safe prefix `zozomarket-<workspace-slug>` for new workspaces."""
+    raw = (workspace_name or "").strip().lower()
+    slug = _SLUG_INVALID_RE.sub("-", raw).strip("-")[:24].rstrip("-")
+    if not slug:
+        fallback = _SLUG_INVALID_RE.sub("", (fallback_id or "").lower())[:8] or "workspace"
+        slug = fallback
+    return f"zozomarket-{slug}"
+
+
+def resolve_aws_resource_names(resource_prefix: str | None = None) -> AwsResourceNames:
+    """Resolve AWS resource names. Legacy workspaces (None prefix) keep exact legacy defaults."""
+    prefix = (resource_prefix or "").strip().lower().strip("-")
+    if not prefix:
+        return AwsResourceNames(
+            configuration_set=DEFAULT_CONFIGURATION_SET,
+            dimension_name=DEFAULT_DIMENSION_NAME,
+            dimension_value=DEFAULT_DIMENSION_VALUE,
+            sns_topic_name=DEFAULT_SNS_TOPIC_NAME,
+            sqs_queue_name=DEFAULT_SQS_QUEUE_NAME,
+            s3_bucket_prefix=DEFAULT_S3_BUCKET_PREFIX,
+            cw_destination_name="zozomarket-cloudwatch",
+            sns_destination_name="zozomarket-sns",
+        )
+    return AwsResourceNames(
+        configuration_set=f"{prefix}-tracking"[:64].rstrip("-"),
+        dimension_name=DEFAULT_DIMENSION_NAME,
+        dimension_value=prefix[:120],
+        sns_topic_name=f"{prefix}-ses-events"[:256].rstrip("-"),
+        sqs_queue_name=f"{prefix}-ses-events-queue"[:80].rstrip("-"),
+        s3_bucket_prefix=f"{prefix}-media",
+        cw_destination_name=f"{prefix}-cloudwatch"[:64].rstrip("-"),
+        sns_destination_name=f"{prefix}-sns"[:64].rstrip("-"),
+    )
+
+
+def build_s3_bucket_name(
+    s3_bucket_prefix: str, account_id: str, region: str
+) -> str:
+    """Build a globally unique, <=63-char lowercase S3 bucket name."""
+    suffix = f"{account_id}-{region}" if account_id else region
+    suffix = _SLUG_INVALID_RE.sub("-", suffix.lower()).strip("-")
+    prefix = _SLUG_INVALID_RE.sub("-", s3_bucket_prefix.lower()).strip("-")
+    max_prefix = max(1, 63 - len(suffix) - 1)
+    trimmed_prefix = prefix[:max_prefix].rstrip("-")
+    return f"{trimmed_prefix}-{suffix}"[:63].rstrip("-")
 
 
 @dataclass(slots=True)
@@ -78,9 +140,11 @@ def provision_aws_infrastructure(
     region: str,
     *,
     enable_s3_media: bool = True,
+    resource_prefix: str | None = None,
 ) -> ProvisioningResult:
     """Resolve or provision SES Configuration Set, CloudWatch, SNS, SQS, and S3 in AWS."""
-    result = ProvisioningResult(configuration_set=DEFAULT_CONFIGURATION_SET)
+    names = resolve_aws_resource_names(resource_prefix)
+    result = ProvisioningResult(configuration_set=names.configuration_set)
     common_kwargs = {
         "region_name": region,
         "aws_access_key_id": access_key_id,
@@ -104,7 +168,7 @@ def provision_aws_infrastructure(
 
     if account_id:
         result.sqs_queue_url = (
-            f"https://sqs.{region}.amazonaws.com/{account_id}/{DEFAULT_SQS_QUEUE_NAME}"
+            f"https://sqs.{region}.amazonaws.com/{account_id}/{names.sqs_queue_name}"
         )
 
     # 1. Resolve or Provision SQS Queue
@@ -112,11 +176,11 @@ def provision_aws_infrastructure(
     try:
         sqs = boto3.client("sqs", **common_kwargs)
         try:
-            q_resp = sqs.create_queue(QueueName=DEFAULT_SQS_QUEUE_NAME)
+            q_resp = sqs.create_queue(QueueName=names.sqs_queue_name)
             queue_url = q_resp.get("QueueUrl", "")
         except Exception as create_exc:
             if _is_access_denied(create_exc):
-                q_resp = sqs.get_queue_url(QueueName=DEFAULT_SQS_QUEUE_NAME)
+                q_resp = sqs.get_queue_url(QueueName=names.sqs_queue_name)
                 queue_url = q_resp.get("QueueUrl", "")
             else:
                 raise
@@ -132,16 +196,16 @@ def provision_aws_infrastructure(
             account_id = _extract_account_id(str(exc))
             if account_id:
                 result.sqs_queue_url = (
-                    f"https://sqs.{region}.amazonaws.com/{account_id}/{DEFAULT_SQS_QUEUE_NAME}"
+                    f"https://sqs.{region}.amazonaws.com/{account_id}/{names.sqs_queue_name}"
                 )
-        msg = f"SQS queue '{DEFAULT_SQS_QUEUE_NAME}': {_fmt_err(exc)}"
+        msg = f"SQS queue '{names.sqs_queue_name}': {_fmt_err(exc)}"
         logger.warning("%s", msg)
         result.warnings.append(msg)
 
     # 2. Provision SNS Topic & Subscribe SQS Queue
     try:
         sns = boto3.client("sns", **common_kwargs)
-        t_resp = sns.create_topic(Name=DEFAULT_SNS_TOPIC_NAME)
+        t_resp = sns.create_topic(Name=names.sns_topic_name)
         topic_arn = t_resp.get("TopicArn", "")
         if topic_arn and queue_arn and result.sqs_queue_url:
             policy = {
@@ -168,7 +232,7 @@ def provision_aws_infrastructure(
                 Endpoint=queue_arn,
             )
     except Exception as exc:
-        msg = f"SNS topic '{DEFAULT_SNS_TOPIC_NAME}': {_fmt_err(exc)}"
+        msg = f"SNS topic '{names.sns_topic_name}': {_fmt_err(exc)}"
         logger.warning("%s", msg)
         result.warnings.append(msg)
 
@@ -176,19 +240,19 @@ def provision_aws_infrastructure(
     try:
         ses = boto3.client("sesv2", **common_kwargs)
         try:
-            ses.get_configuration_set(ConfigurationSetName=DEFAULT_CONFIGURATION_SET)
+            ses.get_configuration_set(ConfigurationSetName=names.configuration_set)
         except ClientError as exc:
             code = exc.response.get("Error", {}).get("Code", "")
             if code == "NotFoundException":
                 ses.create_configuration_set(
-                    ConfigurationSetName=DEFAULT_CONFIGURATION_SET,
+                    ConfigurationSetName=names.configuration_set,
                     SendingOptions={"SendingEnabled": True},
                     ReputationOptions={"ReputationMetricsEnabled": True},
                 )
             else:
                 raise
 
-        result.configuration_set = DEFAULT_CONFIGURATION_SET
+        result.configuration_set = names.configuration_set
 
         # 3a. CloudWatch Event Destination
         cw_def = {
@@ -197,28 +261,28 @@ def provision_aws_infrastructure(
             "CloudWatchDestination": {
                 "DimensionConfigurations": [
                     {
-                        "DimensionName": DEFAULT_DIMENSION_NAME,
+                        "DimensionName": names.dimension_name,
                         "DimensionValueSource": "MESSAGE_TAG",
-                        "DefaultDimensionValue": DEFAULT_DIMENSION_VALUE,
+                        "DefaultDimensionValue": names.dimension_value,
                     }
                 ]
             },
         }
         try:
             ses.create_configuration_set_event_destination(
-                ConfigurationSetName=DEFAULT_CONFIGURATION_SET,
-                EventDestinationName="zozomarket-cloudwatch",
+                ConfigurationSetName=names.configuration_set,
+                EventDestinationName=names.cw_destination_name,
                 EventDestination=cw_def,
             )
         except ClientError as exc:
             if exc.response.get("Error", {}).get("Code") == "AlreadyExistsException":
                 ses.update_configuration_set_event_destination(
-                    ConfigurationSetName=DEFAULT_CONFIGURATION_SET,
-                    EventDestinationName="zozomarket-cloudwatch",
+                    ConfigurationSetName=names.configuration_set,
+                    EventDestinationName=names.cw_destination_name,
                     EventDestination=cw_def,
                 )
             else:
-                msg = f"SES CloudWatch destination 'zozomarket-cloudwatch': {_fmt_err(exc)}"
+                msg = f"SES CloudWatch destination '{names.cw_destination_name}': {_fmt_err(exc)}"
                 logger.warning("%s", msg)
                 result.warnings.append(msg)
 
@@ -231,30 +295,29 @@ def provision_aws_infrastructure(
             }
             try:
                 ses.create_configuration_set_event_destination(
-                    ConfigurationSetName=DEFAULT_CONFIGURATION_SET,
-                    EventDestinationName="zozomarket-sns",
+                    ConfigurationSetName=names.configuration_set,
+                    EventDestinationName=names.sns_destination_name,
                     EventDestination=sns_def,
                 )
             except ClientError as exc:
                 if exc.response.get("Error", {}).get("Code") == "AlreadyExistsException":
                     ses.update_configuration_set_event_destination(
-                        ConfigurationSetName=DEFAULT_CONFIGURATION_SET,
-                        EventDestinationName="zozomarket-sns",
+                        ConfigurationSetName=names.configuration_set,
+                        EventDestinationName=names.sns_destination_name,
                         EventDestination=sns_def,
                     )
                 else:
-                    msg = f"SES SNS destination 'zozomarket-sns': {_fmt_err(exc)}"
+                    msg = f"SES SNS destination '{names.sns_destination_name}': {_fmt_err(exc)}"
                     logger.warning("%s", msg)
                     result.warnings.append(msg)
     except Exception as exc:
-        msg = f"SES configuration set '{DEFAULT_CONFIGURATION_SET}': {_fmt_err(exc)}"
+        msg = f"SES configuration set '{names.configuration_set}': {_fmt_err(exc)}"
         logger.warning("%s", msg)
         result.warnings.append(msg)
 
     # 4. Provision S3 Media Bucket (when enabled by the user's switch in Settings)
     if enable_s3_media:
-        suffix = f"{account_id}-{region}" if account_id else region
-        bucket_name = f"zozomarket-media-{suffix}".lower()[:63].rstrip("-")
+        bucket_name = build_s3_bucket_name(names.s3_bucket_prefix, account_id, region)
         bucket_ready = False
         try:
             s3 = boto3.client("s3", **common_kwargs)

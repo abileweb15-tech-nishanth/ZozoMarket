@@ -679,6 +679,8 @@ export type WorkspaceSettings = {
   hasAwsSecretKey: boolean
   awsRegion: string
   awsEncryptionDisabled: boolean
+  awsResourcePrefix?: string | null
+  sesCloudwatchDimensionValue?: string
   sesConfigurationSet: string | null
   sqsQueueUrl: string | null
   s3BucketName?: string | null

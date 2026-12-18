@@ -18,8 +18,8 @@ from app.services.aws_credentials import (
     set_aws_credentials_cache,
 )
 from app.services.aws_provisioner import (
-    DEFAULT_CONFIGURATION_SET,
     provision_aws_infrastructure,
+    resolve_aws_resource_names,
 )
 
 logger = logging.getLogger(__name__)
@@ -109,17 +109,20 @@ async def update_aws_settings(
     region = (workspace.aws_region or "us-east-1").strip() or "us-east-1"
 
     if access_key and secret_key:
+        resource_prefix = getattr(workspace, "aws_resource_prefix", None)
+        names = resolve_aws_resource_names(resource_prefix)
         provisioned = await asyncio.to_thread(
             provision_aws_infrastructure,
             access_key,
             secret_key,
             region,
             enable_s3_media=enable_s3,
+            resource_prefix=resource_prefix,
         )
         workspace.ses_configuration_set = (
             provisioned.configuration_set
             or workspace.ses_configuration_set
-            or DEFAULT_CONFIGURATION_SET
+            or names.configuration_set
         )
         if provisioned.sqs_queue_url:
             workspace.sqs_queue_url = provisioned.sqs_queue_url

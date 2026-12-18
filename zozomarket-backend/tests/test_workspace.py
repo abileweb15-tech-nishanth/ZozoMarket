@@ -258,3 +258,128 @@ def test_provision_aws_infrastructure_warns_when_bucket_missing_and_create_denie
     res = provision_aws_infrastructure("AKIA...", "SECRET...", "ap-southeast-2", enable_s3_media=True)
     assert res.s3_bucket_name == ""
     assert any("S3 bucket" in w and "AccessDenied" in w for w in res.warnings)
+
+
+def test_workspace_aws_prefix_and_legacy_vs_new_naming(monkeypatch):
+    from app.services.aws_provisioner import (
+        build_s3_bucket_name,
+        build_workspace_aws_prefix,
+        provision_aws_infrastructure,
+        resolve_aws_resource_names,
+    )
+
+    # Legacy workspaces (None prefix) keep exact legacy names
+    legacy = resolve_aws_resource_names(None)
+    assert legacy.configuration_set == "zozomarket-tracking"
+    assert legacy.dimension_value == "zozomarket"
+    assert legacy.sns_topic_name == "zozomarket-ses-events"
+    assert legacy.sqs_queue_name == "zozomarket-ses-events-queue"
+    assert build_s3_bucket_name(legacy.s3_bucket_prefix, "123456789012", "ap-south-1") == (
+        "zozomarket-media-123456789012-ap-south-1"
+    )
+
+    # New workspaces get sanitized zozomarket-<workspace-name> names
+    prefix = build_workspace_aws_prefix("Acme Studio & Co.!")
+    assert prefix == "zozomarket-acme-studio-co"
+    scoped = resolve_aws_resource_names(prefix)
+    assert scoped.configuration_set == "zozomarket-acme-studio-co-tracking"
+    assert scoped.dimension_value == "zozomarket-acme-studio-co"
+    assert scoped.sns_topic_name == "zozomarket-acme-studio-co-ses-events"
+    assert scoped.sqs_queue_name == "zozomarket-acme-studio-co-ses-events-queue"
+    bucket = build_s3_bucket_name(scoped.s3_bucket_prefix, "123456789012", "ap-southeast-2")
+    assert len(bucket) <= 63
+    assert bucket.startswith("zozomarket-acme-studio-co")
+    assert bucket.endswith("-123456789012-ap-southeast-2")
+
+    # Verify provision_aws_infrastructure passes workspace-scoped names to AWS SDK
+    seen: dict[str, str] = {}
+
+    class FakeSqs:
+        def create_queue(self, QueueName: str):
+            seen["sqs"] = QueueName
+            return {"QueueUrl": f"https://sqs.us-east-1.amazonaws.com/111122223333/{QueueName}"}
+
+        def get_queue_attributes(self, QueueUrl: str, AttributeNames: list[str]):
+            return {"Attributes": {"QueueArn": f"arn:aws:sqs:us-east-1:111122223333:{seen['sqs']}"}}
+
+        def set_queue_attributes(self, QueueUrl: str, Attributes: dict):
+            return {}
+
+    class FakeSns:
+        def create_topic(self, Name: str):
+            seen["sns"] = Name
+            return {"TopicArn": f"arn:aws:sns:us-east-1:111122223333:{Name}"}
+
+        def subscribe(self, **kwargs):
+            return {}
+
+    class FakeSes:
+        def get_configuration_set(self, ConfigurationSetName: str):
+            seen["ses_cs"] = ConfigurationSetName
+            return {}
+
+        def create_configuration_set_event_destination(self, **kwargs):
+            dest = kwargs["EventDestination"]
+            if "CloudWatchDestination" in dest:
+                seen["cw_dim"] = dest["CloudWatchDestination"]["DimensionConfigurations"][0][
+                    "DefaultDimensionValue"
+                ]
+            return {}
+
+    class FakeS3:
+        def head_bucket(self, Bucket: str):
+            seen["s3"] = Bucket
+            return {}
+
+        def put_public_access_block(self, **kwargs):
+            return {}
+
+        def put_bucket_policy(self, **kwargs):
+            return {}
+
+        def put_bucket_cors(self, **kwargs):
+            return {}
+
+    def fake_client(service: str, **kwargs):
+        if service == "sts":
+            return type("FakeSts", (), {"get_caller_identity": lambda self: {"Account": "111122223333"}})()
+        return {"sqs": FakeSqs(), "sns": FakeSns(), "sesv2": FakeSes(), "s3": FakeS3()}[service]
+
+    monkeypatch.setattr("boto3.client", fake_client)
+    res = provision_aws_infrastructure(
+        "AKIA...", "SECRET...", "us-east-1", enable_s3_media=True, resource_prefix=prefix
+    )
+    assert seen["sqs"] == "zozomarket-acme-studio-co-ses-events-queue"
+    assert seen["sns"] == "zozomarket-acme-studio-co-ses-events"
+    assert seen["ses_cs"] == "zozomarket-acme-studio-co-tracking"
+    assert seen["cw_dim"] == "zozomarket-acme-studio-co"
+    assert res.configuration_set == "zozomarket-acme-studio-co-tracking"
+    assert res.sqs_queue_url.endswith("/zozomarket-acme-studio-co-ses-events-queue")
+    assert res.s3_bucket_name == seen["s3"]
+
+
+async def test_new_signup_gets_workspace_prefix_while_existing_stays_legacy(client, session):
+    from app.models.account import Workspace
+    from app.services.aws_credentials import credentials_from_workspace
+
+    # New signup (fixture `client`) automatically has aws_resource_prefix populated
+    ws_data = (await client.get("/api/v1/workspace")).json()["data"]
+    assert ws_data["awsResourcePrefix"] == "zozomarket-test-workspace"
+    assert ws_data["sesCloudwatchDimensionValue"] == "zozomarket-test-workspace"
+
+    # Simulate an existing legacy workspace with aws_resource_prefix = None
+    ws_row = await session.get(Workspace, ws_data["id"])
+    assert ws_row is not None
+    ws_row.aws_resource_prefix = None
+    ws_row.aws_access_key_id = "AKIA_LEGACY"
+    ws_row.aws_secret_access_key = "SECRET_LEGACY"
+    await session.commit()
+
+    legacy_creds = credentials_from_workspace(ws_row)
+    assert legacy_creds is not None
+    assert legacy_creds.configuration_set == "zozomarket-tracking"
+    assert legacy_creds.cloudwatch_dimension_value == "zozomarket"
+
+    ws_legacy = (await client.get("/api/v1/workspace")).json()["data"]
+    assert ws_legacy["awsResourcePrefix"] is None
+    assert ws_legacy["sesCloudwatchDimensionValue"] == "zozomarket"

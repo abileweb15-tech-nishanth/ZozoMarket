@@ -919,25 +919,46 @@ export default function SettingsPage() {
                       <div className="grid grid-cols-1 gap-3 text-xs sm:grid-cols-2 lg:grid-cols-4">
                         <div className="rounded-md border border-border/60 bg-background p-3">
                           <span className="text-muted-foreground">Configuration Set</span>
-                          <p className="mt-1 font-mono font-medium text-foreground">
-                            {workspace.sesConfigurationSet || 'zozomarket-tracking'}
+                          <p
+                            className="mt-1 truncate font-mono font-medium text-foreground"
+                            title={
+                              workspace.sesConfigurationSet ||
+                              (workspace.awsResourcePrefix
+                                ? `${workspace.awsResourcePrefix}-tracking`
+                                : 'zozomarket-tracking')
+                            }
+                          >
+                            {workspace.sesConfigurationSet ||
+                              (workspace.awsResourcePrefix
+                                ? `${workspace.awsResourcePrefix}-tracking`
+                                : 'zozomarket-tracking')}
                           </p>
                         </div>
                         <div className="rounded-md border border-border/60 bg-background p-3">
                           <span className="text-muted-foreground">CloudWatch Dimension</span>
-                          <p className="mt-1 font-mono font-medium text-foreground">
-                            campaign = zozomarket
+                          <p
+                            className="mt-1 truncate font-mono font-medium text-foreground"
+                            title={`campaign = ${workspace.sesCloudwatchDimensionValue || 'zozomarket'}`}
+                          >
+                            campaign = {workspace.sesCloudwatchDimensionValue || 'zozomarket'}
                           </p>
                         </div>
                         <div className="rounded-md border border-border/60 bg-background p-3">
                           <span className="text-muted-foreground">SQS Event Queue</span>
                           <p
                             className="mt-1 truncate font-mono font-medium text-foreground"
-                            title={workspace.sqsQueueUrl || 'Auto-created on save'}
+                            title={
+                              workspace.sqsQueueUrl ||
+                              (workspace.awsResourcePrefix
+                                ? `${workspace.awsResourcePrefix}-ses-events-queue (auto-created on save)`
+                                : 'Auto-created on save')
+                            }
                           >
                             {workspace.sqsQueueUrl
                               ? workspace.sqsQueueUrl.split('/').pop()
-                              : 'Auto-created on save'}
+                              : workspace.awsResourcePrefix
+                                ? `${workspace.awsResourcePrefix}-ses-events-queue`
+                                : 'Auto-created on save'}
                           </p>
                         </div>
                         <div className="rounded-md border border-border/60 bg-background p-3">

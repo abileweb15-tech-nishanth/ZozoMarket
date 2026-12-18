@@ -32,6 +32,7 @@ from app.services.aws_credentials import (
     evict_workspace_credentials,
     set_aws_credentials_cache,
 )
+from app.services.aws_provisioner import build_workspace_aws_prefix
 from app.services.media_service import get_storage
 
 
@@ -61,6 +62,7 @@ async def signup(session: AsyncSession, data: SignupRequest) -> AuthSession:
         from_name=data.from_name.strip(),
         from_email=str(data.from_email).strip().lower(),
         reply_to=str(data.reply_to).strip().lower() if data.reply_to else None,
+        aws_resource_prefix=build_workspace_aws_prefix(data.workspace_name),
     )
     session.add(workspace)
     await session.flush()
