@@ -2,7 +2,7 @@ from datetime import datetime
 from enum import StrEnum
 from typing import Any
 
-from sqlalchemy import JSON, Column, ForeignKey, String, Table, UniqueConstraint
+from sqlalchemy import JSON, Column, ForeignKey, Index, String, Table, UniqueConstraint
 from sqlalchemy.orm import Mapped, mapped_column, relationship
 
 from app.core.database import Base
@@ -34,7 +34,11 @@ class Tag(UUIDMixin, WorkspaceMixin, Base):
 
 class Contact(UUIDMixin, WorkspaceMixin, TimestampMixin, Base):
     __tablename__ = "contacts"
-    __table_args__ = (UniqueConstraint("workspace_id", "email"),)
+    __table_args__ = (
+        UniqueConstraint("workspace_id", "email"),
+        Index("ix_contacts_ws_status", "workspace_id", "status"),
+        Index("ix_contacts_ws_source", "workspace_id", "source"),
+    )
 
     email: Mapped[str] = mapped_column(String(320), index=True, nullable=False)
     name: Mapped[str] = mapped_column(String(200), default="", nullable=False)

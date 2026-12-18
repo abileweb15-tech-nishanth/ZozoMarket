@@ -1,4 +1,3 @@
-import re
 from functools import lru_cache
 from pathlib import Path
 from typing import Annotated, Literal
@@ -9,6 +8,7 @@ from pydantic_settings import BaseSettings, NoDecode, SettingsConfigDict
 BASE_DIR = Path(__file__).resolve().parents[2]
 _DEFAULT_SECRET = "change-me-in-production-please-32+chars"  # noqa: S105
 _DEFAULT_DATABASE_URL = "postgresql+asyncpg://postgres:root@127.0.0.1:5432/zozomarket"
+_DEFAULT_SUPER_ADMIN_PASSWORD = "zozomarket@2026!"  # noqa: S105
 
 
 class Settings(BaseSettings):
@@ -55,6 +55,9 @@ class Settings(BaseSettings):
     RECAPTCHA_SECRET_KEY: SecretStr | None = None
     RECAPTCHA_MIN_SCORE: float = 0.5
     SESSION_IDLE_MINUTES: int = 0
+    SUPER_ADMIN_EMAIL: str = "zozomarket@root"
+    SUPER_ADMIN_PASSWORD: str = _DEFAULT_SUPER_ADMIN_PASSWORD
+    SUPER_ADMIN_NAME: str = "Super Admin"
 
     # --- CORS ---
     CORS_ORIGINS: Annotated[list[str], NoDecode] = Field(
@@ -154,6 +157,11 @@ class Settings(BaseSettings):
                 raise ValueError("PUBLIC_BASE_URL must be the public API address in production")
             if self.DATABASE_URL == _DEFAULT_DATABASE_URL:
                 raise ValueError("DATABASE_URL must be set in production")
+            if (
+                not self.SUPER_ADMIN_PASSWORD.strip()
+                or self.SUPER_ADMIN_PASSWORD == _DEFAULT_SUPER_ADMIN_PASSWORD
+            ):
+                raise ValueError("SUPER_ADMIN_PASSWORD must be changed from the default in production")
             if self.RECAPTCHA_ENABLED and (
                 not self.RECAPTCHA_SITE_KEY.strip()
                 or self.RECAPTCHA_SECRET_KEY is None

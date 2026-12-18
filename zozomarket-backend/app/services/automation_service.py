@@ -1366,10 +1366,12 @@ async def process_due_enrollments(session: AsyncSession, *, limit: int = 200) ->
         await session.execute(
             select(AutomationEnrollment.id, AutomationEnrollment.next_run_at)
             .join(Automation, Automation.id == AutomationEnrollment.automation_id)
+            .join(Workspace, Workspace.id == Automation.workspace_id)
             .where(
                 AutomationEnrollment.status == EnrollmentStatus.ACTIVE,
                 AutomationEnrollment.next_run_at <= now,
                 Automation.status == AutomationStatus.ACTIVE,
+                Workspace.is_suspended.is_(False),
             )
             .order_by(AutomationEnrollment.next_run_at)
             .limit(limit)

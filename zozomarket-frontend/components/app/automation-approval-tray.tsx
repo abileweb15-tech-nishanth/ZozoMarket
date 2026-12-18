@@ -67,7 +67,7 @@ export function ApprovalNotificationProvider({ children }: { children: React.Rea
       if (document.visibilityState === 'visible') {
         void refresh()
       }
-    }, 15_000)
+    }, 60_000)
     return () => {
       window.removeEventListener('zozo-approvals', onEvent)
       window.clearInterval(timer)

@@ -37,13 +37,24 @@ class SignupRequest(InputModel):
 
 
 class LoginRequest(InputModel):
-    email: EmailStr
+    email: str = Field(min_length=3, max_length=320)
     password: str = Field(min_length=1, max_length=200)
+    portal: Literal["user", "admin"] = "user"
     captcha_token: str | None = Field(default=None, max_length=4000)
+
+    @field_validator("email")
+    @classmethod
+    def _valid_login_email(cls, value: str) -> str:
+        cleaned = value.strip().lower()
+        if "@" not in cleaned or cleaned.startswith("@") or cleaned.endswith("@"):
+            raise ValueError("Enter a valid email or admin username")
+        return cleaned
 
 
 class AuthConfigRead(CamelModel):
     signup_enabled: bool
+    maintenance_mode: bool = False
+    announcement: str = ""
     recaptcha_enabled: bool
     recaptcha_version: Literal["v2", "v3"] = "v2"
     recaptcha_site_key: str | None = None
@@ -67,9 +78,10 @@ class AccountDelete(InputModel):
 
 class UserRead(CamelModel):
     id: str
-    email: EmailStr
+    email: str
     name: str
     avatar_url: str | None = None
+    role: str = "user"
     workspace_id: str
     workspace_name: str
 
@@ -80,6 +92,7 @@ class UserRead(CamelModel):
             email=user.email,
             name=user.name,
             avatar_url=user.avatar_url,
+            role=user.role,
             workspace_id=user.workspace_id,
             workspace_name=user.workspace.name,
         )

@@ -2,7 +2,7 @@ from fastapi import APIRouter, File, Request, UploadFile
 
 from app.api.deps import CurrentUser, DbSession
 from app.core.config import settings
-from app.core.exceptions import ForbiddenError
+from app.core.exceptions import ForbiddenError, ServiceUnavailableError
 from app.core.ratelimit import limiter
 from app.schemas.auth import (
     AccountDelete,
@@ -22,10 +22,15 @@ router = APIRouter(prefix="/auth", tags=["Auth"])
 
 
 @router.get("/config", response_model=ApiResponse[AuthConfigRead])
-async def auth_config():
+async def auth_config(db: DbSession):
+    signup_enabled, maintenance_mode, announcement = await auth_service.get_platform_public_config(
+        db
+    )
     return ApiResponse(
         data=AuthConfigRead(
-            signup_enabled=settings.SIGNUP_ENABLED,
+            signup_enabled=signup_enabled,
+            maintenance_mode=maintenance_mode,
+            announcement=announcement,
             recaptcha_enabled=settings.RECAPTCHA_ENABLED,
             recaptcha_version=settings.RECAPTCHA_VERSION,
             recaptcha_site_key=settings.RECAPTCHA_SITE_KEY.strip() or None,
@@ -41,7 +46,17 @@ async def auth_config():
     dependencies=[limiter.limit("5/minute")],
 )
 async def signup(request: Request, db: DbSession, body: SignupRequest):
-    if not settings.SIGNUP_ENABLED:
+    signup_enabled, maintenance_mode, announcement = await auth_service.get_platform_public_config(
+        db
+    )
+    if maintenance_mode:
+        msg = (
+            announcement
+            if announcement
+            else "The platform is currently undergoing scheduled maintenance. Please try again later."
+        )
+        raise ServiceUnavailableError(msg, code="maintenance_mode")
+    if not signup_enabled:
         raise ForbiddenError("Account registration is temporarily disabled", code="signup_disabled")
     client_ip = request.client.host if request.client else None
     await verify_recaptcha(body.captcha_token, client_ip, expected_action="signup")

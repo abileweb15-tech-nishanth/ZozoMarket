@@ -3,7 +3,7 @@
 from datetime import date, datetime
 from enum import StrEnum
 
-from sqlalchemy import Date, ForeignKey, Integer, String, Text, UniqueConstraint
+from sqlalchemy import Date, ForeignKey, Index, Integer, String, Text, UniqueConstraint
 from sqlalchemy.orm import Mapped, mapped_column
 
 from app.core.database import Base
@@ -25,7 +25,11 @@ class EmailMessage(UUIDMixin, WorkspaceMixin, TimestampMixin, Base):
     """One email to one contact. The unique constraint makes campaign dispatch idempotent."""
 
     __tablename__ = "email_messages"
-    __table_args__ = (UniqueConstraint("campaign_id", "contact_id"),)
+    __table_args__ = (
+        UniqueConstraint("campaign_id", "contact_id"),
+        Index("ix_email_messages_ws_auto_status", "workspace_id", "automation_id", "status"),
+        Index("ix_email_messages_ws_created_at", "workspace_id", "created_at"),
+    )
 
     campaign_id: Mapped[str | None] = mapped_column(
         ForeignKey("campaigns.id", ondelete="CASCADE"), index=True

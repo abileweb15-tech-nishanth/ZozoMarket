@@ -101,3 +101,15 @@ class WorkspaceRead(CamelModel):
             owner_name=owner_name,
             owner_email=owner_email,
         )
+
+
+class WorkspaceSesQuotaRead(CamelModel):
+    configured: bool
+    available: bool
+    max_24_hour_send: int = 0
+    sent_last_24_hours: int = 0
+    remaining_24_hours: int = 0
+    max_send_rate: float = 0.0
+    production_access_enabled: bool | None = None
+    region: str = "us-east-1"
+    error: str | None = None

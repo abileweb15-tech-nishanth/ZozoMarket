@@ -154,13 +154,13 @@ async def public_form_submit(db: DbSession, slug: str, request: Request):
 
     try:
         payload = await request.json()
-    except Exception:
-        raise AppError("Invalid JSON request body", code="validation_error")
+    except Exception as exc:
+        raise AppError("Invalid JSON request body", code="validation_error") from exc
     try:
         body = FormSubmission.model_validate(payload)
     except ValidationError as exc:
         msg = exc.errors()[0].get("msg", "Invalid submission") if exc.errors() else "Invalid submission"
-        raise AppError(msg, code="validation_error", details=exc.errors())
+        raise AppError(msg, code="validation_error", details=exc.errors()) from exc
 
     result = await form_service.submit(
         db, slug, body, ip=ip, user_agent=user_agent, origin=origin

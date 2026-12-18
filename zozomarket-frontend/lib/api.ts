@@ -232,6 +232,8 @@ export type WorkspaceTag = {
 
 export type AuthConfig = {
   signupEnabled: boolean
+  maintenanceMode: boolean
+  announcement: string
   recaptchaEnabled: boolean
   recaptchaVersion?: 'v2' | 'v3'
   recaptchaSiteKey: string | null
@@ -686,6 +688,18 @@ export type WorkspaceSettings = {
   ownerEmail: string
 }
 
+export type WorkspaceSesQuota = {
+  configured: boolean
+  available: boolean
+  max24HourSend: number
+  sentLast24Hours: number
+  remaining24Hours: number
+  maxSendRate: number
+  productionAccessEnabled: boolean | null
+  region: string
+  error: string | null
+}
+
 const resolveApiBase = (): string => {
   const raw = process.env.NEXT_PUBLIC_API_URL || process.env.API_URL || 'http://localhost:8000/api/v1'
   const trimmed = raw.trim().replace(/\/+$/, '')
@@ -734,33 +748,56 @@ export async function refreshAccessToken() {
   return true
 }
 
+const inflightGets = new Map<string, Promise<unknown>>()
+let authConfigCache: { data: AuthConfig; expiresAt: number } | null = null
+let authConfigInflight: Promise<AuthConfig> | null = null
+const AUTH_CONFIG_TTL_MS = 15_000
+
+function dedupeGet<T>(key: string, init: RequestInit | undefined, fn: () => Promise<T>): Promise<T> {
+  const method = (init?.method ?? 'GET').toUpperCase()
+  if (method !== 'GET' || init?.signal) return fn()
+  const existing = inflightGets.get(key)
+  if (existing) return existing as Promise<T>
+  const promise = fn().finally(() => {
+    if (inflightGets.get(key) === promise) inflightGets.delete(key)
+  })
+  inflightGets.set(key, promise)
+  return promise
+}
+
 async function request<T>(path: string, init?: RequestInit, retry = true): Promise<T> {
   const token = getAccessToken()
-  let response: Response
-  try {
-    response = await fetch(`${API_BASE}${path}`, {
-      ...init,
-      headers: {
-        ...(init?.body instanceof FormData ? {} : { 'Content-Type': 'application/json' }),
-        ...(token ? { Authorization: `Bearer ${token}` } : {}),
-        ...init?.headers,
-      },
-    })
-  } catch {
-    throw new Error('Unable to connect to the server. Please check your connection and try again.')
-  }
-  if (response.status === 401 && retry && !path.startsWith('/auth/')) {
-    if (await refreshAccessToken()) return request(path, init, false)
-    clearSession()
-    if (typeof window !== 'undefined' && !window.location.pathname.startsWith('/login')) {
-      window.location.assign('/login')
+  return dedupeGet(`req:${token ? token.slice(-12) : 'anon'}:${path}`, init, async () => {
+    let response: Response
+    try {
+      response = await fetch(`${API_BASE}${path}`, {
+        ...init,
+        headers: {
+          ...(init?.body instanceof FormData ? {} : { 'Content-Type': 'application/json' }),
+          ...(token ? { Authorization: `Bearer ${token}` } : {}),
+          ...init?.headers,
+        },
+      })
+    } catch {
+      throw new Error('Unable to connect to the server. Please check your connection and try again.')
     }
-  }
-  const body = (await response.json().catch(() => null)) as Envelope<T> | null
-  if (!response.ok || !body?.success) {
-    throw new Error(body?.error || `Request failed (HTTP ${response.status}). Please try again.`)
-  }
-  return body.data as T
+    if (response.status === 401 && retry && !path.startsWith('/auth/')) {
+      if (await refreshAccessToken()) return request(path, init, false)
+      clearSession()
+      if (typeof window !== 'undefined') {
+        if (window.location.pathname.startsWith('/admin')) {
+          if (!window.location.pathname.startsWith('/admin/login')) window.location.assign('/admin/login')
+        } else if (!window.location.pathname.startsWith('/login')) {
+          window.location.assign('/login')
+        }
+      }
+    }
+    const body = (await response.json().catch(() => null)) as Envelope<T> | null
+    if (!response.ok || !body?.success) {
+      throw new Error(body?.error || `Request failed (HTTP ${response.status}). Please try again.`)
+    }
+    return body.data as T
+  })
 }
 
 /**
@@ -769,66 +806,119 @@ async function request<T>(path: string, init?: RequestInit, retry = true): Promi
  */
 async function listRequest<T>(path: string, init?: RequestInit, retry = true): Promise<T[]> {
   const token = getAccessToken()
-  let response: Response
-  try {
-    response = await fetch(`${API_BASE}${path}`, {
-      ...init,
-      headers: {
-        ...(init?.body instanceof FormData ? {} : { 'Content-Type': 'application/json' }),
-        ...(token ? { Authorization: `Bearer ${token}` } : {}),
-        ...init?.headers,
-      },
-    })
-  } catch {
-    throw new Error('Unable to connect to the server. Please check your connection and try again.')
-  }
-  if (response.status === 401 && retry && !path.startsWith('/auth/')) {
-    if (await refreshAccessToken()) return listRequest(path, init, false)
-    clearSession()
-    if (typeof window !== 'undefined' && !window.location.pathname.startsWith('/login')) {
-      window.location.assign('/login')
+  return dedupeGet(`list:${token ? token.slice(-12) : 'anon'}:${path}`, init, async () => {
+    let response: Response
+    try {
+      response = await fetch(`${API_BASE}${path}`, {
+        ...init,
+        headers: {
+          ...(init?.body instanceof FormData ? {} : { 'Content-Type': 'application/json' }),
+          ...(token ? { Authorization: `Bearer ${token}` } : {}),
+          ...init?.headers,
+        },
+      })
+    } catch {
+      throw new Error('Unable to connect to the server. Please check your connection and try again.')
     }
-  }
-  const body = (await response.json().catch(() => null)) as ListEnvelope<T> | null
-  if (!response.ok || !body?.success) {
-    throw new Error(body?.error || 'Something went wrong. Please try again.')
-  }
-  return body.data ?? []
+    if (response.status === 401 && retry && !path.startsWith('/auth/')) {
+      if (await refreshAccessToken()) return listRequest(path, init, false)
+      clearSession()
+      if (typeof window !== 'undefined') {
+        if (window.location.pathname.startsWith('/admin')) {
+          if (!window.location.pathname.startsWith('/admin/login')) window.location.assign('/admin/login')
+        } else if (!window.location.pathname.startsWith('/login')) {
+          window.location.assign('/login')
+        }
+      }
+    }
+    const body = (await response.json().catch(() => null)) as ListEnvelope<T> | null
+    if (!response.ok || !body?.success) {
+      throw new Error(body?.error || 'Something went wrong. Please try again.')
+    }
+    return body.data ?? []
+  })
 }
 
 async function listPage<T>(path: string, init?: RequestInit, retry = true): Promise<PagedResult<T>> {
   const token = getAccessToken()
-  let response: Response
-  try {
-    response = await fetch(`${API_BASE}${path}`, {
-      ...init,
-      headers: {
-        ...(init?.body instanceof FormData ? {} : { 'Content-Type': 'application/json' }),
-        ...(token ? { Authorization: `Bearer ${token}` } : {}),
-        ...init?.headers,
-      },
-    })
-  } catch {
-    throw new Error('Unable to connect to the server. Please check your connection and try again.')
-  }
-  if (response.status === 401 && retry && !path.startsWith('/auth/')) {
-    if (await refreshAccessToken()) return listPage(path, init, false)
-    clearSession()
-    if (typeof window !== 'undefined' && !window.location.pathname.startsWith('/login')) {
-      window.location.assign('/login')
+  return dedupeGet(`page:${token ? token.slice(-12) : 'anon'}:${path}`, init, async () => {
+    let response: Response
+    try {
+      response = await fetch(`${API_BASE}${path}`, {
+        ...init,
+        headers: {
+          ...(init?.body instanceof FormData ? {} : { 'Content-Type': 'application/json' }),
+          ...(token ? { Authorization: `Bearer ${token}` } : {}),
+          ...init?.headers,
+        },
+      })
+    } catch {
+      throw new Error('Unable to connect to the server. Please check your connection and try again.')
     }
-  }
-  const body = (await response.json().catch(() => null)) as ListEnvelope<T> | null
-  if (!response.ok || !body?.success) {
-    throw new Error(body?.error || 'Something went wrong. Please try again.')
-  }
-  return {
-    data: body.data ?? [],
-    total: body.total ?? 0,
-    page: body.page ?? 1,
-    pageSize: body.pageSize ?? 0,
-    pages: body.pages ?? 0,
-  }
+    if (response.status === 401 && retry && !path.startsWith('/auth/')) {
+      if (await refreshAccessToken()) return listPage(path, init, false)
+      clearSession()
+      if (typeof window !== 'undefined' && !window.location.pathname.startsWith('/login')) {
+        window.location.assign('/login')
+      }
+    }
+    const body = (await response.json().catch(() => null)) as ListEnvelope<T> | null
+    if (!response.ok || !body?.success) {
+      throw new Error(body?.error || 'Something went wrong. Please try again.')
+    }
+    return {
+      data: body.data ?? [],
+      total: body.total ?? 0,
+      page: body.page ?? 1,
+      pageSize: body.pageSize ?? 0,
+      pages: body.pages ?? 0,
+    }
+  })
+}
+
+async function paginatedRequest<T>(
+  path: string,
+  init?: RequestInit,
+  retry = true,
+): Promise<{ data: T[]; total: number; page: number; pageSize: number; pages: number }> {
+  const token = getAccessToken()
+  return dedupeGet(`pag:${token ? token.slice(-12) : 'anon'}:${path}`, init, async () => {
+    let response: Response
+    try {
+      response = await fetch(`${API_BASE}${path}`, {
+        ...init,
+        headers: {
+          ...(init?.body instanceof FormData ? {} : { 'Content-Type': 'application/json' }),
+          ...(token ? { Authorization: `Bearer ${token}` } : {}),
+          ...init?.headers,
+        },
+      })
+    } catch {
+      throw new Error('Unable to connect to the server. Please check your connection and try again.')
+    }
+    if (response.status === 401 && retry && !path.startsWith('/auth/')) {
+      if (await refreshAccessToken()) return paginatedRequest(path, init, false)
+      clearSession()
+      if (typeof window !== 'undefined') {
+        if (window.location.pathname.startsWith('/admin')) {
+          if (!window.location.pathname.startsWith('/admin/login')) window.location.assign('/admin/login')
+        } else if (!window.location.pathname.startsWith('/login')) {
+          window.location.assign('/login')
+        }
+      }
+    }
+    const body = (await response.json().catch(() => null)) as ListEnvelope<T> | null
+    if (!response.ok || !body?.success) {
+      throw new Error(body?.error || 'Something went wrong. Please try again.')
+    }
+    return {
+      data: body.data ?? [],
+      total: body.total ?? 0,
+      page: body.page ?? 1,
+      pageSize: body.pageSize ?? 25,
+      pages: body.pages ?? 1,
+    }
+  })
 }
 
 async function publicRequest<T>(path: string, init?: RequestInit): Promise<T> {
@@ -878,7 +968,23 @@ function calendarYearRange(targetYear?: number) {
 
 export const api = {
   auth: {
-    config: () => publicRequest<AuthConfig>('/auth/config'),
+    config: (force = false) => {
+      const now = Date.now()
+      if (!force && authConfigCache && now < authConfigCache.expiresAt) {
+        return Promise.resolve(authConfigCache.data)
+      }
+      if (!force && authConfigInflight) return authConfigInflight
+      const promise = publicRequest<AuthConfig>('/auth/config')
+        .then((data) => {
+          authConfigCache = { data, expiresAt: Date.now() + AUTH_CONFIG_TTL_MS }
+          return data
+        })
+        .finally(() => {
+          if (authConfigInflight === promise) authConfigInflight = null
+        })
+      authConfigInflight = promise
+      return promise
+    },
     signup: (data: {
       name: string
       email: string
@@ -893,7 +999,7 @@ export const api = {
       captchaToken?: string
     }) =>
       request<AuthSession>('/auth/signup', { method: 'POST', body: JSON.stringify(data) }),
-    login: (data: { email: string; password: string; captchaToken?: string }) =>
+    login: (data: { email: string; password: string; portal?: 'user' | 'admin'; captchaToken?: string }) =>
       request<AuthSession>('/auth/login', { method: 'POST', body: JSON.stringify(data) }),
     me: () => request<SessionUser>('/auth/me'),
     updateProfile: (data: { name?: string; workspaceName?: string; currentPassword?: string; newPassword?: string }) =>
@@ -925,6 +1031,7 @@ export const api = {
       body.append('file', file)
       return request<WorkspaceSettings>('/workspace/logo', { method: 'POST', body })
     },
+    sesQuota: () => request<WorkspaceSesQuota>('/workspace/ses-quota'),
   },
 
   dashboard: {
@@ -1480,4 +1587,157 @@ export const api = {
         })}`,
       ),
   },
+
+  admin: {
+    overview: () => request<AdminOverview>('/admin/overview'),
+    health: () => request<AdminHealth>('/admin/health'),
+    users: (params?: { q?: string; role?: string; isActive?: boolean; page?: number; pageSize?: number }) => {
+      const qs = new URLSearchParams()
+      if (params?.q) qs.set('q', params.q)
+      if (params?.role) qs.set('role', params.role)
+      if (typeof params?.isActive === 'boolean') qs.set('isActive', String(params.isActive))
+      if (params?.page) qs.set('page', String(params.page))
+      if (params?.pageSize) qs.set('pageSize', String(params.pageSize))
+      const qStr = qs.toString()
+      return paginatedRequest<AdminUser>(`/admin/users${qStr ? `?${qStr}` : ''}`)
+    },
+    updateUser: (id: string, data: { name?: string; isActive?: boolean; role?: 'user' | 'super_admin'; newPassword?: string }) =>
+      request<AdminUser>(`/admin/users/${id}`, { method: 'PATCH', body: JSON.stringify(data) }),
+    deleteUser: (id: string) =>
+      request<{ ok: boolean }>(`/admin/users/${id}`, { method: 'DELETE' }),
+    workspaces: (params?: { q?: string; page?: number; pageSize?: number }) => {
+      const qs = new URLSearchParams()
+      if (params?.q) qs.set('q', params.q)
+      if (params?.page) qs.set('page', String(params.page))
+      if (params?.pageSize) qs.set('pageSize', String(params.pageSize))
+      const qStr = qs.toString()
+      return paginatedRequest<AdminWorkspace>(`/admin/workspaces${qStr ? `?${qStr}` : ''}`)
+    },
+    updateWorkspace: (id: string, data: { isSuspended?: boolean; dailySendLimit?: number }) =>
+      request<AdminWorkspace>(`/admin/workspaces/${id}`, { method: 'PATCH', body: JSON.stringify(data) }),
+    messages: (params?: { q?: string; status?: string; page?: number; pageSize?: number }) => {
+      const qs = new URLSearchParams()
+      if (params?.q) qs.set('q', params.q)
+      if (params?.status) qs.set('status', params.status)
+      if (params?.page) qs.set('page', String(params.page))
+      if (params?.pageSize) qs.set('pageSize', String(params.pageSize))
+      const qStr = qs.toString()
+      return paginatedRequest<AdminMessage>(`/admin/messages${qStr ? `?${qStr}` : ''}`)
+    },
+    settings: () => request<AdminPlatformSettings>('/admin/settings'),
+    updateSettings: (data: { signupEnabled?: boolean; maintenanceMode?: boolean; defaultDailySendLimit?: number; announcement?: string }) =>
+      request<AdminPlatformSettings>('/admin/settings', { method: 'PATCH', body: JSON.stringify(data) }).then((res) => {
+        authConfigCache = null
+        return res
+      }),
+    auditLogs: (params?: { action?: string; page?: number; pageSize?: number }) => {
+      const qs = new URLSearchParams()
+      if (params?.action) qs.set('action', params.action)
+      if (params?.page) qs.set('page', String(params.page))
+      if (params?.pageSize) qs.set('pageSize', String(params.pageSize))
+      const qStr = qs.toString()
+      return paginatedRequest<AdminAuditLog>(`/admin/audit-logs${qStr ? `?${qStr}` : ''}`)
+    },
+  },
+}
+
+export type AdminOverview = {
+  totalUsers: number
+  activeUsers: number
+  totalWorkspaces: number
+  suspendedWorkspaces: number
+  awsConfiguredWorkspaces: number
+  totalContacts: number
+  totalCampaigns: number
+  activeAutomations: number
+  emailsSent: number
+  emailsDelivered: number
+  emailsOpened: number
+  emailsClicked: number
+  emailsBounced: number
+  emailsComplained: number
+  deliveryRate: number
+  openRate: number
+  bounceRate: number
+}
+
+export type AdminHealth = {
+  databaseOk: boolean
+  environment: string
+  taskBackend: string
+  schedulerEnabled: boolean
+  sqsWorkerEnabled: boolean
+  emailProvider: string
+  totalAuditLogs: number
+  failedMessages24h: number
+}
+
+export type AdminUser = {
+  id: string
+  email: string
+  name: string
+  role: 'user' | 'super_admin'
+  isActive: boolean
+  workspaceId: string
+  workspaceName: string
+  workspaceSuspended: boolean
+  awsConfigured: boolean
+  lastLoginAt: string | null
+  createdAt: string
+}
+
+export type AdminWorkspace = {
+  id: string
+  name: string
+  ownerEmail: string | null
+  ownerName: string | null
+  timezone: string
+  fromEmail: string | null
+  awsRegion: string
+  awsConfigured: boolean
+  isSuspended: boolean
+  dailySendLimit: number
+  contactsCount: number
+  campaignsCount: number
+  automationsCount: number
+  emailsSent: number
+  createdAt: string
+}
+
+export type AdminMessage = {
+  id: string
+  workspaceId: string
+  workspaceName: string
+  campaignId: string | null
+  automationId: string | null
+  toEmail: string
+  subject: string
+  status: string
+  bounceType: string | null
+  error: string | null
+  sentAt: string | null
+  openedAt: string | null
+  clickedAt: string | null
+  bouncedAt: string | null
+  complainedAt: string | null
+  createdAt: string
+}
+
+export type AdminPlatformSettings = {
+  signupEnabled: boolean
+  maintenanceMode: boolean
+  defaultDailySendLimit: number
+  announcement: string
+}
+
+export type AdminAuditLog = {
+  id: string
+  adminUserId: string | null
+  adminEmail: string | null
+  action: string
+  targetType: string
+  targetId: string | null
+  details: Record<string, unknown>
+  ipAddress?: string | null
+  createdAt: string
 }

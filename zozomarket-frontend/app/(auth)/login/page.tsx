@@ -20,7 +20,9 @@ export default function LoginPage() {
   const [formError, setFormError] = useState('')
   const [pending, setPending] = useState(false)
   const [configLoaded, setConfigLoaded] = useState(false)
-  const [signupEnabled, setSignupEnabled] = useState(envSignupEnabled)
+  const [signupEnabled, setSignupEnabled] = useState(false)
+  const [maintenanceMode, setMaintenanceMode] = useState(false)
+  const [announcement, setAnnouncement] = useState('')
   const [recaptchaSiteKey, setRecaptchaSiteKey] = useState(envRecaptchaKey)
   const [recaptchaVersion, setRecaptchaVersion] = useState<RecaptchaVersion>('v2')
   const [recaptchaRequired, setRecaptchaRequired] = useState(Boolean(envRecaptchaKey))
@@ -29,11 +31,15 @@ export default function LoginPage() {
 
   const applyConfig = (cfg: {
     signupEnabled: boolean
+    maintenanceMode?: boolean
+    announcement?: string
     recaptchaEnabled: boolean
     recaptchaVersion?: RecaptchaVersion
     recaptchaSiteKey: string | null
   }) => {
-    setSignupEnabled(cfg.signupEnabled || envSignupEnabled)
+    setSignupEnabled(Boolean(cfg.signupEnabled))
+    setMaintenanceMode(Boolean(cfg.maintenanceMode))
+    setAnnouncement((cfg.announcement || '').trim())
     const key = cfg.recaptchaSiteKey || envRecaptchaKey
     const version: RecaptchaVersion = cfg.recaptchaVersion === 'v3' ? 'v3' : 'v2'
     const required = cfg.recaptchaEnabled && Boolean(key)
@@ -57,13 +63,36 @@ export default function LoginPage() {
       })
   }, [router])
 
+  const accessDisabled = configLoaded && !signupEnabled && !maintenanceMode
+  const blocked = maintenanceMode || accessDisabled
+
   return (
     <AuthScreen
       title="Sign in"
       description="Use your email and password to sign in to your workspace."
       error={formError}
-      footer={signupEnabled ? <>New here? <AuthLink href="/signup">Create an account</AuthLink></> : undefined}
+      footer={
+        signupEnabled && !maintenanceMode ? (
+          <>New here? <AuthLink href="/signup">Create an account</AuthLink></>
+        ) : undefined
+      }
     >
+      {maintenanceMode && (
+        <div className="mb-4 rounded-lg border border-amber-500/35 bg-amber-500/10 px-3.5 py-3 text-xs leading-relaxed text-amber-700 dark:text-amber-300">
+          <p className="font-semibold">Scheduled Maintenance</p>
+          <p className="mt-0.5">
+            {announcement || 'Sign-in is temporarily paused while maintenance is in progress.'}
+          </p>
+        </div>
+      )}
+      {accessDisabled && (
+        <div className="mb-4 rounded-lg border border-destructive/35 bg-destructive/10 px-3.5 py-3 text-xs leading-relaxed text-destructive">
+          <p className="font-semibold">Sign-in &amp; Account Creation Disabled</p>
+          <p className="mt-0.5">
+            You cannot sign in or create a new account right now. Please try again later or contact your administrator.
+          </p>
+        </div>
+      )}
       <form
         className="flex flex-col gap-4"
         onSubmit={async (event) => {
@@ -102,6 +131,7 @@ export default function LoginPage() {
             const session = await api.auth.login({
               email: email.trim(),
               password,
+              portal: 'user',
               ...(tokenToSend ? { captchaToken: tokenToSend } : {}),
             })
             saveSession(session)
@@ -178,10 +208,19 @@ export default function LoginPage() {
           disabled={
             pending ||
             !configLoaded ||
+            blocked ||
             (recaptchaRequired && recaptchaVersion === 'v2' && !captchaToken)
           }
         >
-          {pending ? 'Signing in…' : !configLoaded ? 'Checking security…' : 'Sign in'}
+          {maintenanceMode
+            ? 'Maintenance in progress'
+            : accessDisabled
+              ? 'Sign-in is currently disabled'
+              : pending
+                ? 'Signing in…'
+                : !configLoaded
+                  ? 'Checking security…'
+                  : 'Sign in'}
         </Button>
       </form>
     </AuthScreen>

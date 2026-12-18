@@ -360,3 +360,28 @@ async def test_list_campaigns_search_subject_and_date(client):
     future = (dt.date.today() + dt.timedelta(days=1)).isoformat()
     later = (await client.get(BASE, params={"from": future})).json()
     assert later["total"] == 0
+
+
+async def test_campaign_dispatch_unexpected_crash_marks_failed(client, session, monkeypatch):
+    from app.models.campaign import CampaignStatus
+    from app.services import campaign_service
+
+    await make_contact(client, "crash-test@example.com", name="Crash Test")
+    campaign = await make_campaign(client, name="Crash Recovery")
+    cid = campaign["id"]
+
+    db_camp = await session.get(Campaign, cid)
+    assert db_camp is not None
+    db_camp.status = CampaignStatus.SENDING
+    await session.commit()
+
+    async def boom(*args, **kwargs):
+        raise RuntimeError("simulated worker boom")
+
+    monkeypatch.setattr(campaign_service, "campaign_recipients_query", boom)
+    await campaign_service.run_dispatch(session, cid)
+
+    await session.refresh(db_camp)
+    assert db_camp.status == CampaignStatus.FAILED
+    assert db_camp.failure_reason is not None
+    assert "simulated worker boom" in db_camp.failure_reason

@@ -2,6 +2,7 @@ export type SessionUser = {
   id: string
   email: string
   name: string
+  role?: 'user' | 'super_admin'
   avatarUrl?: string | null
   workspaceId: string
   workspaceName: string

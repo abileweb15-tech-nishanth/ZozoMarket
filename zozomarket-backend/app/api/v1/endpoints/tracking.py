@@ -86,10 +86,10 @@ def _render_unsubscribe_html(brand_name: str, *, already_unsubscribed: bool = Fa
     )
 
     if already_unsubscribed:
-        heading = "You’re already unsubscribed"
+        heading = "You\u2019re already unsubscribed"
         body = (
             f"You are already unsubscribed from <strong>{brand_label}</strong>. "
-            "You won’t receive further marketing emails from this sender."
+            "You won\u2019t receive further marketing emails from this sender."
         )
         icon_cls = "icon icon-done"
         icon_svg = (
@@ -102,7 +102,7 @@ def _render_unsubscribe_html(brand_name: str, *, already_unsubscribed: bool = Fa
         heading = f"Unsubscribe from {brand_label}?"
         body = (
             f"Click the button below to stop receiving marketing emails and newsletters from "
-            f"<strong>{brand_label}</strong>. You can close this window if you’d like to stay subscribed."
+            f"<strong>{brand_label}</strong>. You can close this window if you\u2019d like to stay subscribed."
         )
         icon_cls = "icon"
         icon_svg = (
@@ -141,7 +141,7 @@ def _render_unsubscribe_html(brand_name: str, *, already_unsubscribed: bool = Fa
           var ico = document.getElementById('ico');
           ico.className = 'icon icon-done';
           ico.innerHTML = '<svg viewBox="0 0 24 24" width="24" height="24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M20 6 9 17l-5-5"/></svg>';
-          document.getElementById('h').textContent = 'You’ve been unsubscribed';
+          document.getElementById('h').textContent = 'You\u2019ve been unsubscribed';
           document.getElementById('p').innerHTML = {js_done_body};
           var actions = document.getElementById('actions');
           if (actions) actions.remove();

@@ -1,10 +1,12 @@
 """A person who can sign in, and the one workspace that owns their data."""
 
-from sqlalchemy import Boolean, ForeignKey, String, Text
+from datetime import datetime
+
+from sqlalchemy import Boolean, ForeignKey, Integer, String, Text
 from sqlalchemy.orm import Mapped, mapped_column, relationship
 
 from app.core.database import Base
-from app.models.base import TimestampMixin, UUIDMixin
+from app.models.base import TimestampMixin, UTCDateTime, UUIDMixin
 
 
 class Workspace(UUIDMixin, TimestampMixin, Base):
@@ -30,6 +32,8 @@ class Workspace(UUIDMixin, TimestampMixin, Base):
     sqs_queue_url: Mapped[str | None] = mapped_column(String(1000), nullable=True)
     s3_bucket_name: Mapped[str | None] = mapped_column(String(255), nullable=True)
     aws_s3_media_enabled: Mapped[bool] = mapped_column(Boolean, default=True, nullable=False)
+    is_suspended: Mapped[bool] = mapped_column(Boolean, default=False, nullable=False)
+    daily_send_limit: Mapped[int | None] = mapped_column(Integer, nullable=True)
     owner_id: Mapped[str | None] = mapped_column(
         ForeignKey(
             "users.id",
@@ -47,6 +51,9 @@ class User(UUIDMixin, TimestampMixin, Base):
     name: Mapped[str] = mapped_column(String(200), nullable=False)
     password_hash: Mapped[str] = mapped_column(String(255), nullable=False)
     avatar_url: Mapped[str | None] = mapped_column(String(1000), nullable=True)
+    role: Mapped[str] = mapped_column(String(32), default="user", index=True, nullable=False)
+    is_active: Mapped[bool] = mapped_column(Boolean, default=True, nullable=False)
+    last_login_at: Mapped[datetime | None] = mapped_column(UTCDateTime(), nullable=True)
     workspace_id: Mapped[str] = mapped_column(
         ForeignKey("workspaces.id", ondelete="CASCADE"), index=True, nullable=False
     )

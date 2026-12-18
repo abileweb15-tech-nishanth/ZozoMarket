@@ -382,8 +382,8 @@ def _padding_css(block: Mapping[str, Any], fallback: int) -> str:
     t = _px(pt, fallback, 0, 200)
     r = _px(pr, fallback, 0, 200)
     b = _px(pb, fallback, 0, 200)
-    l = _px(pl, fallback, 0, 200)
-    return f"{t}px {r}px {b}px {l}px"
+    left = _px(pl, fallback, 0, 200)
+    return f"{t}px {r}px {b}px {left}px"
 
 
 def _container_border_css(block: Mapping[str, Any]) -> str:
@@ -754,9 +754,9 @@ def _block_html(
     if kind == "button":
         bw = _px(_get(block, "border_width", "borderWidth"), 0, 0, 12)
         raw_btn_bg = _color(block.get("bg"), "") if block.get("bg") else ""
-        if bw > 0 and raw_btn_bg:
-            btn_bg = raw_btn_bg
-        elif raw_btn_bg and raw_btn_bg.lower() not in {"#fff", "#ffffff", "transparent"}:
+        if (bw > 0 and raw_btn_bg) or (
+            raw_btn_bg and raw_btn_bg.lower() not in {"#fff", "#ffffff", "transparent"}
+        ):
             btn_bg = raw_btn_bg
         else:
             btn_bg = str(style.get("button_bg") or link_color)

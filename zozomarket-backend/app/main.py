@@ -18,6 +18,7 @@ from app.core.config import settings
 from app.core.exceptions import error_response, register_exception_handlers
 from app.core.logging import configure_logging
 from app.core.tenancy import install_tenant_filter
+from app.services import auth_service
 from app.services.aws_credentials import load_aws_credentials
 from app.services.media_service import resolve_writable_media_root
 from app.workers.scheduler import Scheduler
@@ -53,13 +54,37 @@ async def _ensure_workspace_aws_columns() -> None:
         "ALTER TABLE email_stats_daily ADD COLUMN complaints INTEGER NOT NULL DEFAULT 0",
         "ALTER TABLE email_messages ADD COLUMN complained_at TIMESTAMP",
         "ALTER TABLE email_messages ADD COLUMN automation_node_id VARCHAR(64)",
+        "ALTER TABLE users ADD COLUMN role VARCHAR(32) NOT NULL DEFAULT 'user'",
+        "ALTER TABLE users ADD COLUMN is_active BOOLEAN NOT NULL DEFAULT TRUE",
+        "ALTER TABLE users ADD COLUMN last_login_at TIMESTAMP",
+        "ALTER TABLE workspaces ADD COLUMN is_suspended BOOLEAN NOT NULL DEFAULT FALSE",
+        "ALTER TABLE workspaces ADD COLUMN daily_send_limit INTEGER",
+        "ALTER TABLE platform_settings ADD COLUMN key VARCHAR(64) NOT NULL DEFAULT 'default'",
+        "ALTER TABLE platform_settings ADD COLUMN maintenance_mode BOOLEAN NOT NULL DEFAULT FALSE",
+        "ALTER TABLE platform_settings ADD COLUMN default_daily_send_limit INTEGER",
+        "ALTER TABLE platform_settings ADD COLUMN announcement TEXT NOT NULL DEFAULT ''",
     ]
     for sql in statements:
         try:
             async with database.engine.begin() as conn:
                 await conn.execute(text(sql))
-        except Exception:
-            pass
+        except Exception as exc:
+            logger.debug("Skipping column ensure (%s): %s", sql[:48], exc)
+    try:
+        from app.models.admin import AdminAuditLog, PlatformSetting
+
+        async with database.engine.begin() as conn:
+            await conn.run_sync(
+                lambda sync_conn: database.Base.metadata.create_all(
+                    sync_conn,
+                    tables=[
+                        AdminAuditLog.__table__,
+                        PlatformSetting.__table__,
+                    ],
+                )
+            )
+    except Exception:
+        logger.warning("Could not ensure admin tables on startup", exc_info=True)
 
 
 @asynccontextmanager
@@ -71,9 +96,10 @@ async def lifespan(app: FastAPI) -> AsyncIterator[None]:
 
     try:
         async with database.SessionLocal() as session:
+            await auth_service.ensure_super_admin(session)
             await load_aws_credentials(session)
     except Exception:
-        logger.warning("Could not preload AWS credentials on startup", exc_info=True)
+        logger.warning("Could not preload Super Admin / AWS credentials on startup", exc_info=True)
 
     scheduler = Scheduler()
     if settings.SCHEDULER_ENABLED and settings.TASK_BACKEND == "inline":
@@ -137,7 +163,10 @@ def create_app() -> FastAPI:
         response.headers.setdefault(
             "Permissions-Policy", "geolocation=(), microphone=(), camera=()"
         )
-        if request.url.path.startswith(("/static/social-icons/", "/static/template-assets/")):
+        media_prefix = f"{settings.MEDIA_URL_PATH.rstrip('/')}/"
+        if request.url.path.startswith(
+            ("/static/social-icons/", "/static/template-assets/", media_prefix)
+        ):
             response.headers.setdefault("Cache-Control", "public, max-age=31536000, immutable")
         if not request.url.path.startswith(f"{settings.API_V1_PREFIX}/t/"):
             logger.info(

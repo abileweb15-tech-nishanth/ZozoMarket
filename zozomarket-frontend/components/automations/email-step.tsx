@@ -14,6 +14,9 @@ import { cn } from '@/lib/utils'
 type Config = Record<string, unknown>
 
 const MODES = ['Template', 'Write HTML'] as const
+const savedThumbCache = new Map<string, string>()
+const starterThumbCache = new Map<string, string>()
+const THUMB_CONCURRENCY = 3
 
 export function EmailStepSettings({ automationId, node, templates, workspace, onConfig, onTemplateCreated, saveDraft }: {
   automationId: string
@@ -45,19 +48,72 @@ export function EmailStepSettings({ automationId, node, templates, workspace, on
 
   useEffect(() => {
     let active = true
-    templates.forEach((template) => {
-      if (thumbs[template.id]) return
-      api.templates.previewHtml(template.id)
-        .then((html) => { if (active) setThumbs((current) => ({ ...current, [template.id]: html })) })
-        .catch(() => undefined)
-    })
-    starterLayouts.forEach((layout) => {
-      const key = `starter-${layout.key}`
-      if (thumbs[key]) return
-      api.templates.render({ design: layout.design(workspace ?? undefined), preheader: layout.preheader })
-        .then((rendered) => { if (active) setThumbs((current) => ({ ...current, [key]: rendered.html })) })
-        .catch(() => undefined)
-    })
+
+    // Seed immediately from module-level cache so reopening the drawer fires 0 redundant renders
+    const brandSig = workspace
+      ? `${workspace.id}:${workspace.brandColor}:${workspace.font}:${workspace.logoUrl ?? ''}`
+      : ''
+    const cachedBatch: Record<string, string> = {}
+    for (const template of templates) {
+      const hit = savedThumbCache.get(template.id)
+      if (hit) cachedBatch[template.id] = hit
+    }
+    if (brandSig) {
+      for (const layout of starterLayouts) {
+        const hit = starterThumbCache.get(`${brandSig}:${layout.key}`)
+        if (hit) cachedBatch[`starter-${layout.key}`] = hit
+      }
+    }
+    if (Object.keys(cachedBatch).length > 0) {
+      setThumbs((current) => ({ ...cachedBatch, ...current }))
+    }
+
+    const queue: Array<() => Promise<void>> = []
+    for (const template of templates) {
+      if (savedThumbCache.has(template.id)) continue
+      queue.push(async () => {
+        try {
+          const html = await api.templates.previewHtml(template.id)
+          savedThumbCache.set(template.id, html)
+          if (active) setThumbs((current) => ({ ...current, [template.id]: html }))
+        } catch {
+          // ignore preview errors
+        }
+      })
+    }
+
+    // Wait until workspace branding is loaded before rendering starter layouts (avoids double burst)
+    if (workspace) {
+      for (const layout of starterLayouts) {
+        const cacheKey = `${brandSig}:${layout.key}`
+        if (starterThumbCache.has(cacheKey)) continue
+        const thumbKey = `starter-${layout.key}`
+        queue.push(async () => {
+          try {
+            const rendered = await api.templates.render({
+              design: layout.design(workspace),
+              preheader: layout.preheader,
+            })
+            starterThumbCache.set(cacheKey, rendered.html)
+            if (active) setThumbs((current) => ({ ...current, [thumbKey]: rendered.html }))
+          } catch {
+            // ignore render errors
+          }
+        })
+      }
+    }
+
+    if (queue.length > 0) {
+      let cursor = 0
+      const workers = Array.from({ length: Math.min(THUMB_CONCURRENCY, queue.length) }, async () => {
+        while (active && cursor < queue.length) {
+          const job = queue[cursor++]
+          if (job) await job()
+        }
+      })
+      void Promise.all(workers)
+    }
+
     return () => { active = false }
   }, [templates, workspace])
 

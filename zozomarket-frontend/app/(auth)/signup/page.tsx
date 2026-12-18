@@ -65,7 +65,10 @@ export default function SignupPage() {
   const [errors, setErrors] = useState<Fields>({})
   const [formError, setFormError] = useState('')
   const [pending, setPending] = useState(false)
-  const [signupAllowed, setSignupAllowed] = useState(envSignupEnabled)
+  const [configLoaded, setConfigLoaded] = useState(false)
+  const [signupAllowed, setSignupAllowed] = useState(false)
+  const [maintenanceMode, setMaintenanceMode] = useState(false)
+  const [announcement, setAnnouncement] = useState('')
   const [recaptchaSiteKey, setRecaptchaSiteKey] = useState(envRecaptchaKey)
   const [recaptchaVersion, setRecaptchaVersion] = useState<RecaptchaVersion>('v2')
   const [recaptchaRequired, setRecaptchaRequired] = useState(Boolean(envRecaptchaKey))
@@ -80,16 +83,20 @@ export default function SignupPage() {
     api.auth
       .config()
       .then((cfg) => {
-        const allowed = cfg.signupEnabled || envSignupEnabled
+        const maint = Boolean(cfg.maintenanceMode)
+        const allowed = Boolean(cfg.signupEnabled) && !maint
+        setMaintenanceMode(maint)
+        setAnnouncement((cfg.announcement || '').trim())
         setSignupAllowed(allowed)
+        setConfigLoaded(true)
         const key = cfg.recaptchaSiteKey || envRecaptchaKey
         setRecaptchaSiteKey(key)
         setRecaptchaVersion(cfg.recaptchaVersion === 'v3' ? 'v3' : 'v2')
         setRecaptchaRequired(cfg.recaptchaEnabled && Boolean(key))
-        if (!allowed) router.replace('/login')
       })
       .catch(() => {
-        if (!envSignupEnabled) router.replace('/login')
+        setSignupAllowed(envSignupEnabled)
+        setConfigLoaded(true)
       })
   }, [router])
 
@@ -165,7 +172,33 @@ export default function SignupPage() {
     }
   }
 
-  if (!signupAllowed) return null
+  if (!configLoaded) return null
+
+  if (!signupAllowed) {
+    return (
+      <AuthScreen
+        title="Create your account"
+        description="Account registration is currently unavailable."
+        footer={<>Already have an account? <AuthLink href="/login">Sign in</AuthLink></>}
+      >
+        {maintenanceMode ? (
+          <div className="rounded-lg border border-amber-500/35 bg-amber-500/10 px-4 py-3.5 text-xs leading-relaxed text-amber-700 dark:text-amber-300">
+            <p className="font-semibold">Scheduled Maintenance</p>
+            <p className="mt-1">
+              {announcement || 'Sign-in and creating new accounts are temporarily paused while maintenance is in progress.'}
+            </p>
+          </div>
+        ) : (
+          <div className="rounded-lg border border-destructive/35 bg-destructive/10 px-4 py-3.5 text-xs leading-relaxed text-destructive">
+            <p className="font-semibold">Sign-in &amp; Account Creation Disabled</p>
+            <p className="mt-1">
+              You cannot sign in or create a new account right now. Please try again later or contact your administrator.
+            </p>
+          </div>
+        )}
+      </AuthScreen>
+    )
+  }
 
   return (
     <AuthScreen

@@ -1,6 +1,7 @@
 """Import every model so SQLAlchemy/Alembic see the full metadata."""
 
 from app.models.account import User, Workspace
+from app.models.admin import AdminAuditLog, PlatformSetting
 from app.models.automation import (
     Automation,
     AutomationEnrollment,
@@ -19,6 +20,7 @@ from app.models.segment import Segment
 from app.models.template import EmailTemplate
 
 __all__ = [
+    "AdminAuditLog",
     "Automation",
     "AutomationEnrollment",
     "AutomationStatus",
@@ -39,6 +41,7 @@ __all__ = [
     "MediaType",
     "MessageStatus",
     "NodeKind",
+    "PlatformSetting",
     "Segment",
     "SubscriptionStatus",
     "Tag",

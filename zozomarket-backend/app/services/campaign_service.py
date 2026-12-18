@@ -356,9 +356,11 @@ async def claim_due(session: AsyncSession, *, limit: int = 20) -> list[str]:
     due = list(
         await session.scalars(
             select(Campaign.id)
+            .join(Workspace, Workspace.id == Campaign.workspace_id)
             .where(
                 Campaign.status == CampaignStatus.SCHEDULED,
                 Campaign.scheduled_at <= now,
+                Workspace.is_suspended.is_(False),
             )
             .order_by(Campaign.scheduled_at)
             .limit(limit)
@@ -468,20 +470,21 @@ async def run_dispatch(session: AsyncSession, campaign_id: str) -> None:
 
 
 async def _run_dispatch_scoped(session: AsyncSession, campaign: Campaign) -> None:
-    logger.info("Dispatching campaign %s (%s)", campaign.id, campaign.name)
-    workspace = await session.get(Workspace, campaign.workspace_id)
-    identity = await sending_identity(session, campaign)
-    html = outbound_html(campaign, workspace)
-    sem = asyncio.Semaphore(SEND_CONCURRENCY)
-    already_sent = select(EmailMessage.contact_id).where(
-        EmailMessage.campaign_id == campaign.id,
-        EmailMessage.contact_id.is_not(None),
-        EmailMessage.status != MessageStatus.FAILED,
-    )
-    recipient_stmt = await campaign_recipients_query(
-        session, tags=campaign.audience_tags, segment_id=campaign.segment_id
-    )
+    campaign_id = campaign.id
+    logger.info("Dispatching campaign %s (%s)", campaign_id, campaign.name)
     try:
+        workspace = await session.get(Workspace, campaign.workspace_id)
+        identity = await sending_identity(session, campaign)
+        html = outbound_html(campaign, workspace)
+        sem = asyncio.Semaphore(SEND_CONCURRENCY)
+        already_sent = select(EmailMessage.contact_id).where(
+            EmailMessage.campaign_id == campaign.id,
+            EmailMessage.contact_id.is_not(None),
+            EmailMessage.status != MessageStatus.FAILED,
+        )
+        recipient_stmt = await campaign_recipients_query(
+            session, tags=campaign.audience_tags, segment_id=campaign.segment_id
+        )
         last_id = ""
         while True:
             contacts = list(

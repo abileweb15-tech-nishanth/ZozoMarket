@@ -58,8 +58,10 @@ async def _fresh_db() -> AsyncIterator[None]:
 
 @pytest.fixture(autouse=True)
 def outbox() -> ConsoleSender:
+    from app.services.auth_service import invalidate_platform_config_cache
     from app.services.aws_credentials import set_aws_credentials_cache
 
+    invalidate_platform_config_cache()
     set_aws_credentials_cache(None)
     sender = get_sender()
     assert isinstance(sender, ConsoleSender)

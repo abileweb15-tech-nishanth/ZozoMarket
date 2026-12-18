@@ -6,7 +6,6 @@ import uuid
 from collections import deque
 from dataclasses import dataclass, field
 from email.utils import formataddr
-from functools import lru_cache
 from typing import Protocol
 from urllib.parse import quote
 

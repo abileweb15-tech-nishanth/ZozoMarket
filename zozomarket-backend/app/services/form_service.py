@@ -401,7 +401,8 @@ def render_landing_page(
     submitted: bool = False,
     error_msg: str | None = None,
 ) -> str:
-    esc = lambda v: html_lib.escape(str(v), quote=True)
+    def esc(v):
+        return html_lib.escape(str(v), quote=True)
     design = FormDesign.model_validate(form.design or {})
 
     field_htmls = []

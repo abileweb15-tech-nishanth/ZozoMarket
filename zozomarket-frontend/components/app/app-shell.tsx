@@ -1,6 +1,7 @@
 'use client'
 
 import React from 'react'
+import { AnnouncementBar } from '@/components/app/announcement-bar'
 import { AppSidebar } from '@/components/app/app-sidebar'
 import { AppHeader } from '@/components/app/app-header'
 import { ApprovalNotificationProvider } from '@/components/app/automation-approval-tray'
@@ -23,6 +24,7 @@ function AppShellContent({ children }: { children: React.ReactNode }) {
         </div>
       </aside>
       <div className="flex min-w-0 flex-1 flex-col transition-all duration-200 ease-in-out">
+        <AnnouncementBar />
         <AppHeader />
         <main className="flex-1 bg-muted/60 px-4 py-6 md:px-8 md:py-8">{children}</main>
       </div>

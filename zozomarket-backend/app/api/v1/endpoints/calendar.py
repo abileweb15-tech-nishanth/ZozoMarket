@@ -2,7 +2,7 @@ import datetime as dt
 from collections import defaultdict
 
 from fastapi import APIRouter, Query
-from sqlalchemy import select
+from sqlalchemy import and_, func, or_, select
 
 from app.api.deps import DbSession
 from app.core.exceptions import AppError
@@ -70,13 +70,33 @@ async def _automation_calendar_events(
     by_id = {a.id: a for a in automations}
     auto_ids = list(by_id.keys())
 
-    enrollments = list(
-        await db.scalars(
-            select(AutomationEnrollment).where(
-                AutomationEnrollment.automation_id.in_(auto_ids)
+    done_col = func.coalesce(AutomationEnrollment.completed_at, AutomationEnrollment.updated_at)
+    enrollments = (
+        await db.execute(
+            select(
+                AutomationEnrollment.automation_id,
+                AutomationEnrollment.status,
+                AutomationEnrollment.next_run_at,
+                AutomationEnrollment.completed_at,
+                AutomationEnrollment.updated_at,
+            ).where(
+                AutomationEnrollment.automation_id.in_(auto_ids),
+                or_(
+                    and_(
+                        AutomationEnrollment.status == EnrollmentStatus.ACTIVE,
+                        AutomationEnrollment.next_run_at.is_not(None),
+                        AutomationEnrollment.next_run_at >= start_dt,
+                        AutomationEnrollment.next_run_at <= end_dt,
+                    ),
+                    and_(
+                        AutomationEnrollment.status == EnrollmentStatus.COMPLETED,
+                        done_col >= start_dt,
+                        done_col <= end_dt,
+                    ),
+                ),
             )
         )
-    )
+    ).all()
 
     events: list[CalendarEvent] = []
     emitted_keys: set[tuple[str, dt.date, str]] = set()
@@ -86,18 +106,18 @@ async def _automation_calendar_events(
     scheduled_groups: dict[tuple[str, dt.date], list[dt.datetime]] = defaultdict(list)
     completed_groups: dict[tuple[str, dt.date], list[dt.datetime]] = defaultdict(list)
 
-    for enr in enrollments:
+    for enr_auto_id, enr_status, next_run_at, completed_at, updated_at in enrollments:
         if (
-            enr.status == EnrollmentStatus.ACTIVE
-            and enr.next_run_at is not None
-            and start_dt <= enr.next_run_at <= end_dt
+            enr_status == EnrollmentStatus.ACTIVE
+            and next_run_at is not None
+            and start_dt <= next_run_at <= end_dt
         ):
-            scheduled_groups[(enr.automation_id, enr.next_run_at.date())].append(enr.next_run_at)
-        if enr.status == EnrollmentStatus.COMPLETED:
-            done_at = enr.completed_at or enr.updated_at
+            scheduled_groups[(enr_auto_id, next_run_at.date())].append(next_run_at)
+        if enr_status == EnrollmentStatus.COMPLETED:
+            done_at = completed_at or updated_at
             if done_at is not None and start_dt <= done_at <= end_dt:
-                has_completed_enrollment.add(enr.automation_id)
-                completed_groups[(enr.automation_id, done_at.date())].append(done_at)
+                has_completed_enrollment.add(enr_auto_id)
+                completed_groups[(enr_auto_id, done_at.date())].append(done_at)
 
     for (aid, day), moments in scheduled_groups.items():
         auto = by_id[aid]

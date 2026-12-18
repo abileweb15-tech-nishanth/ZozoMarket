@@ -1,6 +1,7 @@
 'use client'
 
-import { useEffect, useState } from 'react'
+import { useCallback, useEffect, useState } from 'react'
+import { Gauge, RefreshCw } from 'lucide-react'
 import { toast } from 'sonner'
 import { Button } from '@/components/ui/button'
 import { Input } from '@/components/ui/input'
@@ -9,7 +10,7 @@ import { Switch } from '@/components/ui/switch'
 import { Textarea } from '@/components/ui/textarea'
 import { PageHeader, NativeSelect } from '@/components/app/shared'
 import { Skeleton } from '@/components/ui/skeleton'
-import { api, type WorkspaceSettings } from '@/lib/api'
+import { api, type WorkspaceSesQuota, type WorkspaceSettings } from '@/lib/api'
 import { loadUser, saveSession } from '@/lib/session'
 import { cn } from '@/lib/utils'
 
@@ -90,6 +91,20 @@ export default function SettingsPage() {
   const [awsSecretKey, setAwsSecretKey] = useState('')
   const [replacingAccessKey, setReplacingAccessKey] = useState(false)
   const [replacingSecretKey, setReplacingSecretKey] = useState(false)
+  const [sesQuota, setSesQuota] = useState<WorkspaceSesQuota | null>(null)
+  const [quotaLoading, setQuotaLoading] = useState(false)
+
+  const loadSesQuota = useCallback(async () => {
+    setQuotaLoading(true)
+    try {
+      const data = await api.workspace.sesQuota()
+      setSesQuota(data)
+    } catch {
+      setSesQuota(null)
+    } finally {
+      setQuotaLoading(false)
+    }
+  }, [])
 
   useEffect(() => {
     const params = new URLSearchParams(window.location.search)
@@ -103,9 +118,12 @@ export default function SettingsPage() {
   useEffect(() => {
     api.workspace
       .get()
-      .then(setWorkspace)
+      .then((ws) => {
+        setWorkspace(ws)
+        void loadSesQuota()
+      })
       .catch((err) => setError(err instanceof Error ? err.message : 'Could not load the workspace'))
-  }, [])
+  }, [loadSesQuota])
 
   const save = async (event: React.FormEvent) => {
     event.preventDefault()
@@ -133,6 +151,7 @@ export default function SettingsPage() {
         setAwsSecretKey('')
         setReplacingAccessKey(false)
         setReplacingSecretKey(false)
+        void loadSesQuota()
         if (saved.awsProvisioningWarnings && saved.awsProvisioningWarnings.length > 0) {
           toast.warning(
             saved.awsProvisioningWarnings.length === 1
@@ -479,6 +498,46 @@ export default function SettingsPage() {
                       />
                     </div>
                   </div>
+
+                  {/* Compact AWS SES Daily Sending Limit readout */}
+                  <div className="flex flex-wrap items-center justify-between gap-3 rounded-lg border border-border bg-muted/20 p-4">
+                    <div className="flex items-center gap-3">
+                      <div className="flex size-9 items-center justify-center rounded-lg bg-primary/10 text-primary">
+                        <Gauge className="size-4" />
+                      </div>
+                      <div>
+                        <p className="text-sm font-medium text-foreground">AWS SES Daily Sending Limit</p>
+                        {quotaLoading && !sesQuota ? (
+                          <p className="text-xs text-muted-foreground">Checking Amazon SES quota…</p>
+                        ) : sesQuota?.available ? (
+                          <p className="text-xs text-muted-foreground">
+                            <span className="font-semibold text-foreground tabular-nums">
+                              {sesQuota.max24HourSend.toLocaleString()}
+                            </span>{' '}
+                            emails / 24h ·{' '}
+                            <span className="tabular-nums">{sesQuota.remaining24Hours.toLocaleString()}</span> remaining ·{' '}
+                            <span className="tabular-nums">{sesQuota.maxSendRate}</span>/sec
+                          </p>
+                        ) : !isAwsConfigured ? (
+                          <p className="text-xs text-muted-foreground">
+                            Configure your AWS SES credentials to view your live daily sending limit.
+                          </p>
+                        ) : (
+                          <p className="text-xs text-amber-600 dark:text-amber-400">
+                            {sesQuota?.error || 'Unable to retrieve AWS SES quota right now.'}
+                          </p>
+                        )}
+                      </div>
+                    </div>
+                    <Button
+                      type="button"
+                      variant="outline"
+                      size="sm"
+                      onClick={() => setSection('AWS Settings')}
+                    >
+                      {isAwsConfigured ? 'View AWS Quota' : 'Configure AWS'}
+                    </Button>
+                  </div>
                 </div>
               </div>
             )}
@@ -513,6 +572,115 @@ export default function SettingsPage() {
                       <span className="ml-0.5 text-amber-500">•</span>
                     </div>
                   </div>
+                </div>
+
+                {/* Live AWS SES Daily Sending Quota Card */}
+                <div className="rounded-xl border border-border bg-card p-6 shadow-2xs">
+                  <div className="mb-4 flex flex-wrap items-center justify-between gap-3 border-b border-border pb-3.5">
+                    <div className="flex items-center gap-2.5">
+                      <Gauge className="size-4 text-primary" />
+                      <div>
+                        <h3 className="text-sm font-semibold text-foreground">AWS SES Daily Sending Limit</h3>
+                        <p className="text-xs text-muted-foreground">
+                          Live 24-hour sending quota fetched directly from your configured Amazon SES account.
+                        </p>
+                      </div>
+                    </div>
+                    <div className="flex items-center gap-2">
+                      {sesQuota?.available && sesQuota.productionAccessEnabled !== null && (
+                        <span
+                          className={cn(
+                            'inline-flex items-center rounded-full px-2.5 py-0.5 text-xs font-medium',
+                            sesQuota.productionAccessEnabled
+                              ? 'bg-emerald-500/10 text-emerald-600 dark:text-emerald-400'
+                              : 'bg-amber-500/10 text-amber-600 dark:text-amber-400',
+                          )}
+                        >
+                          {sesQuota.productionAccessEnabled ? 'Production Access' : 'SES Sandbox'}
+                        </span>
+                      )}
+                      {isAwsConfigured && (
+                        <Button
+                          type="button"
+                          variant="outline"
+                          size="sm"
+                          disabled={quotaLoading}
+                          onClick={() => void loadSesQuota()}
+                          className="gap-1.5"
+                        >
+                          <RefreshCw className={cn('size-3.5', quotaLoading && 'animate-spin')} />
+                          Refresh
+                        </Button>
+                      )}
+                    </div>
+                  </div>
+
+                  {!isAwsConfigured ? (
+                    <p className="text-sm text-muted-foreground">
+                      Save your AWS Access Key ID and Secret Access Key below to automatically load your Amazon SES daily email limit.
+                    </p>
+                  ) : quotaLoading && !sesQuota ? (
+                    <div className="grid grid-cols-2 gap-4 sm:grid-cols-4">
+                      {Array.from({ length: 4 }).map((_, i) => (
+                        <Skeleton key={i} className="h-16 rounded-lg" />
+                      ))}
+                    </div>
+                  ) : sesQuota?.available ? (
+                    <div className="space-y-4">
+                      <div className="grid grid-cols-2 gap-4 sm:grid-cols-4">
+                        <div className="rounded-lg border border-border bg-muted/20 p-3">
+                          <p className="text-xs text-muted-foreground">Daily Limit (24h)</p>
+                          <p className="mt-1 text-lg font-semibold tabular-nums text-foreground">
+                            {sesQuota.max24HourSend.toLocaleString()}
+                          </p>
+                        </div>
+                        <div className="rounded-lg border border-border bg-muted/20 p-3">
+                          <p className="text-xs text-muted-foreground">Sent (Last 24h)</p>
+                          <p className="mt-1 text-lg font-semibold tabular-nums text-foreground">
+                            {sesQuota.sentLast24Hours.toLocaleString()}
+                          </p>
+                        </div>
+                        <div className="rounded-lg border border-border bg-muted/20 p-3">
+                          <p className="text-xs text-muted-foreground">Remaining (24h)</p>
+                          <p className="mt-1 text-lg font-semibold tabular-nums text-emerald-600 dark:text-emerald-400">
+                            {sesQuota.remaining24Hours.toLocaleString()}
+                          </p>
+                        </div>
+                        <div className="rounded-lg border border-border bg-muted/20 p-3">
+                          <p className="text-xs text-muted-foreground">Max Send Rate</p>
+                          <p className="mt-1 text-lg font-semibold tabular-nums text-foreground">
+                            {sesQuota.maxSendRate} <span className="text-xs font-normal text-muted-foreground">/ sec</span>
+                          </p>
+                        </div>
+                      </div>
+                      <div className="space-y-1.5">
+                        <div className="flex items-center justify-between text-xs text-muted-foreground">
+                          <span>24-hour quota usage ({sesQuota.region})</span>
+                          <span className="tabular-nums font-medium text-foreground">
+                            {sesQuota.max24HourSend > 0
+                              ? `${Math.min(100, Math.round((sesQuota.sentLast24Hours / sesQuota.max24HourSend) * 1000) / 10)}%`
+                              : '0%'}
+                          </span>
+                        </div>
+                        <div className="h-2 w-full overflow-hidden rounded-full bg-muted">
+                          <div
+                            className="h-full rounded-full bg-primary transition-all"
+                            style={{
+                              width: `${
+                                sesQuota.max24HourSend > 0
+                                  ? Math.min(100, (sesQuota.sentLast24Hours / sesQuota.max24HourSend) * 100)
+                                  : 0
+                              }%`,
+                            }}
+                          />
+                        </div>
+                      </div>
+                    </div>
+                  ) : (
+                    <div className="rounded-lg border border-amber-500/30 bg-amber-500/10 px-4 py-3 text-xs leading-relaxed text-amber-700 dark:text-amber-300">
+                      {sesQuota?.error || 'Could not retrieve your AWS SES daily sending quota. Click Refresh to try again.'}
+                    </div>
+                  )}
                 </div>
 
                 {/* Card 1: Sender Settings (like reference screenshot) */}

@@ -16,7 +16,7 @@ from app.schemas.campaign import (
 )
 from app.schemas.common import AffectedCount, ApiResponse, ListResponse, SuccessResponse
 from app.schemas.ses_analytics import SesAnalyticsResponse
-from app.services import analytics_service, campaign_service, contact_service, ses_analytics_service
+from app.services import analytics_service, campaign_service, ses_analytics_service
 from app.workers.jobs import enqueue_campaign_dispatch
 
 router = APIRouter(prefix="/campaigns", tags=["Campaigns"])

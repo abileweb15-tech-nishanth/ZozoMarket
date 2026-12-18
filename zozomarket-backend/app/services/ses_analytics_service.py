@@ -16,7 +16,6 @@ from botocore.exceptions import ClientError
 
 from app.core.config import settings
 from app.core.tenancy import current_workspace_id
-from app.services.aws_credentials import get_aws_credentials
 from app.schemas.ses_analytics import (
     SesAnalyticsResponse,
     SesCampaignBreakdown,
@@ -24,6 +23,7 @@ from app.schemas.ses_analytics import (
     SesRates,
     SesTimePoint,
 )
+from app.services.aws_credentials import get_aws_credentials
 
 logger = logging.getLogger(__name__)
 

@@ -1,11 +1,11 @@
 from typing import Any
 
 from fastapi import APIRouter, BackgroundTasks, Query, status
-from sqlalchemy import select
+from sqlalchemy import case, func, select
 
 from app.api.deps import DbSession, PageParams
 from app.models.automation import AutomationStatus, EnrollmentStatus
-from app.models.contact import Contact, SubscriptionStatus
+from app.models.contact import Contact
 from app.models.message import EmailMessage, MessageStatus
 from app.schemas.automation import (
     AutomationCreate,
@@ -45,25 +45,52 @@ async def list_automations(
     rates_by_id: dict[str, tuple[float | None, float | None]] = {}
     if items:
         ids = [a.id for a in items]
-        msgs = list(
-            await db.scalars(
-                select(EmailMessage).where(EmailMessage.automation_id.in_(ids))
+        agg_rows = (
+            await db.execute(
+                select(
+                    EmailMessage.automation_id,
+                    func.sum(
+                        case(
+                            (
+                                EmailMessage.status.not_in(
+                                    (MessageStatus.FAILED, MessageStatus.QUEUED)
+                                ),
+                                1,
+                            ),
+                            else_=0,
+                        )
+                    ).label("sent"),
+                    func.sum(
+                        case((EmailMessage.status == MessageStatus.BOUNCED, 1), else_=0)
+                    ).label("bounced"),
+                    func.sum(
+                        case(
+                            (
+                                EmailMessage.first_opened_at.is_not(None)
+                                & EmailMessage.is_bot_suspected.is_(False),
+                                1,
+                            ),
+                            else_=0,
+                        )
+                    ).label("opened"),
+                    func.sum(
+                        case((EmailMessage.first_clicked_at.is_not(None), 1), else_=0)
+                    ).label("clicked"),
+                )
+                .where(EmailMessage.automation_id.in_(ids))
+                .group_by(EmailMessage.automation_id)
             )
-        )
-        by_auto: dict[str, list[EmailMessage]] = {}
-        for m in msgs:
-            if m.automation_id:
-                by_auto.setdefault(m.automation_id, []).append(m)
-        for aid, rows in by_auto.items():
-            sent = sum(1 for m in rows if m.status not in (MessageStatus.FAILED, MessageStatus.QUEUED))
-            bounced = sum(1 for m in rows if m.status is MessageStatus.BOUNCED)
+        ).all()
+        for aid, sent_val, bounced_val, opened_val, clicked_val in agg_rows:
+            if not aid:
+                continue
+            sent = int(sent_val or 0)
+            bounced = int(bounced_val or 0)
             delivered = max(0, sent - bounced)
             if delivered > 0:
-                opened = sum(1 for m in rows if m.opened)
-                clicked = sum(1 for m in rows if m.clicked)
                 rates_by_id[aid] = (
-                    round(opened * 100 / delivered, 1),
-                    round(clicked * 100 / delivered, 1),
+                    round(int(opened_val or 0) * 100 / delivered, 1),
+                    round(int(clicked_val or 0) * 100 / delivered, 1),
                 )
     return page.response(
         [

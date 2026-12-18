@@ -119,12 +119,13 @@ def _read_jwt(token: str, expected_type: str) -> dict[str, Any] | None:
     return payload
 
 
-def create_access_token(user_id: str, workspace_id: str) -> str:
+def create_access_token(user_id: str, workspace_id: str, role: str = "user") -> str:
     now = int(time.time())
     return _jwt(
         {
             "sub": user_id,
             "wid": workspace_id,
+            "role": role,
             "typ": "access",
             "iat": now,
             "exp": now + settings.ACCESS_TOKEN_MINUTES * 60,

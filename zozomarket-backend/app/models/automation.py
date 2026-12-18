@@ -2,7 +2,7 @@ from datetime import datetime
 from enum import StrEnum
 from typing import Any
 
-from sqlalchemy import JSON, ForeignKey, Integer, String, UniqueConstraint
+from sqlalchemy import JSON, ForeignKey, Index, Integer, String, UniqueConstraint
 from sqlalchemy.orm import Mapped, mapped_column
 
 from app.core.database import Base
@@ -83,7 +83,11 @@ class Automation(UUIDMixin, WorkspaceMixin, TimestampMixin, Base):
 
 class AutomationEnrollment(UUIDMixin, WorkspaceMixin, TimestampMixin, Base):
     __tablename__ = "automation_enrollments"
-    __table_args__ = (UniqueConstraint("automation_id", "contact_id"),)
+    __table_args__ = (
+        UniqueConstraint("automation_id", "contact_id"),
+        Index("ix_automation_enrollments_status_next_run", "status", "next_run_at"),
+        Index("ix_automation_enrollments_ws_auto_status", "workspace_id", "automation_id", "status"),
+    )
 
     automation_id: Mapped[str] = mapped_column(
         ForeignKey("automations.id", ondelete="CASCADE"), index=True, nullable=False

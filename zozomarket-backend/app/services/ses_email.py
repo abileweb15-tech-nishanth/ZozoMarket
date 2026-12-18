@@ -81,7 +81,7 @@ def _extract_inline_media(
             return match.group(0)
 
         data, mime_type, filename = resolved
-        cid = f"zm-{hashlib.sha1(unescaped_url.encode('utf-8')).hexdigest()[:16]}"  # noqa: S324
+        cid = f"zm-{hashlib.sha256(unescaped_url.encode('utf-8')).hexdigest()[:16]}"
         if cid not in attachments_by_cid:
             attachments_by_cid[cid] = {
                 "RawContent": data,

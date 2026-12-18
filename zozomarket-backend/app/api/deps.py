@@ -8,11 +8,12 @@ from fastapi.security import HTTPAuthorizationCredentials, HTTPBearer
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.core.database import get_session
-from app.core.exceptions import UnauthorizedError
+from app.core.exceptions import ForbiddenError, ServiceUnavailableError, UnauthorizedError
 from app.core.security import read_access_token
 from app.core.tenancy import current_workspace_id
 from app.models.account import User
 from app.schemas.common import ListResponse
+from app.services import auth_service
 from app.services.aws_credentials import (
     is_workspace_credentials_loaded,
     load_aws_credentials,
@@ -38,6 +39,17 @@ async def require_user(
     user = await db.get(User, payload.get("sub"))
     if user is None or user.workspace_id != payload.get("wid"):
         raise UnauthorizedError("Access token is invalid or expired")
+    if not user.is_active:
+        raise ForbiddenError("Your account has been suspended", code="account_suspended")
+    if user.role != "super_admin":
+        _, maintenance_mode, announcement = await auth_service.get_platform_public_config(db)
+        if maintenance_mode:
+            msg = announcement or (
+                "The platform is currently undergoing scheduled maintenance. Please try again later."
+            )
+            raise ServiceUnavailableError(msg, code="maintenance_mode")
+    if user.workspace and user.workspace.is_suspended and user.role != "super_admin":
+        raise ForbiddenError("Your workspace has been suspended", code="workspace_suspended")
     token = current_workspace_id.set(user.workspace_id)
     try:
         if not is_workspace_credentials_loaded(user.workspace_id):
@@ -48,6 +60,31 @@ async def require_user(
 
 
 CurrentUser = Annotated[User, Depends(require_user)]
+
+
+async def require_super_admin(
+    db: DbSession,
+    bearer: HTTPAuthorizationCredentials | None = Security(_bearer),
+) -> AsyncIterator[User]:
+    """Require a Super Admin JWT without scoping ORM reads to a single tenant workspace."""
+    if bearer is None or bearer.scheme.lower() != "bearer":
+        raise UnauthorizedError("Missing access token")
+    payload = read_access_token(bearer.credentials)
+    if payload is None:
+        raise UnauthorizedError("Access token is invalid or expired")
+    user = await db.get(User, payload.get("sub"))
+    if user is None or not user.is_active:
+        raise UnauthorizedError("Access token is invalid or expired")
+    if user.role != "super_admin":
+        raise ForbiddenError("Super Admin access required", code="admin_required")
+    token = current_workspace_id.set(None)
+    try:
+        yield user
+    finally:
+        current_workspace_id.reset(token)
+
+
+SuperAdmin = Annotated[User, Depends(require_super_admin)]
 
 
 @dataclass(slots=True, frozen=True)

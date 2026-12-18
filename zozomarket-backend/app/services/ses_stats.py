@@ -116,7 +116,7 @@ def _query_daily_batch_get_metric_data(
                 key = id_to_key.get(res.get("Id", ""))
                 if not key:
                     continue
-                for stamp, val in zip(res.get("Timestamps", []), res.get("Values", [])):
+                for stamp, val in zip(res.get("Timestamps", []), res.get("Values", []), strict=False):
                     if stamp.tzinfo is None:
                         stamp = stamp.replace(tzinfo=dt.UTC)
                     day = stamp.astimezone(dt.UTC).date()

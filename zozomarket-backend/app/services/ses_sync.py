@@ -18,7 +18,6 @@ from botocore.exceptions import ClientError
 from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
 
-from app.core.config import settings
 from app.models.base import utcnow
 from app.models.message import EmailMessage
 from app.services import analytics_service
