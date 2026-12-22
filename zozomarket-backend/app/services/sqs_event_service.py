@@ -11,11 +11,14 @@ automation sequences.
 
 import asyncio
 import datetime as dt
+import hashlib
 import json
 import logging
+import threading
 from typing import Any
 
 import boto3
+from botocore.config import Config as BotoConfig
 from botocore.exceptions import ClientError
 from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
@@ -41,16 +44,37 @@ def _parse_iso_timestamp(stamp: str | None) -> dt.datetime:
         return utcnow()
 
 
+_SQS_CLIENT_CACHE_MAX = 64
+_SQS_CLIENT_LOCK = threading.Lock()
+_SQS_CLIENTS: dict[tuple[str, str, str], Any] = {}
+
+
 def _get_sqs_client(creds: AwsCredentials | None = None):
     resolved = creds or get_aws_credentials()
     if resolved is None:
         return None
-    return boto3.client(
-        "sqs",
-        region_name=resolved.region,
-        aws_access_key_id=resolved.access_key_id,
-        aws_secret_access_key=resolved.secret_access_key,
-    )
+    secret_hash = hashlib.sha256(resolved.secret_access_key.encode("utf-8")).hexdigest()
+    cache_key = (resolved.region, resolved.access_key_id, secret_hash)
+    with _SQS_CLIENT_LOCK:
+        client = _SQS_CLIENTS.get(cache_key)
+        if client is not None:
+            return client
+        client = boto3.client(
+            "sqs",
+            region_name=resolved.region,
+            aws_access_key_id=resolved.access_key_id,
+            aws_secret_access_key=resolved.secret_access_key,
+            config=BotoConfig(max_pool_connections=16),
+        )
+        if len(_SQS_CLIENTS) >= _SQS_CLIENT_CACHE_MAX:
+            _SQS_CLIENTS.pop(next(iter(_SQS_CLIENTS)))
+        _SQS_CLIENTS[cache_key] = client
+        return client
+
+
+def clear_sqs_client_cache() -> None:
+    with _SQS_CLIENT_LOCK:
+        _SQS_CLIENTS.clear()
 
 
 def _receive_messages_sync(

@@ -12,6 +12,7 @@ import asyncio
 import datetime as dt
 import logging
 import re
+import time
 from collections.abc import Sequence
 
 from sqlalchemy import Select, delete, func, or_, select, update
@@ -62,6 +63,26 @@ async def _commit_with_retry(session: AsyncSession, max_retries: int = 5) -> Non
 
 STALE_SENDING_AFTER = dt.timedelta(minutes=15)
 SEND_CONCURRENCY = 10
+
+
+class _AsyncRateLimiter:
+    """Simple async pacing limiter for outbound sends (0 = unlimited)."""
+
+    def __init__(self, rate_per_second: float) -> None:
+        self._interval = (1.0 / rate_per_second) if rate_per_second > 0 else 0.0
+        self._lock = asyncio.Lock()
+        self._next_allowed = 0.0
+
+    async def acquire(self) -> None:
+        if self._interval <= 0:
+            return
+        async with self._lock:
+            now = time.monotonic()
+            wait = self._next_allowed - now
+            if wait > 0:
+                await asyncio.sleep(wait)
+                now = time.monotonic()
+            self._next_allowed = max(self._next_allowed, now) + self._interval
 _effective_at = func.coalesce(
     Campaign.sent_at, Campaign.started_at, Campaign.scheduled_at, Campaign.created_at
 )
@@ -424,6 +445,7 @@ async def _send_one(
     sem: asyncio.Semaphore,
     identity: tuple[str, str, str | None],
     html: str,
+    rate_limiter: _AsyncRateLimiter | None = None,
 ) -> tuple[str, str | None, email_service.EmailDeliveryError | None]:
     body, subject, headers = email_service.personalise(
         html=html,
@@ -448,6 +470,8 @@ async def _send_one(
     )
     async with sem:
         try:
+            if rate_limiter is not None:
+                await rate_limiter.acquire()
             result = await email_service.send_email(email)
             return message_id, result.provider_message_id, None
         except email_service.EmailDeliveryError as exc:
@@ -477,6 +501,7 @@ async def _run_dispatch_scoped(session: AsyncSession, campaign: Campaign) -> Non
         identity = await sending_identity(session, campaign)
         html = outbound_html(campaign, workspace)
         sem = asyncio.Semaphore(SEND_CONCURRENCY)
+        rate_limiter = _AsyncRateLimiter(settings.EMAIL_RATE_LIMIT_PER_SECOND)
         already_sent = select(EmailMessage.contact_id).where(
             EmailMessage.campaign_id == campaign.id,
             EmailMessage.contact_id.is_not(None),
@@ -533,7 +558,7 @@ async def _run_dispatch_scoped(session: AsyncSession, campaign: Campaign) -> Non
 
             results = await asyncio.gather(
                 *(
-                    _send_one(campaign, mid, c, sem, identity, html)
+                    _send_one(campaign, mid, c, sem, identity, html, rate_limiter)
                     for mid, (_, c) in messages.items()
                 )
             )
@@ -545,6 +570,12 @@ async def _run_dispatch_scoped(session: AsyncSession, campaign: Campaign) -> Non
                     await analytics_service.record_failure(
                         session, message, str(error), permanent=error.permanent
                     )
+            # Heartbeat so claim_due() does not treat long-running dispatches as stalled.
+            await session.execute(
+                update(Campaign)
+                .where(Campaign.id == campaign.id, Campaign.status == CampaignStatus.SENDING)
+                .values(updated_at=utcnow())
+            )
             await _commit_with_retry(session)
 
         totals = await session.execute(

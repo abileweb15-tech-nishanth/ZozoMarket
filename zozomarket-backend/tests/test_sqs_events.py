@@ -401,3 +401,72 @@ async def test_sqs_process_delivery_event(session, workspace_id):
     assert result["matched"] is True
     assert msg.status == MessageStatus.DELIVERED
     assert msg.delivered_at is not None
+
+
+def test_sqs_client_cache_reuses_and_isolates_credentials(monkeypatch):
+    from app.services.aws_credentials import AwsCredentials
+
+    sqs_event_service.clear_sqs_client_cache()
+    created: list[object] = []
+
+    def fake_boto_client(service, **kwargs):
+        assert service == "sqs"
+        obj = {"service": service, **kwargs}
+        created.append(obj)
+        return obj
+
+    monkeypatch.setattr(sqs_event_service.boto3, "client", fake_boto_client)
+
+    creds_a = AwsCredentials(
+        access_key_id="AKIA_A",
+        secret_access_key="secret-a",
+        region="ap-southeast-2",
+        from_email="a@example.com",
+        from_name="A",
+    )
+    creds_b = AwsCredentials(
+        access_key_id="AKIA_B",
+        secret_access_key="secret-b",
+        region="ap-southeast-2",
+        from_email="b@example.com",
+        from_name="B",
+    )
+
+    c1 = sqs_event_service._get_sqs_client(creds_a)
+    c2 = sqs_event_service._get_sqs_client(creds_a)
+    c3 = sqs_event_service._get_sqs_client(creds_b)
+    assert c1 is c2
+    assert c1 is not c3
+    assert len(created) == 2
+    sqs_event_service.clear_sqs_client_cache()
+
+
+@pytest.mark.asyncio
+async def test_sqs_worker_loop_drains_without_idle_sleep(monkeypatch):
+    import asyncio
+    from app.workers import sqs_worker
+
+    polls = iter(
+        [
+            {"processed": 10, "errors": 0, "events": []},
+            {"processed": 0, "errors": 0, "events": []},
+        ]
+    )
+    sleeps: list[float] = []
+
+    async def fake_poll(**kwargs):
+        try:
+            return next(polls)
+        except StopIteration:
+            raise asyncio.CancelledError
+
+    async def fake_sleep(seconds: float):
+        sleeps.append(seconds)
+
+    monkeypatch.setattr(sqs_worker, "_poll_all_workspaces", fake_poll)
+    monkeypatch.setattr(sqs_worker.asyncio, "sleep", fake_sleep)
+
+    with pytest.raises(asyncio.CancelledError):
+        await sqs_worker._sqs_loop(interval=5.0, wait_seconds=20, max_messages=10)
+
+    assert sleeps == [0, 5.0]

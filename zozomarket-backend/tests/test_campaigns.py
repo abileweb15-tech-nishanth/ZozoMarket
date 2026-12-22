@@ -385,3 +385,124 @@ async def test_campaign_dispatch_unexpected_crash_marks_failed(client, session, 
     assert db_camp.status == CampaignStatus.FAILED
     assert db_camp.failure_reason is not None
     assert "simulated worker boom" in db_camp.failure_reason
+
+
+async def test_campaign_dispatch_refreshes_updated_at_per_batch(client, session, outbox, monkeypatch):
+    import datetime as dt
+    from app.core.config import settings
+    from app.models.base import utcnow
+    from app.models.campaign import CampaignStatus
+    from app.services import campaign_service
+
+    for i in range(5):
+        await make_contact(client, f"batch-{i}@example.com", name=f"Batch {i}")
+    campaign = await make_campaign(client, name="Heartbeat Campaign")
+    cid = campaign["id"]
+
+    db_camp = await session.get(Campaign, cid)
+    assert db_camp is not None
+    stale_time = utcnow() - dt.timedelta(minutes=30)
+    db_camp.status = CampaignStatus.SENDING
+    db_camp.updated_at = stale_time
+    await session.commit()
+
+    monkeypatch.setattr(settings, "SEND_BATCH_SIZE", 2)
+    await campaign_service.run_dispatch(session, cid)
+
+    await session.refresh(db_camp)
+    assert db_camp.status == CampaignStatus.SENT
+    assert db_camp.recipients == 5
+    assert len(outbox.outbox) == 5
+    refreshed_updated = db_camp.updated_at
+    if refreshed_updated.tzinfo is None:
+        refreshed_updated = refreshed_updated.replace(tzinfo=dt.UTC)
+    assert refreshed_updated > stale_time + dt.timedelta(minutes=25)
+
+
+def test_ses_client_cache_and_throttle_backoff(monkeypatch):
+    from botocore.exceptions import ClientError
+    from app.services import ses_email
+    from app.services.aws_credentials import AwsCredentials
+
+    ses_email.clear_ses_client_cache()
+    created_clients: list[object] = []
+
+    class FakeSesClient:
+        def __init__(self, **kwargs):
+            self.kwargs = kwargs
+            self.calls = 0
+
+        def send_email(self, **request):
+            self.calls += 1
+            if self.calls <= 2:
+                raise ClientError(
+                    {"Error": {"Code": "TooManyRequestsException", "Message": "Rate exceeded"}},
+                    "SendEmail",
+                )
+            return {"MessageId": "ses-retry-ok"}
+
+    def fake_boto_client(service, **kwargs):
+        assert service == "sesv2"
+        c = FakeSesClient(**kwargs)
+        created_clients.append(c)
+        return c
+
+    monkeypatch.setattr(ses_email.boto3, "client", fake_boto_client)
+    sleeps: list[float] = []
+    monkeypatch.setattr(ses_email.time, "sleep", lambda s: sleeps.append(s))
+
+    # Cache reuses identical credentials and isolates different workspace credentials
+    c1 = ses_email._get_ses_client("us-east-1", "AKIA1", "secret-a")
+    c2 = ses_email._get_ses_client("us-east-1", "AKIA1", "secret-a")
+    c3 = ses_email._get_ses_client("us-east-1", "AKIA2", "secret-b")
+    assert c1 is c2
+    assert c1 is not c3
+    assert len(created_clients) == 2
+
+    # Throttling retries with backoff and succeeds
+    creds = AwsCredentials(
+        access_key_id="AKIA1",
+        secret_access_key="secret-a",
+        region="us-east-1",
+        from_email="sender@example.com",
+        from_name="Sender",
+    )
+    monkeypatch.setattr(ses_email, "get_aws_credentials", lambda: creds)
+    res = ses_email._send_sync(
+        to="to@example.com",
+        subject="Hi",
+        html_body="<p>Hello</p>",
+        text_body="Hello",
+        from_email=None,
+        from_name=None,
+        reply_to=None,
+        headers=None,
+    )
+    assert res.ok is True
+    assert res.message_id == "ses-retry-ok"
+    assert len(sleeps) == 2
+
+    # Permanent MessageRejected fails immediately without retrying
+    sleeps.clear()
+
+    def reject_send(**request):
+        raise ClientError(
+            {"Error": {"Code": "MessageRejected", "Message": "Email not verified"}},
+            "SendEmail",
+        )
+
+    c1.send_email = reject_send
+    rejected = ses_email._send_sync(
+        to="bad@example.com",
+        subject="Hi",
+        html_body="<p>Hello</p>",
+        text_body="Hello",
+        from_email=None,
+        from_name=None,
+        reply_to=None,
+        headers=None,
+    )
+    assert rejected.ok is False
+    assert rejected.permanent is True
+    assert sleeps == []
+    ses_email.clear_ses_client_cache()

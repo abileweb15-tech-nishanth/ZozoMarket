@@ -70,21 +70,27 @@ async def _poll_all_workspaces(*, max_messages: int, wait_seconds: int) -> dict:
 async def _sqs_loop(interval: float, wait_seconds: int, max_messages: int) -> None:
     logger.info("SQS event worker loop started (multi-workspace mode)")
     while True:
+        processed = 0
         try:
             result = await _poll_all_workspaces(
                 max_messages=max_messages,
                 wait_seconds=wait_seconds,
             )
-            if result.get("processed", 0) > 0:
+            processed = int(result.get("processed", 0))
+            if processed > 0:
                 logger.info(
                     "SQS worker processed %d event(s): %s",
-                    result["processed"],
+                    processed,
                     result.get("events"),
                 )
         except Exception:
             logger.exception("SQS worker poll iteration failed")
 
-        await asyncio.sleep(interval)
+        if processed > 0:
+            # Drain backlogs immediately without waiting for the idle interval.
+            await asyncio.sleep(0)
+        else:
+            await asyncio.sleep(interval)
 
 
 class SqsWorker:

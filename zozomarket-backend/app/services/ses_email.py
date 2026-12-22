@@ -12,11 +12,15 @@ import asyncio
 import hashlib
 import html as html_lib
 import logging
+import random
 import re
+import threading
+import time
 from dataclasses import dataclass
 from email.utils import formataddr
 
 import boto3
+from botocore.config import Config as BotoConfig
 from botocore.exceptions import ClientError
 
 from app.services.aws_credentials import get_aws_credentials
@@ -27,6 +31,43 @@ logger = logging.getLogger(__name__)
 # A rejected recipient will not succeed on retry. Throttling and account
 # configuration problems stay retryable so a later attempt can go through.
 _PERMANENT_CODES = {"MessageRejected"}
+_THROTTLE_CODES = {
+    "TooManyRequestsException",
+    "Throttling",
+    "ThrottlingException",
+    "LimitExceededException",
+}
+_MAX_THROTTLE_RETRIES = 3
+_BASE_THROTTLE_BACKOFF_SECONDS = 0.5
+_SES_CLIENT_CACHE_MAX = 64
+_SES_CLIENT_LOCK = threading.Lock()
+_SES_CLIENTS: dict[tuple[str, str, str], object] = {}
+
+
+def _get_ses_client(region: str, access_key_id: str, secret_access_key: str):
+    """Return a cached SESv2 client per (region, access_key_id, secret) for connection reuse."""
+    secret_hash = hashlib.sha256(secret_access_key.encode("utf-8")).hexdigest()
+    cache_key = (region, access_key_id, secret_hash)
+    with _SES_CLIENT_LOCK:
+        client = _SES_CLIENTS.get(cache_key)
+        if client is not None:
+            return client
+        client = boto3.client(
+            "sesv2",
+            region_name=region,
+            aws_access_key_id=access_key_id,
+            aws_secret_access_key=secret_access_key,
+            config=BotoConfig(max_pool_connections=25),
+        )
+        if len(_SES_CLIENTS) >= _SES_CLIENT_CACHE_MAX:
+            _SES_CLIENTS.pop(next(iter(_SES_CLIENTS)))
+        _SES_CLIENTS[cache_key] = client
+        return client
+
+
+def clear_ses_client_cache() -> None:
+    with _SES_CLIENT_LOCK:
+        _SES_CLIENTS.clear()
 
 _HINTS = {
     "MessageRejected": (
@@ -174,23 +215,36 @@ def _send_sync(
         request["EmailTags"] = email_tags
 
     try:
-        client = boto3.client(
-            "sesv2",
-            region_name=creds.region,
-            aws_access_key_id=creds.access_key_id,
-            aws_secret_access_key=creds.secret_access_key,
+        client = _get_ses_client(
+            creds.region,
+            creds.access_key_id,
+            creds.secret_access_key,
         )
-        try:
-            response = client.send_email(**request)
-        except ClientError as first_exc:
-            # If the IAM user lacks permission for inline attachments, fall back to plain Simple send
-            first_code = str(first_exc.response.get("Error", {}).get("Code", ""))
-            if inline_attachments and first_code == "AccessDeniedException":
-                logger.warning("SES inline attachments denied by IAM; retrying without attachments")
-                simple.pop("Attachments", None)
-                simple["Body"]["Html"]["Data"] = html_body
+        response = None
+        for attempt in range(_MAX_THROTTLE_RETRIES + 1):
+            try:
                 response = client.send_email(**request)
-            else:
+                break
+            except ClientError as send_exc:
+                err_code = str(send_exc.response.get("Error", {}).get("Code", ""))
+                # If the IAM user lacks permission for inline attachments, fall back to plain Simple send
+                if inline_attachments and err_code == "AccessDeniedException" and "Attachments" in simple:
+                    logger.warning("SES inline attachments denied by IAM; retrying without attachments")
+                    simple.pop("Attachments", None)
+                    simple["Body"]["Html"]["Data"] = html_body
+                    response = client.send_email(**request)
+                    break
+                if err_code in _THROTTLE_CODES and attempt < _MAX_THROTTLE_RETRIES:
+                    delay = _BASE_THROTTLE_BACKOFF_SECONDS * (2**attempt) + random.uniform(0.0, 0.25)
+                    logger.warning(
+                        "SES throttled (%s); retrying in %.2fs (attempt %d/%d)",
+                        err_code,
+                        delay,
+                        attempt + 1,
+                        _MAX_THROTTLE_RETRIES,
+                    )
+                    time.sleep(delay)
+                    continue
                 raise
     except ClientError as exc:
         error = exc.response.get("Error", {})

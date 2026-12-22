@@ -81,6 +81,7 @@ class Settings(BaseSettings):
     SCHEDULER_ENABLED: bool = True
     SCHEDULER_INTERVAL_SECONDS: int = 5
     SEND_BATCH_SIZE: int = 200
+    EMAIL_RATE_LIMIT_PER_SECOND: float = 0.0
 
     # --- Email delivery ---
     EMAIL_PROVIDER: Literal["console", "resend", "ses"] = "console"
