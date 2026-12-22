@@ -69,7 +69,7 @@ Open **Email Sending Defaults** and confirm:
 
 ZozoMarket sends email through Amazon SES in your own AWS account. Open **AWS Settings**, enter your **AWS Access Key ID**, **AWS Secret Access Key**, and **Region**, then click **Save Connection Settings**.
 
-ZozoMarket automatically creates and links your SES Configuration Set (`zozomarket-tracking`), SNS/SQS real-time event pipeline, CloudWatch metric destination, and optional S3 media bucket. Full step-by-step AWS instructions are in [AWS Setup & Configuration](03-aws-setup-and-configuration).
+ZozoMarket automatically creates and links your workspace-scoped SES Configuration Set (`zozomarket-<workspace-slug>-tracking`), SNS/SQS real-time event pipeline, CloudWatch metric destination, and optional S3 media bucket. Full step-by-step AWS instructions are in [AWS Setup & Configuration](03-aws-setup-and-configuration).
 
 > [!IMPORTANT]
 > Pick the **exact AWS region** where your sender email or domain is verified in Amazon SES. New AWS accounts start in the **SES Sandbox** (which only delivers to verified addresses) — request SES production access before emailing live subscribers.

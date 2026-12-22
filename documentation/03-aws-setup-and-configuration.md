@@ -36,51 +36,69 @@ ZozoMarket sends your campaigns and automated emails through **Amazon Simple Ema
 
 ## What ZozoMarket Auto-Provisions
 
-When you click **Save Connection Settings**, ZozoMarket connects to AWS (`aws_provisioner.py`) and sets up the following pipeline automatically:
+When you click **Save Connection Settings**, ZozoMarket connects to AWS and automatically sets up a dedicated tracking and media pipeline for your workspace.
+
+### Workspace-Scoped Resource Naming
+
+Every new workspace automatically gets its own AWS-safe resource prefix derived from your **Workspace Name**:
+
+```text
+<prefix> = zozomarket-<workspace-slug>
+```
+
+- Lowercase letters, numbers, and hyphens only (up to 24 characters for `<workspace-slug>`).
+- **Example:** If your workspace is named **Acme Studio**, your prefix is **`zozomarket-acme-studio`**.
+- **Why this matters:** Multiple workspaces can safely connect to the same AWS account and region without mixing up SQS events, CloudWatch analytics, SES configuration sets, or S3 media files.
+- **Existing (legacy) workspaces:** Workspaces created before workspace-scoped naming keep their original `zozomarket-*` resource names automatically — no reconfiguration is required.
+
+> [!TIP]
+> You can check your workspace's exact resource names at any time under **Workspace Settings → AWS Settings** inside the **Auto-Configured AWS Pipeline** card (**Configuration Set**, **CloudWatch Dimension**, **SQS Event Queue**, and **S3 Media**).
 
 ```mermaid
 flowchart LR
     ZM["ZozoMarket Backend"] -->|"1. sts:GetCallerIdentity"| STS["AWS Account ID"]
-    ZM -->|"2. Create / Resolve"| SQS["SQS Queue<br/>zozomarket-ses-events-queue"]
-    ZM -->|"3. Create Topic & Subscribe"| SNS["SNS Topic<br/>zozomarket-ses-events"]
+    ZM -->|"2. Create / Resolve"| SQS["SQS Queue<br/><prefix>-ses-events-queue"]
+    ZM -->|"3. Create Topic & Subscribe"| SNS["SNS Topic<br/><prefix>-ses-events"]
     SNS -->|"sqs:SendMessage"| SQS
-    ZM -->|"4. Create Config Set"| SES["SES v2 Config Set<br/>zozomarket-tracking"]
-    SES -->|"zozomarket-cloudwatch"| CW["CloudWatch Metrics<br/>Dimension: campaign"]
-    SES -->|"zozomarket-sns"| SNS
-    ZM -->|"5. Optional S3 Media"| S3["S3 Bucket<br/>zozomarket-media-<account>-<region>"]
+    ZM -->|"4. Create Config Set"| SES["SES v2 Config Set<br/><prefix>-tracking"]
+    SES -->|"<prefix>-cloudwatch"| CW["CloudWatch Metrics<br/>Dimension: campaign = <prefix>"]
+    SES -->|"<prefix>-sns"| SNS
+    ZM -->|"5. Optional S3 Media"| S3["S3 Bucket<br/><prefix>-media-<account>-<region>"]
 ```
 
 ### Auto-Provisioned Resource Reference
 
-| Component | Resource Name | Purpose |
-| --- | --- | --- |
-| **SES Configuration Set** | `zozomarket-tracking` | Attached to every outbound campaign, automation, and test email (`SendingEnabled`, `ReputationMetricsEnabled`) |
-| **CloudWatch Destination** | `zozomarket-cloudwatch` | Publishes `SEND`, `DELIVERY`, `OPEN`, `CLICK`, `BOUNCE`, `COMPLAINT`, `REJECT` using `MESSAGE_TAG` dimension `campaign` (default `zozomarket`) |
-| **SNS Event Destination** | `zozomarket-sns` | Publishes real-time per-recipient SES events to SNS |
-| **SNS Topic** | `zozomarket-ses-events` | Fans out SES event notifications to SQS |
-| **SQS Queue** | `zozomarket-ses-events-queue` | `https://sqs.<region>.amazonaws.com/<account-id>/zozomarket-ses-events-queue` with resource policy allowing `sns.amazonaws.com` (`aws:SourceArn`) |
-| **S3 Media Bucket** *(optional)* | `zozomarket-media-<account-id>-<region>` | Stores uploaded images under `/media/*` with public read policy (`s3:GetObject`) and `GET`/`HEAD` CORS |
+Replace `<prefix>` with your workspace prefix (for example `zozomarket-acme-studio`). Legacy workspaces use `zozomarket`.
+
+| Component | Resource Name | Example (`Acme Studio`) | Purpose |
+| --- | --- | --- | --- |
+| **SES Configuration Set** | `<prefix>-tracking` | `zozomarket-acme-studio-tracking` | Attached to every outbound campaign, automation, and test email (`SendingEnabled`, `ReputationMetricsEnabled`) |
+| **CloudWatch Destination** | `<prefix>-cloudwatch` | `zozomarket-acme-studio-cloudwatch` | Publishes `SEND`, `DELIVERY`, `OPEN`, `CLICK`, `BOUNCE`, `COMPLAINT`, `REJECT` using `MESSAGE_TAG` dimension `campaign` (default `<prefix>`) |
+| **SNS Event Destination** | `<prefix>-sns` | `zozomarket-acme-studio-sns` | Publishes real-time per-recipient SES events to SNS |
+| **SNS Topic** | `<prefix>-ses-events` | `zozomarket-acme-studio-ses-events` | Fans out SES event notifications to SQS |
+| **SQS Queue** | `<prefix>-ses-events-queue` | `zozomarket-acme-studio-ses-events-queue` | `https://sqs.<region>.amazonaws.com/<account-id>/<prefix>-ses-events-queue` with resource policy allowing `sns.amazonaws.com` (`aws:SourceArn`) |
+| **S3 Media Bucket** *(optional)* | `<prefix>-media-<account-id>-<region>` | `zozomarket-acme-studio-media-123456789012-us-east-1` | Stores uploaded images under `/media/*` with public read policy (`s3:GetObject`) and `GET`/`HEAD` CORS (auto-trimmed to ≤63 chars) |
 
 ---
 
 ## How CloudWatch Telemetry Powers Your Analytics
 
-Every outbound email sent by ZozoMarket attaches the `zozomarket-tracking` Configuration Set alongside a `campaign` SES Message Tag (for example your campaign's slug/ID, or `automation-<id>` for automated steps).
+Every outbound email sent by ZozoMarket attaches your workspace's `<prefix>-tracking` Configuration Set alongside a `campaign` SES Message Tag (for example your campaign's slug/ID, or `automation-<id>` for automated steps, with `<prefix>` as the default dimension value).
 
 When you open **Reports & Settings → Email Analytics → AWS SES CloudWatch**:
 - ZozoMarket queries Amazon CloudWatch via `cloudwatch:GetMetricData` (and `cloudwatch:ListMetrics` discovery) to render **hourly (`24h`)** and **daily (`7d`, `30d`, `90d`)** SES trend charts, event funnels, and per-campaign delivery/open/click/bounce rates.
-- If any legacy or external emails were dispatched through `zozomarket-tracking` without an explicit `campaign` tag, ZozoMarket automatically falls back to the `ses:configuration-set = zozomarket-tracking` CloudWatch dimension so zero sends go unaccounted for.
+- If any emails were dispatched through your workspace's `<prefix>-tracking` Configuration Set without an explicit `campaign` tag, ZozoMarket automatically falls back to the `ses:configuration-set = <prefix>-tracking` CloudWatch dimension so zero sends go unaccounted for.
 
 ---
 
 ## S3 Media Storage vs. Inline MIME Fallback
 
 - **When S3 Media Storage is ON** and bucket provisioning succeeds:
-  - Images uploaded in **Media Library** or **Email Builder** are uploaded to `s3://zozomarket-media-<account-id>-<region>/media/<key>` and embedded via HTTPS URL.
+  - Images uploaded in **Media Library** or **Email Builder** are uploaded to `s3://<prefix>-media-<account-id>-<region>/media/<key>` and embedded via HTTPS URL.
   - Emails stay lightweight and load faster across mobile and desktop clients.
 - **When S3 Media Storage is OFF** (or your IAM user lacks bucket permissions):
   - ZozoMarket automatically stores images in local media storage and attaches them as **Inline MIME (`CID`)** images when dispatching emails.
-  - The **Auto-Configured AWS Pipeline** card in **AWS Settings** shows your active mode (`zozomarket-media-...` vs. `Inline MIME (CID)`).
+  - The **Auto-Configured AWS Pipeline** card in **AWS Settings** shows your active mode (`<prefix>-media-...` vs. `Inline MIME (CID)`).
 
 ---
 
