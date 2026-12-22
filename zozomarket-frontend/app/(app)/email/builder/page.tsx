@@ -599,13 +599,54 @@ function EmailBuilder() {
     move(selected.id, from + (dir > 0 ? 2 : -1))
   }
 
-  const applyImportedDesign = (payload: {
+  const applyImportedDesign = async (payload: {
     blocks: EmailBlock[]
     mode: 'replace' | 'append'
     subject?: string
     preheader?: string
     globalStyle?: Partial<TemplateGlobalStyle>
+    html?: string
+    isCustomHtml?: boolean
   }) => {
+    if (payload.isCustomHtml && payload.html) {
+      let nextHtml = payload.html
+      if (payload.mode === 'append') {
+        let baseHtml = htmlIsSourceRef.current ? htmlSourceRef.current : ''
+        if (!baseHtml.trim() && blocks.length > 0) {
+          try {
+            const rendered = await api.templates.render({
+              design: blocks,
+              preheader,
+              globalStyle,
+              substituteTags: false,
+            })
+            baseHtml = rendered.html
+          } catch {
+            baseHtml = ''
+          }
+        }
+        if (baseHtml.trim()) {
+          const bodyCloseIdx = baseHtml.toLowerCase().lastIndexOf('</body>')
+          nextHtml =
+            bodyCloseIdx >= 0
+              ? `${baseHtml.slice(0, bodyCloseIdx)}\n${payload.html}\n${baseHtml.slice(bodyCloseIdx)}`
+              : `${baseHtml}\n${payload.html}`
+        }
+      }
+      blockHtmlRef.current = ''
+      htmlSourceRef.current = nextHtml
+      htmlIsSourceRef.current = true
+      renderTokenRef.current += 1
+      setHtmlSource(nextHtml)
+      setCustomHtml(true)
+      setMode('visual')
+      if (payload.mode === 'replace') {
+        if (payload.subject && !subject.trim()) setSubject(payload.subject)
+        if (payload.preheader && !preheader.trim()) setPreheader(payload.preheader)
+      }
+      return
+    }
+
     htmlIsSourceRef.current = false
     setCustomHtml(false)
     setMode('visual')
@@ -694,7 +735,9 @@ function EmailBuilder() {
   const runTest = async (email: string) => {
     if (!subject.trim()) throw new Error('Add a subject before sending a test')
     await persist()
-    const result = await api.campaigns.test(idRef.current!, [email])
+    const result = templateRef.current
+      ? await api.templates.test(templateRef.current, [email])
+      : await api.campaigns.test(idRef.current!, [email])
     toast.success(`Test sent to ${result.affected} address`)
     setDialog(null)
   }
@@ -1002,11 +1045,9 @@ function EmailBuilder() {
               Update template
             </Button>
           )}
-          {!templateParam && (
-            <Button variant="outline" disabled={readOnly} onClick={() => setDialog('test')}>
-              Send Test
-            </Button>
-          )}
+          <Button variant="outline" disabled={readOnly} onClick={() => setDialog('test')}>
+            Send Test
+          </Button>
           {!templateParam && (
             <Button variant="outline" disabled={readOnly} onClick={() => setDialog('schedule')}>
               Schedule

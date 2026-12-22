@@ -250,3 +250,30 @@ async def test_global_block_and_column_styles_render_in_html(client):
     assert "border-radius:16px;" in html and 'href="https://example.com/offer"' in html
     assert 'valign="middle"' in html and "background-color:#f8fafc;padding:14px;border:1px solid #e2e8f0;border-radius:10px;" in html
     assert 'valign="bottom"' in html
+
+
+async def test_template_send_test_supports_visual_and_custom_html(client, outbox):
+    # Custom HTML-only template (design=[])
+    html_tpl = await client.post(
+        "/api/v1/templates",
+        json={
+            "name": "Custom HTML Alert",
+            "category": "Announcement",
+            "subject": "Hello {{first_name}}",
+            "design": [],
+            "html": "<html><body><h1>Hi {{first_name}}</h1><p>Custom HTML body</p></body></html>",
+        },
+    )
+    assert html_tpl.status_code == 201, html_tpl.text
+    tid = html_tpl.json()["data"]["id"]
+
+    res = await client.post(
+        f"/api/v1/templates/{tid}/test",
+        json={"emails": ["qa@example.com"]},
+    )
+    assert res.status_code == 200, res.text
+    assert res.json()["data"]["affected"] == 1
+    assert len(outbox.outbox) == 1
+    assert outbox.outbox[0].to == "qa@example.com"
+    assert outbox.outbox[0].subject == "[Test] Hello Alex"
+    assert "Custom HTML body" in outbox.outbox[0].html

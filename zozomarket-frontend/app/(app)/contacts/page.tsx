@@ -54,6 +54,7 @@ import {
   td,
 } from '@/components/app/shared'
 import { TagSelect } from '@/components/app/tag-select'
+import { ImportCsvDialog } from '@/components/contacts/import-csv-dialog'
 import { api, type Contact, type Segment, type WorkspaceTag } from '@/lib/api'
 import { fmtDate } from '@/lib/format'
 import { useDebouncedValue, usePagedList } from '@/lib/use-paged-list'
@@ -68,7 +69,6 @@ export default function ContactsPage() {
   const [listEpoch, setListEpoch] = useState(0)
   const [activeSegmentId, setActiveSegmentId] = useState<string | null>(null)
   const [tagCount, setTagCount] = useState(0)
-  const [importFile, setImportFile] = useState<File | null>(null)
   const [q, setQ] = useState('')
   const [status, setStatus] = useState('All statuses')
   const [tag, setTag] = useState('All tags')
@@ -648,49 +648,18 @@ export default function ContactsPage() {
         </DialogContent>
       </Dialog>
 
-      {/* Import CSV dialog */}
-      <Dialog open={dialog === 'import'} onOpenChange={(o) => !o && setDialog(null)}>
-        <DialogContent>
-          <DialogHeader>
-            <DialogTitle>Import contacts</DialogTitle>
-            <DialogDescription>
-              Upload a CSV file with name and email columns. Existing contacts are updated by email.
-            </DialogDescription>
-          </DialogHeader>
-          <Input
-            type="file"
-            accept=".csv,text/csv"
-            aria-label="CSV file"
-            onChange={(e) => setImportFile(e.target.files?.[0] ?? null)}
-          />
-          <DialogFooter>
-            <Button variant="outline" onClick={() => setDialog(null)}>
-              Cancel
-            </Button>
-            <Button
-              onClick={async () => {
-                if (!importFile) {
-                  toast.error('Choose a CSV file first')
-                  return
-                }
-                try {
-                  const result = await api.contacts.importCsv(importFile)
-                  setListEpoch((n) => n + 1)
-                  reloadMeta()
-                  api.segments.list().then(setSegments).catch(() => {})
-                  toast.success(`Imported ${result.created} new, updated ${result.updated}`)
-                  setImportFile(null)
-                  setDialog(null)
-                } catch (err) {
-                  toast.error(err instanceof Error ? err.message : 'Import failed')
-                }
-              }}
-            >
-              Import
-            </Button>
-          </DialogFooter>
-        </DialogContent>
-      </Dialog>
+      {/* Import CSV dialog with limits & field mapping */}
+      <ImportCsvDialog
+        open={dialog === 'import'}
+        onOpenChange={(o) => !o && setDialog(null)}
+        workspaceTags={workspaceTags}
+        onTagsChanged={setWorkspaceTags}
+        onImported={() => {
+          setListEpoch((n) => n + 1)
+          reloadMeta()
+          api.segments.list().then(setSegments).catch(() => {})
+        }}
+      />
 
       {/* Bulk add tag dialog */}
       <Dialog open={dialog === 'bulkTag'} onOpenChange={(o) => !o && setDialog(null)}>

@@ -1,10 +1,11 @@
+import json
 from datetime import date
 
 from fastapi import APIRouter, File, Form, Query, UploadFile, status
 from fastapi.responses import StreamingResponse
 
 from app.api.deps import DbSession, PageParams
-from app.core.exceptions import PayloadTooLargeError
+from app.core.exceptions import AppError, PayloadTooLargeError
 from app.models.contact import SubscriptionStatus
 from app.schemas.common import AffectedCount, ApiResponse, IdList, ListResponse, SuccessResponse
 from app.schemas.contact import (
@@ -85,16 +86,30 @@ async def import_contacts(
     file: UploadFile = File(..., description="CSV with columns: email, name, tags, status, source"),
     tags: str = Form(default="", description="Comma-separated tags applied to every row"),
     update_existing: bool = Form(default=True, alias="updateExisting"),
+    mapping: str | None = Form(
+        default=None,
+        description="Optional JSON object mapping CSV column headers to contact fields",
+    ),
 ):
     """Upserts by email. Unsubscribed contacts are never resubscribed by an import."""
     content = await file.read(MAX_CSV_BYTES + 1)
     if len(content) > MAX_CSV_BYTES:
         raise PayloadTooLargeError(f"CSV exceeds {MAX_CSV_BYTES // (1024 * 1024)} MB")
+    column_mapping: dict[str, str] | None = None
+    if mapping and mapping.strip():
+        try:
+            parsed = json.loads(mapping)
+        except json.JSONDecodeError as exc:
+            raise AppError("Field mapping must be valid JSON", code="invalid_csv") from exc
+        if not isinstance(parsed, dict):
+            raise AppError("Field mapping must be a JSON object", code="invalid_csv")
+        column_mapping = {str(k): str(v) for k, v in parsed.items() if k is not None and v is not None}
     result = await contact_service.import_csv(
         db,
         content,
         default_tags=[t.strip() for t in tags.split(",") if t.strip()],
         update_existing=update_existing,
+        column_mapping=column_mapping,
     )
     return ApiResponse(data=ImportResult(**result))
 

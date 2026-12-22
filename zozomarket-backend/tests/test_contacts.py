@@ -131,3 +131,45 @@ async def test_import_rejects_csv_without_email_column(client):
     )
     assert resp.status_code == 400
     assert resp.json()["code"] == "invalid_csv"
+
+
+async def test_import_with_custom_field_mapping_and_attributes(client):
+    import json
+
+    csv_body = (
+        "Email Address,First Name,Last Name,Company,Unused Col,Labels\n"
+        "maya@example.com,Maya,Lin,Acme Corp,ignore-me,VIP;Beta\n"
+        "liam@example.com,Liam,Ng,Northwind,ignore-too,Launch\n"
+    ).encode()
+    mapping = {
+        "Email Address": "email",
+        "First Name": "first_name",
+        "Last Name": "last_name",
+        "Company": "attr:company",
+        "Unused Col": "skip",
+        "Labels": "tags",
+    }
+
+    resp = await client.post(
+        f"{BASE}/import",
+        files={"file": ("leads.csv", csv_body, "text/csv")},
+        data={"mapping": json.dumps(mapping), "tags": "Imported"},
+    )
+    assert resp.status_code == 200, resp.text
+    result = resp.json()["data"]
+    assert result["created"] == 2
+    assert result["updated"] == 0
+
+    maya = (await client.get(BASE, params={"q": "maya@example.com"})).json()["data"][0]
+    assert maya["name"] == "Maya Lin"
+    assert maya["attributes"] == {"company": "Acme Corp"}
+    assert set(maya["tags"]) == {"VIP", "Beta", "Imported"}
+
+    # Mapping without email must be rejected
+    bad = await client.post(
+        f"{BASE}/import",
+        files={"file": ("leads.csv", csv_body, "text/csv")},
+        data={"mapping": json.dumps({"First Name": "first_name"})},
+    )
+    assert bad.status_code == 400
+    assert bad.json()["code"] == "invalid_csv"

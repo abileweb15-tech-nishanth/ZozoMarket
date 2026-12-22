@@ -2,7 +2,8 @@ from fastapi import APIRouter, Query, status
 from fastapi.responses import HTMLResponse
 
 from app.api.deps import DbSession, PageParams
-from app.schemas.common import ApiResponse, ListResponse, SuccessResponse
+from app.schemas.campaign import TestSendRequest
+from app.schemas.common import AffectedCount, ApiResponse, ListResponse, SuccessResponse
 from app.schemas.template import (
     CategoryCount,
     PreviewRequest,
@@ -108,6 +109,12 @@ async def preview_template_html(db: DbSession, template_id: str):
     template = await template_service.get_template(db, template_id)
     html = _rendered(ensure_preheader(template_html(template), template.preheader), None).html
     return HTMLResponse(html, headers={"Content-Security-Policy": "script-src 'none'; sandbox"})
+
+
+@router.post("/{template_id}/test", response_model=ApiResponse[AffectedCount])
+async def send_template_test(db: DbSession, template_id: str, body: TestSendRequest):
+    affected = await template_service.send_test(db, template_id, [str(e) for e in body.emails])
+    return ApiResponse(data=AffectedCount(affected=affected))
 
 
 @router.delete("/{template_id}", response_model=SuccessResponse)

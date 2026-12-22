@@ -1145,3 +1145,81 @@ def template_html(template: EmailTemplate) -> str:
     return render_blocks(
         template.design or [], template.preheader, global_style=template.global_style
     )
+
+
+async def send_test(session: AsyncSession, template_id: str, emails: Sequence[str]) -> int:
+    """Send a test email for a saved template using workspace sending identity."""
+    from app.core.exceptions import AppError, ExternalServiceError
+    from app.models.account import User, Workspace
+    from app.models.contact import Contact
+    from app.services import email_service
+    from app.services.aws_credentials import credentials_from_workspace, set_aws_credentials_cache
+
+    template = await get_template(session, template_id)
+    subject_raw = (template.subject or "").strip()
+    if not subject_raw:
+        raise AppError("Add a subject before sending a test", code="template_incomplete")
+    base_html = ensure_preheader(template_html(template), template.preheader)
+    if not base_html.strip():
+        raise AppError("Add email content before sending a test", code="template_incomplete")
+
+    workspace = await session.get(Workspace, template.workspace_id)
+    from_name = settings.EMAIL_FROM_NAME
+    from_email = settings.EMAIL_FROM_ADDRESS
+    reply_to: str | None = None
+    if workspace is not None:
+        ws_creds = credentials_from_workspace(workspace)
+        if ws_creds is not None:
+            set_aws_credentials_cache(ws_creds)
+        from_name = (workspace.from_name or "").strip() or workspace.name or from_name
+        from_email = (workspace.from_email or "").strip() or from_email
+        reply_to = (workspace.reply_to or "").strip() or None
+
+    slug = re.sub(r"[^a-zA-Z0-9_-]", "_", (template.name or "").strip().lower())
+    slug = re.sub(r"_+", "_", slug).strip("_") or f"template_{template.id}"
+    tag = f"test_template_{slug}"[:256]
+
+    for to in emails:
+        normalized = str(to).strip().lower()
+        contact = await session.scalar(
+            select(Contact).where(
+                Contact.workspace_id == template.workspace_id,
+                func.lower(Contact.email) == normalized,
+            )
+        )
+        if contact is not None:
+            variables = contact_variables(contact.name, contact.email, contact.attributes)
+            unsub = email_service.unsubscribe_url(contact.id)
+            variables["unsubscribe_url"] = unsub
+            variables["preferences_url"] = unsub
+        else:
+            user = await session.scalar(
+                select(User).where(
+                    User.workspace_id == template.workspace_id,
+                    func.lower(User.email) == normalized,
+                )
+            )
+            if user is not None and (user.name or "").strip():
+                variables = contact_variables(user.name, user.email)
+                variables["unsubscribe_url"] = SAMPLE_VARIABLES["unsubscribe_url"]
+                variables["preferences_url"] = SAMPLE_VARIABLES["preferences_url"]
+            else:
+                variables = dict(SAMPLE_VARIABLES)
+
+        rendered_html = render_merge_tags(base_html, variables)
+        rendered_subject = "[Test] " + render_merge_tags(subject_raw, variables, escape=False)
+        try:
+            await email_service.send_email(
+                email_service.OutboundEmail(
+                    to=str(to),
+                    subject=rendered_subject,
+                    html=rendered_html,
+                    reply_to=reply_to,
+                    from_email=from_email,
+                    from_name=from_name,
+                    tags={"campaign": tag},
+                )
+            )
+        except email_service.EmailDeliveryError as exc:
+            raise ExternalServiceError(str(exc)) from exc
+    return len(emails)

@@ -418,6 +418,7 @@ async def import_csv(
     *,
     default_tags: Sequence[str] = (),
     update_existing: bool = True,
+    column_mapping: dict[str, str] | None = None,
 ) -> dict[str, Any]:
     try:
         text = content.decode("utf-8-sig")
@@ -427,8 +428,37 @@ async def import_csv(
     if not reader.fieldnames:
         raise AppError("CSV is empty", code="invalid_csv")
     header = {name.strip().lower(): name for name in reader.fieldnames if name}
-    if "email" not in header:
-        raise AppError("CSV must include an 'email' column", code="invalid_csv")
+
+    # Build resolved column accessors from either explicit field mapping or default header names.
+    field_to_col: dict[str, str] = {}
+    attr_cols: list[tuple[str, str]] = []
+    if column_mapping is not None:
+        raw_lookup = {name.strip().lower(): name for name in reader.fieldnames if name}
+        for csv_col, target in column_mapping.items():
+            target_clean = (target or "").strip()
+            if not target_clean or target_clean == "skip":
+                continue
+            actual_col = (
+                csv_col
+                if csv_col in reader.fieldnames
+                else raw_lookup.get(csv_col.strip().lower())
+            )
+            if not actual_col:
+                continue
+            if target_clean.startswith("attr:"):
+                attr_key = target_clean[5:].strip()[:64]
+                if attr_key:
+                    attr_cols.append((attr_key, actual_col))
+            else:
+                field_to_col[target_clean.lower()] = actual_col
+        if "email" not in field_to_col:
+            raise AppError("CSV mapping must include an 'email' column", code="invalid_csv")
+    else:
+        if "email" not in header:
+            raise AppError("CSV must include an 'email' column", code="invalid_csv")
+        for std in ("email", "name", "first_name", "last_name", "tags", "status", "source"):
+            if std in header:
+                field_to_col[std] = header[std]
 
     created = updated = skipped = 0
     errors: list[dict[str, Any]] = []
@@ -437,8 +467,9 @@ async def import_csv(
         if line_no - 1 > MAX_IMPORT_ROWS:
             raise AppError(f"CSV exceeds {MAX_IMPORT_ROWS} rows", code="invalid_csv")
 
-        def get(col: str, row: dict[str, str | None] = row) -> str:
-            return (row.get(header[col]) or "").strip() if col in header else ""
+        def get(field: str, row: dict[str, str | None] = row) -> str:
+            col = field_to_col.get(field)
+            return (row.get(col) or "").strip() if col else ""
 
         try:
             email = validate_email(get("email"), check_deliverability=False).normalized.lower()
@@ -450,6 +481,19 @@ async def import_csv(
             skipped += 1
             continue
         seen.add(email)
+
+        full_name = get("name")
+        if not full_name:
+            first_part = get("first_name")
+            last_part = get("last_name")
+            full_name = f"{first_part} {last_part}".strip()
+
+        row_attrs: dict[str, str] = {}
+        for attr_key, col_name in attr_cols:
+            val = (row.get(col_name) or "").strip()
+            if val:
+                row_attrs[attr_key] = val[:500]
+
         tags = [t for t in get("tags").replace(";", ",").split(",") if t.strip()]
         tags = [*tags, *default_tags]
 
@@ -458,9 +502,10 @@ async def import_csv(
             clean_new_tags = [t.strip() for t in tags if t and t.strip()]
             contact = Contact(
                 email=email,
-                name=get("name"),
+                name=full_name,
                 source=get("source") or "CSV Import",
                 status=status or SubscriptionStatus.SUBSCRIBED,
+                attributes=row_attrs,
             )
             _apply_status(contact, contact.status)
             contact.tags = await get_or_create_tags(session, clean_new_tags)
@@ -476,8 +521,10 @@ async def import_csv(
         elif update_existing:
             was_subscribed = existing.status is SubscriptionStatus.SUBSCRIBED
             previous_tags = {t.lower(): t for t in existing.tag_names}
-            if get("name"):
-                existing.name = get("name")
+            if full_name:
+                existing.name = full_name
+            if row_attrs:
+                existing.attributes = {**(existing.attributes or {}), **row_attrs}
             # Never resubscribe someone who opted out just because they appear in an import.
             if status and existing.status is not SubscriptionStatus.UNSUBSCRIBED:
                 _apply_status(existing, status)

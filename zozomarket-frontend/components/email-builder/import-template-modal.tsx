@@ -1,6 +1,6 @@
 'use client'
 
-import { useEffect, useState } from 'react'
+import { useCallback, useEffect, useState } from 'react'
 import { LayoutTemplate, Search } from 'lucide-react'
 import { toast } from 'sonner'
 import { Button } from '@/components/ui/button'
@@ -14,6 +14,7 @@ import {
   DialogTitle,
 } from '@/components/ui/dialog'
 import { Segmented } from '@/components/app/shared'
+import { SavedTemplateThumb } from '@/components/email-builder/saved-template-thumb'
 import { api, type EmailBlock, type Template, type TemplateGlobalStyle } from '@/lib/api'
 import {
   TEMPLATE_CATEGORIES,
@@ -35,6 +36,8 @@ type ImportTemplateModalProps = {
     subject?: string
     preheader?: string
     globalStyle?: Partial<TemplateGlobalStyle>
+    html?: string
+    isCustomHtml?: boolean
   }) => void
 }
 
@@ -50,8 +53,13 @@ export function ImportTemplateModal({
   const [category, setCategory] = useState<string>('All')
   const [query, setQuery] = useState('')
   const [savedTemplates, setSavedTemplates] = useState<Template[]>([])
+  const [savedThumbs, setSavedThumbs] = useState<Record<string, string>>({})
   const [loading, setLoading] = useState(false)
   const [importingId, setImportingId] = useState<string | null>(null)
+
+  const handleSavedThumbLoaded = useCallback((id: string, html: string) => {
+    setSavedThumbs((current) => (current[id] === html ? current : { ...current, [id]: html }))
+  }, [])
 
   useEffect(() => {
     if (open) {
@@ -92,18 +100,33 @@ export function ImportTemplateModal({
     setImportingId(template.id)
     try {
       const detail = await api.templates.get(template.id)
-      const blocks = preserveSavedDesign(detail.design ?? [], brand).map(cloneBlockWithFreshIds)
-      if (blocks.length === 0) {
-        toast.error('This template only contains custom HTML code and has no visual blocks.')
+      const rawDesign = detail.design ?? []
+      const blocks =
+        rawDesign.length > 0 ? preserveSavedDesign(rawDesign, brand).map(cloneBlockWithFreshIds) : []
+      const rawHtml = (detail.html ?? '').trim()
+
+      if (blocks.length > 0) {
+        onImport({
+          blocks,
+          mode: importMode,
+          subject: detail.subject,
+          preheader: detail.preheader,
+          globalStyle: importMode === 'replace' ? detail.globalStyle : undefined,
+        })
+      } else if (rawHtml.length > 0) {
+        onImport({
+          blocks: [],
+          html: detail.html,
+          isCustomHtml: true,
+          mode: importMode,
+          subject: detail.subject,
+          preheader: detail.preheader,
+          globalStyle: importMode === 'replace' ? detail.globalStyle : undefined,
+        })
+      } else {
+        toast.error('This template has no content to import.')
         return
       }
-      onImport({
-        blocks,
-        mode: importMode,
-        subject: detail.subject,
-        preheader: detail.preheader,
-        globalStyle: importMode === 'replace' ? detail.globalStyle : undefined,
-      })
       onClose()
       toast.success(`Imported "${detail.name}"`)
     } catch (err) {
@@ -236,13 +259,16 @@ export function ImportTemplateModal({
               Array.from({ length: 6 }).map((_, idx) => (
                 <div
                   key={idx}
-                  className="flex flex-col justify-between gap-3 rounded-xl border border-border bg-card p-4"
+                  className="flex flex-col overflow-hidden rounded-xl border border-border bg-card"
                 >
-                  <div className="space-y-2">
-                    <Skeleton className="h-4 w-3/4" />
-                    <Skeleton className="h-3 w-1/2" />
+                  <Skeleton className="aspect-[16/10] w-full rounded-none" />
+                  <div className="flex flex-col justify-between gap-3 p-3.5">
+                    <div className="space-y-2">
+                      <Skeleton className="h-4 w-3/4" />
+                      <Skeleton className="h-3 w-1/2" />
+                    </div>
+                    <Skeleton className="h-8 w-full rounded-md" />
                   </div>
-                  <Skeleton className="h-7 w-full rounded-md" />
                 </div>
               ))
             ) : filteredSaved.length === 0 ? (
@@ -253,35 +279,45 @@ export function ImportTemplateModal({
               filteredSaved.map((tpl) => (
                 <div
                   key={tpl.id}
-                  className="flex flex-col justify-between gap-3 rounded-xl border border-border bg-card p-4 transition-colors hover:border-foreground/20"
+                  className="flex flex-col overflow-hidden rounded-xl border border-border bg-card transition-colors hover:border-foreground/20"
                 >
-                  <div>
-                    <div className="flex items-start justify-between gap-2">
-                      <h3 className="truncate text-sm font-semibold">{tpl.name}</h3>
-                      <span className="shrink-0 rounded-md border border-border bg-muted px-2 py-0.5 text-[10px] font-medium text-muted-foreground">
-                        {tpl.category}
-                      </span>
-                    </div>
-                    {tpl.subject && (
-                      <p className="mt-1.5 truncate text-xs text-muted-foreground">
-                        Subject: {tpl.subject}
-                      </p>
-                    )}
+                  <div className="aspect-[16/10] w-full shrink-0 overflow-hidden border-b border-border/60 bg-muted/30">
+                    <SavedTemplateThumb
+                      templateId={tpl.id}
+                      name={tpl.name}
+                      cachedHtml={savedThumbs[tpl.id]}
+                      onLoaded={handleSavedThumbLoaded}
+                    />
                   </div>
-                  <Button
-                    type="button"
-                    size="sm"
-                    className="w-full"
-                    disabled={importingId === tpl.id}
-                    onClick={() => void handleImportSaved(tpl)}
-                  >
-                    <LayoutTemplate className="size-3.5" />
-                    {importingId === tpl.id
-                      ? 'Importing…'
-                      : importMode === 'replace'
-                        ? 'Import template'
-                        : 'Append blocks'}
-                  </Button>
+                  <div className="flex flex-1 flex-col justify-between gap-3 p-3.5">
+                    <div>
+                      <div className="flex items-start justify-between gap-2">
+                        <h3 className="truncate text-sm font-semibold leading-snug">{tpl.name}</h3>
+                        <span className="shrink-0 rounded-md border border-border bg-muted px-2 py-0.5 text-[10px] font-medium text-muted-foreground">
+                          {tpl.category}
+                        </span>
+                      </div>
+                      {tpl.subject && (
+                        <p className="mt-1.5 truncate text-xs text-muted-foreground">
+                          Subject: {tpl.subject}
+                        </p>
+                      )}
+                    </div>
+                    <Button
+                      type="button"
+                      size="sm"
+                      className="w-full"
+                      disabled={importingId === tpl.id}
+                      onClick={() => void handleImportSaved(tpl)}
+                    >
+                      <LayoutTemplate className="size-3.5" />
+                      {importingId === tpl.id
+                        ? 'Importing…'
+                        : importMode === 'replace'
+                          ? 'Import template'
+                          : 'Append template'}
+                    </Button>
+                  </div>
                 </div>
               ))
             )}

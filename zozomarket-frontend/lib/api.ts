@@ -1205,10 +1205,31 @@ export const api = {
       }),
     bulkAddTag: (ids: string[], tag: string) =>
       request<unknown>('/contacts/bulk-tag', { method: 'POST', body: JSON.stringify({ ids, tag }) }).then(() => ({ success: true })),
-    importCsv: async (file: File) => {
+    importCsv: async (
+      file: File,
+      options?: {
+        mapping?: Record<string, string>
+        tags?: string[]
+        updateExisting?: boolean
+      },
+    ) => {
       const body = new FormData()
       body.append('file', file)
-      const res = await request<{ created: number; updated: number; skipped: number }>('/contacts/import', { method: 'POST', body })
+      if (options?.tags?.length) {
+        body.append('tags', options.tags.join(','))
+      }
+      if (options?.updateExisting !== undefined) {
+        body.append('updateExisting', String(options.updateExisting))
+      }
+      if (options?.mapping) {
+        body.append('mapping', JSON.stringify(options.mapping))
+      }
+      const res = await request<{
+        created: number
+        updated: number
+        skipped: number
+        errors?: Array<{ line: number; email: string; error: string }>
+      }>('/contacts/import', { method: 'POST', body })
       invalidateCache('dashboard:')
       if (typeof window !== 'undefined') window.dispatchEvent(new Event('zozo-approvals'))
       return res
@@ -1385,6 +1406,11 @@ export const api = {
       if (!response.ok) throw new Error('Could not preview this template')
       return response.text()
     },
+    test: (id: string, emails: string[]) =>
+      request<{ affected: number }>(`/templates/${id}/test`, {
+        method: 'POST',
+        body: JSON.stringify({ emails }),
+      }),
     delete: (id: string) => request<unknown>(`/templates/${id}`, { method: 'DELETE' }).then(() => ({ success: true })),
   },
 
