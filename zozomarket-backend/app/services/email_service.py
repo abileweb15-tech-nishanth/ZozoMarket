@@ -133,7 +133,7 @@ def get_sender() -> EmailSender:
     return _CONSOLE_SENDER
 
 
-get_sender.cache_clear = lambda: None  # type: ignore[attr-defined]
+get_sender.cache_clear = ses_email.clear_ses_client_cache  # type: ignore[attr-defined]
 
 
 # --- Personalisation & tracking --------------------------------------------------

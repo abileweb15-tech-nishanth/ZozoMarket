@@ -60,9 +60,13 @@ async def _fresh_db() -> AsyncIterator[None]:
 def outbox() -> ConsoleSender:
     from app.services.auth_service import invalidate_platform_config_cache
     from app.services.aws_credentials import set_aws_credentials_cache
+    from app.services.ses_email import clear_ses_client_cache
+    from app.services.sqs_event_service import clear_sqs_client_cache
 
     invalidate_platform_config_cache()
     set_aws_credentials_cache(None)
+    clear_ses_client_cache()
+    clear_sqs_client_cache()
     sender = get_sender()
     assert isinstance(sender, ConsoleSender)
     sender.outbox.clear()
