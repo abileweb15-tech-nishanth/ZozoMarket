@@ -39,7 +39,7 @@ function AdminSidebar({ onNavigate }: { onNavigate?: () => void }) {
         </div>
       </div>
 
-      <nav aria-label="Admin Navigation" className="flex-1 overflow-y-auto px-3 py-4">
+      <nav aria-label="Admin Navigation" className="assistant-scroll flex-1 overflow-y-auto px-3 py-4">
         <ul className="flex flex-col gap-1">
           {ADMIN_NAV.map((item) => {
             const active = item.exact

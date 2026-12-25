@@ -57,7 +57,7 @@ export function AppSidebar({ onNavigate }: { onNavigate?: () => void }) {
       )}
 
       {/* Navigation Links */}
-      <nav aria-label="Main" className={cn('flex-1 overflow-y-auto', isCompact ? 'px-2 py-3' : 'px-3 py-4')}>
+      <nav aria-label="Main" className={cn('assistant-scroll flex-1 overflow-y-auto', isCompact ? 'px-2 py-3' : 'px-3 py-4')}>
         <ul className={cn('flex flex-col', isCompact ? 'gap-3' : 'gap-4')}>
           {navGroups.map((group, groupIdx) => {
             const isGroupCollapsed = collapsed[group.label]
