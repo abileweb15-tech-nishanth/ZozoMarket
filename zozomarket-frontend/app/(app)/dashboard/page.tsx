@@ -459,11 +459,9 @@ export default function DashboardPage() {
               onChange={handleDateRangeChange}
               options={['Last 7 days', 'Last 30 days', 'Last 90 days', 'This year']}
             />
-            <Link href="/email/builder">
-              <Button>
-                <Mail /> Create Campaign
-              </Button>
-            </Link>
+            <Button nativeButton={false} render={<Link href="/email/builder" />}>
+              <Mail /> Create Campaign
+            </Button>
             <Button variant="outline" size="icon" title="Refresh live data" onClick={refreshAll}>
               <RefreshCw className="size-4" />
             </Button>
@@ -727,11 +725,9 @@ export default function DashboardPage() {
                   ))}
                 </div>
               )}
-              <Link href="/email/campaigns">
-                <Button variant="ghost" size="sm">
-                  View all <ArrowRight className="ml-1 size-3.5" />
-                </Button>
-              </Link>
+              <Button variant="ghost" size="sm" nativeButton={false} render={<Link href="/email/campaigns" />}>
+                View all <ArrowRight className="ml-1 size-3.5" />
+              </Button>
             </div>
           }
           bodyClassName="p-0"
@@ -787,11 +783,9 @@ export default function DashboardPage() {
           title="Upcoming scheduled emails"
           description="Scheduled broadcasts & automated sequences"
           actions={
-            <Link href="/calendar">
-              <Button variant="ghost" size="sm">
-                View calendar <ArrowRight className="ml-1 size-3.5" />
-              </Button>
-            </Link>
+            <Button variant="ghost" size="sm" nativeButton={false} render={<Link href="/calendar" />}>
+              View calendar <ArrowRight className="ml-1 size-3.5" />
+            </Button>
           }
           bodyClassName="p-0"
         >

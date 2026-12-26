@@ -59,12 +59,12 @@ export default function LoginPage() {
       .config()
       .then((cfg) => applyConfig(cfg))
       .catch(() => {
+        setSignupEnabled(envSignupEnabled)
         setConfigLoaded(true)
       })
   }, [router])
 
-  const accessDisabled = configLoaded && !signupEnabled && !maintenanceMode
-  const blocked = maintenanceMode || accessDisabled
+  const blocked = maintenanceMode
 
   return (
     <AuthScreen
@@ -82,14 +82,6 @@ export default function LoginPage() {
           <p className="font-semibold">Scheduled Maintenance</p>
           <p className="mt-0.5">
             {announcement || 'Sign-in is temporarily paused while maintenance is in progress.'}
-          </p>
-        </div>
-      )}
-      {accessDisabled && (
-        <div className="mb-4 rounded-lg border border-destructive/35 bg-destructive/10 px-3.5 py-3 text-xs leading-relaxed text-destructive">
-          <p className="font-semibold">Sign-in &amp; Account Creation Disabled</p>
-          <p className="mt-0.5">
-            You cannot sign in or create a new account right now. Please try again later or contact your administrator.
           </p>
         </div>
       )}
@@ -214,13 +206,11 @@ export default function LoginPage() {
         >
           {maintenanceMode
             ? 'Maintenance in progress'
-            : accessDisabled
-              ? 'Sign-in is currently disabled'
-              : pending
-                ? 'Signing in…'
-                : !configLoaded
-                  ? 'Checking security…'
-                  : 'Sign in'}
+            : pending
+              ? 'Signing in…'
+              : !configLoaded
+                ? 'Checking security…'
+                : 'Sign in'}
         </Button>
       </form>
     </AuthScreen>

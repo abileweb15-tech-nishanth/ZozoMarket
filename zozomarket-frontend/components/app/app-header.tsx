@@ -81,17 +81,27 @@ export function AppHeader() {
 
         <ApprovalBellButton />
         <ThemeToggle />
-        <Link href="/documentation" target="_blank" rel="noopener noreferrer">
-          <Button variant="outline" size="sm" className="hidden h-8 gap-1.5 px-2.5 text-xs sm:inline-flex">
-            <BookOpen className="size-3.5" />
-            Docs
-          </Button>
-        </Link>
-        <Link href="/documentation" target="_blank" rel="noopener noreferrer" aria-label="Help & Documentation" title="Documentation" className="sm:hidden">
-          <Button variant="ghost" size="icon" aria-label="Help & Documentation">
-            <CircleHelp />
-          </Button>
-        </Link>
+        <Button
+          variant="outline"
+          size="sm"
+          nativeButton={false}
+          render={<Link href="/documentation" target="_blank" rel="noopener noreferrer" />}
+          className="hidden h-8 gap-1.5 px-2.5 text-xs sm:inline-flex"
+        >
+          <BookOpen className="size-3.5" />
+          Docs
+        </Button>
+        <Button
+          variant="ghost"
+          size="icon"
+          nativeButton={false}
+          render={<Link href="/documentation" target="_blank" rel="noopener noreferrer" />}
+          aria-label="Help & Documentation"
+          title="Documentation"
+          className="sm:hidden"
+        >
+          <CircleHelp />
+        </Button>
 
         <DropdownMenu>
           <DropdownMenuTrigger render={<button type="button" aria-label="Account menu" className="flex size-8 items-center justify-center overflow-hidden rounded-full border border-border bg-accent text-xs font-semibold text-accent-foreground focus-visible:outline-2 focus-visible:outline-ring" />}>

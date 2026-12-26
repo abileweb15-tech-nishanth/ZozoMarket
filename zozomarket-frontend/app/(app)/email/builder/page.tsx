@@ -167,7 +167,7 @@ function EmailBuilder() {
   const [selectedId, setSelectedId] = useState<string | null>(null)
   const [leftTab, setLeftTab] = useState<LeftTab>('blocks')
   const [device, setDevice] = useState<'Desktop' | 'Mobile'>('Desktop')
-  const [dialog, setDialog] = useState<null | 'test' | 'schedule' | 'template' | 'preview' | 'import'>(null)
+  const [dialog, setDialog] = useState<null | 'test' | 'schedule' | 'send' | 'template' | 'preview' | 'import'>(null)
   const [importInitialTab, setImportInitialTab] = useState<'Starter Presets' | 'Saved Templates'>('Starter Presets')
   const [library, setLibrary] = useState<MediaAsset[]>([])
   const [contacts, setContacts] = useState<Contact[]>([])
@@ -213,7 +213,9 @@ function EmailBuilder() {
   const idRef = useRef(campaignId)
   const templateRef = useRef(templateParam)
   const readyRef = useRef(false)
-  idRef.current = campaignId
+  const initializedRef = useRef(false)
+  const creatingRef = useRef<Promise<string> | null>(null)
+  if (campaignId) idRef.current = campaignId
   templateRef.current = templateParam
   readyRef.current = ready
 
@@ -376,16 +378,35 @@ function EmailBuilder() {
       }
     }
 
-    const load = campaignId
-      ? Promise.all([api.campaigns.get(campaignId), api.workspace.get()])
-      : createBlank().then((id) => {
-          router.replace(`/email/builder?campaign=${id}`)
-          return null
+    if (!campaignId) {
+      api.workspace
+        .get()
+        .then((workspace) => {
+          if (!active) return
+          idRef.current = null
+          initializedRef.current = false
+          setSourceTemplateId(null)
+          apply([], '', undefined, workspace, {
+            name: 'Untitled campaign',
+            subject: '',
+            preheader: '',
+            status: 'Draft',
+          })
         })
+        .catch((err: Error) => {
+          if (active) toast.error(err.message)
+        })
+      return () => {
+        active = false
+      }
+    }
+
+    const load = Promise.all([api.campaigns.get(campaignId), api.workspace.get()])
     load
       .then((loaded) => {
         if (!active || !loaded) return
         const [draft, workspace] = loaded
+        initializedRef.current = false
         setSourceTemplateId(draft.templateId)
         apply(draft.design, draft.html || '', draft.globalStyle, workspace, {
           name: draft.name,
@@ -435,18 +456,54 @@ function EmailBuilder() {
     }
   }
 
+  const ensureCampaignId = async (): Promise<string> => {
+    if (idRef.current) return idRef.current
+    if (!creatingRef.current) {
+      const snap = snapshotRef.current
+      creatingRef.current = api.campaigns
+        .create({
+          name: snap.name || 'Untitled campaign',
+          subject: snap.subject,
+          preheader: snap.preheader,
+          fromName: snap.fromName,
+          fromEmail: snap.fromEmail,
+          replyTo: snap.replyTo,
+          audience: 'All subscribers',
+          type: 'Newsletter',
+          globalStyle: snap.globalStyle,
+          ...(htmlIsSourceRef.current
+            ? { html: htmlSourceRef.current, design: [] as EmailBlock[] }
+            : { design: snap.design ?? blocks }),
+        })
+        .then((created) => {
+          idRef.current = created.id
+          setStatus(created.status)
+          if (typeof window !== 'undefined') {
+            window.history.replaceState(null, '', `/email/builder?campaign=${created.id}`)
+          }
+          return created.id
+        })
+        .finally(() => {
+          creatingRef.current = null
+        })
+    }
+    return creatingRef.current
+  }
+
   const persist = async () => {
     if (readOnly || !readyRef.current) return
     const editing = templateRef.current
-    const id = idRef.current
-    if (!editing && !id) return
     setSaveState('saving')
     try {
       if (editing) {
         await api.templates.update(editing, templatePayload())
       } else {
-        const saved = await api.campaigns.update(id!, snapshotRef.current)
-        setStatus(saved.status)
+        const hadId = Boolean(idRef.current)
+        const id = await ensureCampaignId()
+        if (hadId) {
+          const saved = await api.campaigns.update(id, snapshotRef.current)
+          setStatus(saved.status)
+        }
       }
       setSaveState('saved')
     } catch (err) {
@@ -456,7 +513,12 @@ function EmailBuilder() {
   }
 
   useEffect(() => {
-    if (!ready || readOnly || (!campaignId && !templateParam)) return
+    if (!ready || readOnly) return
+    // Skip the initial post-hydration run so bare visits to /email/builder don't persist orphan drafts
+    if (!initializedRef.current) {
+      initializedRef.current = true
+      return
+    }
     const timer = window.setTimeout(() => {
       persist().catch((err: Error) => toast.error(err.message))
     }, 700)
@@ -750,14 +812,14 @@ function EmailBuilder() {
         : forms.find((form) => form.id === pickedForm)?.tags ?? []
 
   useEffect(() => {
-    if (dialog !== 'schedule') return
+    if (dialog !== 'schedule' && dialog !== 'send') return
     api.contacts.tags().then(setTagOptions).catch(() => setTagOptions([]))
     api.segments.list().then(setSegments).catch(() => setSegments([]))
     api.forms.list().then(setForms).catch(() => setForms([]))
   }, [dialog])
 
   useEffect(() => {
-    if (dialog !== 'schedule') return
+    if (dialog !== 'schedule' && dialog !== 'send') return
     if (audienceMode === 'segment' && !pickedSegment) {
       setRecipientCount(0)
       return
@@ -813,6 +875,38 @@ function EmailBuilder() {
     const saved = await api.campaigns.schedule(idRef.current!, scheduledAt)
     setStatus(saved.status)
     toast.success(`Scheduled for ${saved.recipients ?? recipientCount ?? 0} subscribers`)
+    setDialog(null)
+  }
+
+  const runSendNow = async () => {
+    if (!subject.trim()) throw new Error('Add a subject before sending')
+    const segment = segments.find((item) => item.id === pickedSegment)
+    if (audienceMode === 'segment' && !pickedSegment) {
+      throw new Error('Choose a list or segment')
+    }
+    if (audienceMode === 'tags' && pickedTags.length === 0) throw new Error('Choose at least one contact tag')
+    const form = forms.find((item) => item.id === pickedForm)
+    if (audienceMode === 'form' && !form) throw new Error('Choose a form or landing page')
+    if (audienceMode === 'form' && selectedAudienceTags.length === 0) {
+      throw new Error('This form has no tags yet. Add tags on the form so its subscribers can be selected.')
+    }
+    await persist()
+    const audience =
+      audienceMode === 'all'
+        ? 'All subscribers'
+        : audienceMode === 'segment'
+          ? `List: ${segment?.name || 'Selected segment'}`
+          : audienceMode === 'form'
+            ? form?.name || 'Form subscribers'
+            : pickedTags.join(', ')
+    await api.campaigns.update(idRef.current!, {
+      audience,
+      audienceTags: selectedAudienceTags,
+      segmentId: audienceMode === 'segment' ? pickedSegment : null,
+    })
+    const saved = await api.campaigns.send(idRef.current!)
+    setStatus(saved.status)
+    toast.success(`Sending campaign to ${saved.recipients ?? recipientCount ?? 0} subscribers`)
     setDialog(null)
   }
 
@@ -1049,9 +1143,14 @@ function EmailBuilder() {
             Send Test
           </Button>
           {!templateParam && (
-            <Button variant="outline" disabled={readOnly} onClick={() => setDialog('schedule')}>
-              Schedule
-            </Button>
+            <>
+              <Button variant="outline" disabled={readOnly} onClick={() => setDialog('schedule')}>
+                Schedule
+              </Button>
+              <Button variant="outline" disabled={readOnly} onClick={() => setDialog('send')}>
+                Send now
+              </Button>
+            </>
           )}
           <Button
             disabled={readOnly}
@@ -2005,6 +2104,111 @@ function EmailBuilder() {
                 Cancel
               </Button>
               <Button type="submit">Schedule</Button>
+            </DialogFooter>
+          </form>
+        </DialogContent>
+      </Dialog>
+
+      <Dialog open={dialog === 'send'} onOpenChange={(open) => !open && setDialog(null)}>
+        <DialogContent>
+          <form
+            className="flex flex-col gap-4"
+            onSubmit={(event) => {
+              event.preventDefault()
+              runSendNow().catch((err: Error) => toast.error(err.message))
+            }}
+          >
+            <DialogHeader>
+              <DialogTitle>Send campaign now</DialogTitle>
+              <DialogDescription>
+                Choose who receives this email and dispatch it immediately.
+              </DialogDescription>
+            </DialogHeader>
+            <fieldset className="flex flex-col gap-2">
+              <legend className="text-sm font-medium">Audience</legend>
+              {(
+                [
+                  ['all', 'All subscribers'],
+                  ['segment', 'List or segment'],
+                  ['tags', 'Contact tags'],
+                  ['form', 'Form or landing page'],
+                ] as const
+              ).map(([value, label]) => (
+                <label key={value} className="flex items-center gap-2 text-sm">
+                  <input
+                    type="radio"
+                    name="sendAudienceMode"
+                    checked={audienceMode === value}
+                    onChange={() => setAudienceMode(value)}
+                  />
+                  {label}
+                </label>
+              ))}
+            </fieldset>
+            {audienceMode === 'segment' && (
+              <Field label="List or segment">
+                <SegmentSelect
+                  segments={segments}
+                  value={pickedSegment}
+                  onChange={(segId) => setPickedSegment(segId)}
+                  placeholder="Choose a list or segment…"
+                />
+              </Field>
+            )}
+            {audienceMode === 'tags' && (
+              <div className="flex flex-col gap-2">
+                {tagOptions.length === 0 ? (
+                  <p className="text-sm text-muted-foreground">
+                    No tags yet. Tag contacts, or use all subscribers.
+                  </p>
+                ) : (
+                  tagOptions.map((tag) => (
+                    <label key={tag.name} className="flex items-center gap-2 text-sm">
+                      <input
+                        type="checkbox"
+                        checked={pickedTags.includes(tag.name)}
+                        onChange={(event) =>
+                          setPickedTags((current) =>
+                            event.target.checked
+                              ? [...current, tag.name]
+                              : current.filter((item) => item !== tag.name),
+                          )
+                        }
+                      />
+                      {tag.name} ({tag.count})
+                    </label>
+                  ))
+                )}
+              </div>
+            )}
+            {audienceMode === 'form' && (
+              <Field label="Form or landing page">
+                <select
+                  aria-label="Form or landing page"
+                  className="h-9 w-full rounded-md border border-input bg-background px-3 text-sm"
+                  value={pickedForm}
+                  onChange={(event) => setPickedForm(event.target.value)}
+                >
+                  <option value="">Choose one</option>
+                  {forms.map((form) => (
+                    <option key={form.id} value={form.id}>
+                      {form.name}
+                      {form.tags.length ? ` · ${form.tags.join(', ')}` : ' · no tags'}
+                    </option>
+                  ))}
+                </select>
+              </Field>
+            )}
+            <p className="text-sm text-muted-foreground">
+              {recipientCount === null
+                ? 'Checking subscribers…'
+                : `${recipientCount} subscribed contact${recipientCount === 1 ? '' : 's'} will receive this email immediately.`}
+            </p>
+            <DialogFooter>
+              <Button type="button" variant="outline" onClick={() => setDialog(null)}>
+                Cancel
+              </Button>
+              <Button type="submit">Send now</Button>
             </DialogFooter>
           </form>
         </DialogContent>

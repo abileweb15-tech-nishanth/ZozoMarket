@@ -190,9 +190,9 @@ export default function SignupPage() {
           </div>
         ) : (
           <div className="rounded-lg border border-destructive/35 bg-destructive/10 px-4 py-3.5 text-xs leading-relaxed text-destructive">
-            <p className="font-semibold">Sign-in &amp; Account Creation Disabled</p>
+            <p className="font-semibold">Account Creation Disabled</p>
             <p className="mt-1">
-              You cannot sign in or create a new account right now. Please try again later or contact your administrator.
+              New account registration is currently disabled. Existing users can still sign in below.
             </p>
           </div>
         )}

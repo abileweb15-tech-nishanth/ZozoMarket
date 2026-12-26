@@ -5,7 +5,7 @@ import { usePathname } from 'next/navigation'
 import { useState } from 'react'
 import { ChevronDown, PanelLeftClose } from 'lucide-react'
 import { Button } from '@/components/ui/button'
-import { navGroups } from '@/lib/nav'
+import { findNav, navGroups } from '@/lib/nav'
 import { cn } from '@/lib/utils'
 import { CreateNewMenu } from './create-new-menu'
 import { Logo, LogoWithText } from './logo'
@@ -19,6 +19,7 @@ export function AppSidebar({ onNavigate }: { onNavigate?: () => void }) {
   // When onNavigate is set (mobile Sheet drawer), it is always expanded.
   // On desktop, if isOpen is false, it renders the compact icon rail!
   const isCompact = !isOpen && !onNavigate
+  const activeHref = findNav(pathname)?.item.href
 
   return (
     <div className="flex h-full flex-col bg-sidebar">
@@ -70,7 +71,7 @@ export function AppSidebar({ onNavigate }: { onNavigate?: () => void }) {
                   <ul className="flex flex-col gap-1">
                     {group.items.map((item) => {
                       const active =
-                        pathname.startsWith(item.href) ||
+                        activeHref === item.href ||
                         (item.href === '/email/campaigns' && pathname.startsWith('/email/builder'))
                       const Icon = item.icon
                       return (
@@ -116,7 +117,7 @@ export function AppSidebar({ onNavigate }: { onNavigate?: () => void }) {
                   <ul id={id} className="mt-1 flex flex-col gap-0.5">
                     {group.items.map((item) => {
                       const active =
-                        pathname.startsWith(item.href) ||
+                        activeHref === item.href ||
                         (item.href === '/email/campaigns' && pathname.startsWith('/email/builder'))
                       const Icon = item.icon
                       return (

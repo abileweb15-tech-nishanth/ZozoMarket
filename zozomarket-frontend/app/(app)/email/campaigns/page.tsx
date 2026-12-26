@@ -39,6 +39,7 @@ export default function CampaignsPage() {
   const [status, setStatus] = useState('All statuses')
   const [period, setPeriod] = useState('All time')
   const [toDelete, setToDelete] = useState<EmailCampaign | null>(null)
+  const [sendingNow, setSendingNow] = useState<EmailCampaign | null>(null)
   const [viewing, setViewing] = useState<EmailCampaign | null>(null)
   const [testing, setTesting] = useState<EmailCampaign | null>(null)
   const [statusEdit, setStatusEdit] = useState<EmailCampaign | null>(null)
@@ -124,6 +125,9 @@ export default function CampaignsPage() {
                         </DropdownMenuItem>
                       )}
                       <DropdownMenuItem onClick={() => setTesting(c)}>Send test</DropdownMenuItem>
+                      {(c.status === 'Draft' || c.status === 'Failed') && (
+                        <DropdownMenuItem onClick={() => setSendingNow(c)}>Send now</DropdownMenuItem>
+                      )}
                       {c.status === 'Scheduled' && <DropdownMenuItem onClick={async () => {
                         try {
                           const saved = await api.campaigns.unschedule(c.id)
@@ -264,6 +268,19 @@ export default function CampaignsPage() {
           </form>
         </DialogContent>
       </Dialog>
+      <ConfirmDialog
+        open={!!sendingNow}
+        onOpenChange={(o) => !o && setSendingNow(null)}
+        title="Send campaign now?"
+        description={`“${sendingNow?.name}” will be dispatched immediately to ${sendingNow?.audience || 'All subscribers'}.`}
+        confirmLabel="Send now"
+        onConfirm={async () => {
+          if (!sendingNow) return
+          const saved = await api.campaigns.send(sendingNow.id)
+          setRows((current) => current.map((row) => row.id === sendingNow.id ? { ...row, ...saved } : row))
+          toast.success(`Sending campaign to ${saved.recipients ?? 0} subscribers`)
+        }}
+      />
       <ConfirmDialog
         open={!!toDelete}
         onOpenChange={(o) => !o && setToDelete(null)}

@@ -124,7 +124,7 @@ export function NativeSelect({ label, value, onChange, options, size = 'default'
 
 export function Segmented<T extends string>({ value, onChange, options, label }: { value: T; onChange: (v: T) => void; options: readonly T[]; label: string }) {
   return (
-    <div role="group" aria-label={label} className="inline-flex h-9 items-center rounded-lg border border-border bg-background p-0.5">
+    <div role="group" aria-label={label} className="inline-flex h-9 max-w-full items-center overflow-x-auto rounded-lg border border-border bg-background p-0.5">
       {options.map((o) => (
         <button
           key={o}
@@ -204,7 +204,7 @@ export function SimulatedNote({ children }: { children: React.ReactNode }) {
 
 export function TableWrap({ children }: { children: React.ReactNode }) {
   return (
-    <div className="overflow-x-auto rounded-xl border border-border bg-card in-data-[slot=panel-body]:rounded-none in-data-[slot=panel-body]:border-0">
+    <div className="w-full max-w-full overflow-x-auto rounded-xl border border-border bg-card in-data-[slot=panel-body]:rounded-none in-data-[slot=panel-body]:border-0">
       {children}
     </div>
   )

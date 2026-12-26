@@ -292,7 +292,34 @@ export default function MediaLibraryPage() {
                     <Button
                       variant="ghost"
                       size="icon-sm"
-                      onClick={() => toast.success('Download started (simulated)')}
+                      onClick={() => {
+                        void (async () => {
+                          try {
+                            const res = await fetch(asset.src)
+                            if (!res.ok) throw new Error('Download failed')
+                            const blob = await res.blob()
+                            const blobUrl = URL.createObjectURL(blob)
+                            const a = document.createElement('a')
+                            a.href = blobUrl
+                            a.download = asset.name
+                            document.body.appendChild(a)
+                            a.click()
+                            a.remove()
+                            URL.revokeObjectURL(blobUrl)
+                            toast.success(`Downloaded ${asset.name}`)
+                          } catch {
+                            const a = document.createElement('a')
+                            a.href = asset.src
+                            a.download = asset.name
+                            a.target = '_blank'
+                            a.rel = 'noopener noreferrer'
+                            document.body.appendChild(a)
+                            a.click()
+                            a.remove()
+                            toast.success(`Download started for ${asset.name}`)
+                          }
+                        })()
+                      }}
                       aria-label={`Download ${asset.name}`}
                       title="Download"
                     >

@@ -250,11 +250,9 @@ export default function ContactsPage() {
             <Button variant="outline" onClick={exportCsv}>
               <Download /> Export CSV
             </Button>
-            <Link href="/contacts/lists?create=1">
-              <Button variant="outline">
-                <Layers /> Create Segment
-              </Button>
-            </Link>
+            <Button variant="outline" nativeButton={false} render={<Link href="/contacts/lists?create=1" />}>
+              <Layers /> Create Segment
+            </Button>
             <Button onClick={() => { setErrors({}); setEditing('new') }}>
               <Plus /> Add Contact
             </Button>
@@ -290,11 +288,9 @@ export default function ContactsPage() {
               {segments.length} saved
             </span>
           </div>
-          <Link href="/contacts/lists?create=1">
-            <Button size="sm" variant="ghost" className="h-7 gap-1 text-xs text-primary">
-              <Plus className="size-3.5" /> New Segment
-            </Button>
-          </Link>
+          <Button size="sm" variant="ghost" nativeButton={false} render={<Link href="/contacts/lists?create=1" />} className="h-7 gap-1 text-xs text-primary">
+            <Plus className="size-3.5" /> New Segment
+          </Button>
         </div>
 
         <div className="mt-2.5 flex flex-wrap items-center gap-2">

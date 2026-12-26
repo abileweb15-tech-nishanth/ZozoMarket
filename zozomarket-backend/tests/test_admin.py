@@ -105,13 +105,28 @@ async def test_super_admin_deliverability_filters_and_settings(client, session):
     assert cfg["maintenanceMode"] is False
     assert cfg["announcement"] == "Maintenance window"
 
-    # Regular user login is also blocked when Allow Public Signups is OFF
-    blocked_login = await client.post(
+    # Disabling public signups blocks new registrations, but existing users can still sign in
+    blocked_signup = await client.post(
+        "/api/v1/auth/signup",
+        json={
+            "name": "Blocked User",
+            "email": "blocked-signup@example.com",
+            "password": "StrongPassword123!",
+            "workspaceName": "Blocked Studio",
+            "timezone": "UTC",
+            "mailingAddress": "123 Blocked St",
+            "fromName": "Blocked",
+            "fromEmail": "blocked-signup@example.com",
+        },
+    )
+    assert blocked_signup.status_code == 403
+    assert blocked_signup.json()["code"] == "signup_disabled"
+
+    allowed_login = await client.post(
         "/api/v1/auth/login",
         json={"email": "test@example.com", "password": "password123", "portal": "user"},
     )
-    assert blocked_login.status_code == 403
-    assert blocked_login.json()["code"] == "public_access_disabled"
+    assert allowed_login.status_code == 200
 
 
 async def test_maintenance_mode_blocks_users_but_allows_super_admin(client, session):

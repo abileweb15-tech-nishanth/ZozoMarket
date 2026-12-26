@@ -185,7 +185,7 @@ async def login(session: AsyncSession, data: LoginRequest) -> AuthSession:
     if not user.is_active:
         raise ForbiddenError("Your account has been suspended", code="account_suspended")
     if user.role != "super_admin":
-        signup_enabled, maintenance_mode, announcement = await get_platform_public_config(session)
+        _, maintenance_mode, announcement = await get_platform_public_config(session)
         if maintenance_mode:
             msg = (
                 announcement
@@ -193,11 +193,6 @@ async def login(session: AsyncSession, data: LoginRequest) -> AuthSession:
                 else "The platform is currently undergoing scheduled maintenance. Please try again later."
             )
             raise ServiceUnavailableError(msg, code="maintenance_mode")
-        if not signup_enabled:
-            raise ForbiddenError(
-                "Sign-in and account creation are currently disabled by the administrator.",
-                code="public_access_disabled",
-            )
     if user.workspace and user.workspace.is_suspended and user.role != "super_admin":
         raise ForbiddenError("Your workspace has been suspended", code="workspace_suspended")
     user.last_login_at = utcnow()
