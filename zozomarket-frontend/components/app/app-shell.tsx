@@ -12,7 +12,7 @@ function AppShellContent({ children }: { children: React.ReactNode }) {
   const { isOpen } = useSidebar()
 
   return (
-    <div className="flex min-h-dvh w-full overflow-x-hidden">
+    <div className="flex min-h-dvh w-full overflow-x-clip">
       <aside
         className={cn(
           'sticky top-0 hidden h-dvh shrink-0 border-r border-sidebar-border lg:block transition-[width] duration-200 ease-in-out',
@@ -26,7 +26,7 @@ function AppShellContent({ children }: { children: React.ReactNode }) {
       <div className="flex w-full min-w-0 flex-1 flex-col transition-all duration-200 ease-in-out">
         <AnnouncementBar />
         <AppHeader />
-        <main className="w-full min-w-0 max-w-full flex-1 overflow-x-hidden bg-muted/60 px-4 py-6 md:px-8 md:py-8">{children}</main>
+        <main className="w-full min-w-0 max-w-full flex-1 overflow-x-clip bg-muted/60 px-4 py-6 md:px-8 md:py-8">{children}</main>
       </div>
     </div>
   )
