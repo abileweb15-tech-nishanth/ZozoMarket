@@ -2,7 +2,7 @@
 
 import Link from 'next/link'
 import { useRouter } from 'next/navigation'
-import { useCallback, useEffect, useMemo, useState } from 'react'
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import { AlertTriangle, ArrowLeft, CheckCircle2, CloudDownload, FastForward, Play, Plus, Radio, RefreshCw, Sparkles, Trash2 } from 'lucide-react'
 import { toast } from 'sonner'
 import { Button } from '@/components/ui/button'
@@ -49,6 +49,31 @@ export default function AutomationBuilder({ id }: { id: string }) {
   const [busy, setBusy] = useState(false)
   const [ready, setReady] = useState(false)
   const [flow, setFlow] = useState<ExecutionFlow | null>(null)
+  const [recentlyPlacedId, setRecentlyPlacedId] = useState<string | null>(null)
+  const [removingId, setRemovingId] = useState<string | null>(null)
+  const placedTimerRef = useRef<number | null>(null)
+  const removeTimerRef = useRef<number | null>(null)
+
+  useEffect(() => {
+    return () => {
+      if (placedTimerRef.current) window.clearTimeout(placedTimerRef.current)
+      if (removeTimerRef.current) window.clearTimeout(removeTimerRef.current)
+    }
+  }, [])
+
+  const triggerPlacedAnimation = (nodeId: string) => {
+    if (placedTimerRef.current) window.clearTimeout(placedTimerRef.current)
+    setRecentlyPlacedId(nodeId)
+    window.requestAnimationFrame(() => {
+      const el = document.querySelector(`[data-step="${nodeId}"]`)
+      if (el instanceof HTMLElement) {
+        el.scrollIntoView({ behavior: 'smooth', block: 'center' })
+      }
+    })
+    placedTimerRef.current = window.setTimeout(() => {
+      setRecentlyPlacedId((cur) => (cur === nodeId ? null : cur))
+    }, 750)
+  }
 
   const refreshFlow = useCallback(async () => {
     try {
@@ -163,6 +188,7 @@ export default function AutomationBuilder({ id }: { id: string }) {
     const step = defaultStep(kind)
     change((current) => placeAfter(current, parentId, handle, step))
     setSelected(step.id)
+    triggerPlacedAnimation(step.id)
   }
 
   const moveHere = (parentId: string, handle: Handle) => {
@@ -170,6 +196,17 @@ export default function AutomationBuilder({ id }: { id: string }) {
     if (!node) return
     change((current) => placeAfter(current, parentId, handle, node))
     setMoving(null)
+    triggerPlacedAnimation(node.id)
+  }
+
+  const removeWithAnimation = (nodeId: string) => {
+    if (removeTimerRef.current) window.clearTimeout(removeTimerRef.current)
+    setRemovingId(nodeId)
+    setSelected(null)
+    removeTimerRef.current = window.setTimeout(() => {
+      change((current) => removeStep(current, nodeId))
+      setRemovingId((cur) => (cur === nodeId ? null : cur))
+    }, 180)
   }
 
   const deleteStep = (node: FlowNode) => {
@@ -177,8 +214,7 @@ export default function AutomationBuilder({ id }: { id: string }) {
       setConfirmDelete(node)
       return
     }
-    change((current) => removeStep(current, node.id))
-    setSelected(null)
+    removeWithAnimation(node.id)
   }
 
   const save = async (): Promise<boolean> => {
@@ -437,6 +473,8 @@ export default function AutomationBuilder({ id }: { id: string }) {
               graph={graph}
               moving={moving}
               flow={flow}
+              recentlyPlacedId={recentlyPlacedId}
+              removingId={removingId}
               onSelect={setSelected}
               onAdd={addStep}
               onMove={moveHere}
@@ -501,8 +539,7 @@ export default function AutomationBuilder({ id }: { id: string }) {
         description="The Yes and No branches and every step in them will be removed."
         onConfirm={async () => {
           if (!confirmDelete) return
-          change((current) => removeStep(current, confirmDelete.id))
-          setSelected(null)
+          removeWithAnimation(confirmDelete.id)
         }}
       />
     </div>
@@ -531,7 +568,7 @@ function toProblems(list: { nodeId: string | null; message: string }[]): Problem
 
 type Ctx = Parameters<typeof summary>[1]
 
-function Branch({ tree, ctx, selected, problems, graph, moving, flow, onSelect, onAdd, onMove }: {
+function Branch({ tree, ctx, selected, problems, graph, moving, flow, recentlyPlacedId, removingId, onSelect, onAdd, onMove }: {
   tree: TreeNode
   ctx: Ctx
   selected: string | null
@@ -539,12 +576,16 @@ function Branch({ tree, ctx, selected, problems, graph, moving, flow, onSelect, 
   graph: Graph
   moving: string | null
   flow: ExecutionFlow | null
+  recentlyPlacedId: string | null
+  removingId: string | null
   onSelect: (id: string) => void
   onAdd: (parentId: string, handle: Handle, kind: StepKind) => void
   onMove: (parentId: string, handle: Handle) => void
 }) {
   const node = tree.node
-  const shared = { ctx, selected, problems, graph, moving, flow, onSelect, onAdd, onMove }
+  const shared = { ctx, selected, problems, graph, moving, flow, recentlyPlacedId, removingId, onSelect, onAdd, onMove }
+  const isRecentlyPlaced = recentlyPlacedId === node.id
+  const isRemoving = removingId === node.id
   const plus = (handle: Handle) => (
     <AddButton
       canEnd={!hasChild(graph, node.id, handle)}
@@ -555,18 +596,20 @@ function Branch({ tree, ctx, selected, problems, graph, moving, flow, onSelect, 
   )
 
   return (
-    <div className="flex flex-col items-center">
+    <div className={cn('flex flex-col items-center', isRecentlyPlaced && 'animate-automation-slot-expand')}>
       <StepCard
         node={node}
         text={summary(node, ctx)}
         active={selected === node.id}
         problems={problems[node.id]}
         flowState={flow?.nodeStates[node.id]}
+        isRecentlyPlaced={isRecentlyPlaced}
+        isRemoving={isRemoving}
         onClick={() => onSelect(node.id)}
       />
       {node.kind === 'Condition' ? (
         <>
-          <Line active={flow?.nodeStates[node.id]?.isCompleted} />
+          <Line active={flow?.nodeStates[node.id]?.isCompleted} animate={isRecentlyPlaced} />
           <div className="relative flex gap-10">
             <div aria-hidden className="absolute top-0 right-[25%] left-[25%] h-px bg-border" />
             {(['true', 'false'] as const).map((handle) => {
@@ -577,7 +620,7 @@ function Branch({ tree, ctx, selected, problems, graph, moving, flow, onSelect, 
               const isNotTaken = outcome && outcome !== handle
               return (
                 <div key={handle} className={cn('flex min-w-72 flex-col items-center transition-opacity', isNotTaken && 'opacity-35')}>
-                  <Line active={isTaken} />
+                  <Line active={isTaken} animate={isRecentlyPlaced} />
                   <span
                     className={cn(
                       'rounded-full px-2.5 py-0.5 text-xs font-semibold transition',
@@ -598,9 +641,9 @@ function Branch({ tree, ctx, selected, problems, graph, moving, flow, onSelect, 
                     )}
                     {isTaken && ' ✓'}
                   </span>
-                  <Line active={isTaken} />
+                  <Line active={isTaken} animate={isRecentlyPlaced} />
                   {plus(handle)}
-                  {child && (<><Line active={isTaken} /><Branch tree={child} {...shared} /></>)}
+                  {child && (<><Line active={isTaken} animate={recentlyPlacedId === child.node.id} /><Branch tree={child} {...shared} /></>)}
                 </div>
               )
             })}
@@ -608,17 +651,26 @@ function Branch({ tree, ctx, selected, problems, graph, moving, flow, onSelect, 
         </>
       ) : node.kind !== 'End' ? (
         <>
-          <Line active={flow?.nodeStates[node.id]?.isCompleted || flow?.nodeStates[node.id]?.isCurrent} />
+          <Line active={flow?.nodeStates[node.id]?.isCompleted || flow?.nodeStates[node.id]?.isCurrent} animate={isRecentlyPlaced} />
           {plus(null)}
-          {tree.next && (<><Line active={flow?.nodeStates[node.id]?.isCompleted} /><Branch tree={tree.next} {...shared} /></>)}
+          {tree.next && (<><Line active={flow?.nodeStates[node.id]?.isCompleted} animate={recentlyPlacedId === tree.next.node.id} /><Branch tree={tree.next} {...shared} /></>)}
         </>
       ) : null}
     </div>
   )
 }
 
-function Line({ active }: { active?: boolean }) {
-  return <div aria-hidden className={cn('h-6 w-px transition-colors', active ? 'bg-emerald-500 dark:bg-emerald-400' : 'bg-border')} />
+function Line({ active, animate }: { active?: boolean; animate?: boolean }) {
+  return (
+    <div
+      aria-hidden
+      className={cn(
+        'h-6 w-px transition-colors',
+        active ? 'bg-emerald-500 dark:bg-emerald-400' : 'bg-border',
+        animate && 'animate-automation-line-grow',
+      )}
+    />
+  )
 }
 
 function StepCard({
@@ -627,6 +679,8 @@ function StepCard({
   active,
   problems,
   flowState,
+  isRecentlyPlaced,
+  isRemoving,
   onClick,
 }: {
   node: FlowNode
@@ -634,6 +688,8 @@ function StepCard({
   active: boolean
   problems?: string[]
   flowState?: NodeExecutionState
+  isRecentlyPlaced?: boolean
+  isRemoving?: boolean
   onClick: () => void
 }) {
   const meta = STEP_META[node.kind] ?? STEP_META.End
@@ -648,7 +704,7 @@ function StepCard({
       onClick={onClick}
       data-step={node.id}
       className={cn(
-        'relative flex w-72 items-start gap-3 rounded-xl border bg-card p-3.5 text-left shadow-xs transition-colors focus-visible:outline-2 focus-visible:outline-ring',
+        'relative flex w-72 items-start gap-3 rounded-xl border bg-card p-3.5 text-left shadow-xs transition-all duration-200 ease-out hover:-translate-y-0.5 hover:shadow-sm focus-visible:outline-2 focus-visible:outline-ring',
         isCurrent
           ? 'border-primary ring-2 ring-primary/25'
           : active
@@ -657,6 +713,8 @@ function StepCard({
           ? 'border-success/50'
           : 'border-border hover:border-foreground/30',
         problems?.length && 'border-destructive',
+        isRecentlyPlaced && 'animate-automation-step-enter',
+        isRemoving && 'animate-automation-step-exit pointer-events-none',
       )}
     >
       <span className={cn('flex size-9 shrink-0 items-center justify-center rounded-lg', meta.tone)}>
@@ -712,7 +770,7 @@ function AddButton({ canEnd, moving, onAdd, onMove }: { canEnd: boolean; moving:
   return (
     <DropdownMenu>
       <DropdownMenuTrigger
-        render={<button type="button" aria-label="Add a step" className="flex size-8 items-center justify-center rounded-full border border-border bg-background text-muted-foreground shadow-sm transition hover:border-primary hover:text-primary focus-visible:outline-2 focus-visible:outline-ring" />}
+        render={<button type="button" aria-label="Add a step" className="flex size-8 items-center justify-center rounded-full border border-border bg-background text-muted-foreground shadow-sm transition-all duration-200 ease-out hover:scale-110 hover:border-primary hover:bg-primary/10 hover:text-primary active:scale-95 focus-visible:outline-2 focus-visible:outline-ring" />}
       >
         <Plus className="size-4" aria-hidden />
       </DropdownMenuTrigger>
