@@ -2,7 +2,9 @@
 
 import asyncio
 import logging
+import tempfile
 from functools import lru_cache
+from pathlib import Path
 
 import httpx
 
@@ -21,6 +23,21 @@ def resolve_local_model_name(configured_model: str) -> str:
     if not cleaned or cleaned.lower().startswith(_REMOTE_ONLY_MODEL_PREFIXES):
         return DEFAULT_LOCAL_EMBEDDING_MODEL
     return cleaned
+
+
+def _resolve_writable_cache_dir(preferred: Path) -> Path:
+    """Return `preferred` if writable by the current process, else fall back to system temp dir."""
+    candidates = [preferred, Path(tempfile.gettempdir()) / "zozomarket-fastembed-models"]
+    for path in candidates:
+        try:
+            path.mkdir(parents=True, exist_ok=True)
+            probe = path / ".write_probe"
+            probe.write_text("ok", encoding="utf-8")
+            probe.unlink(missing_ok=True)
+            return path
+        except OSError:
+            continue
+    return preferred
 
 
 @lru_cache(maxsize=4)
@@ -67,8 +84,7 @@ async def generate_embeddings_batch(
     try:
         if provider == "local":
             model_name = resolve_local_model_name(config.embedding_model)
-            cache_dir = settings.AI_EMBEDDING_CACHE_DIR
-            cache_dir.mkdir(parents=True, exist_ok=True)
+            cache_dir = _resolve_writable_cache_dir(settings.AI_EMBEDDING_CACHE_DIR)
             vectors = await asyncio.to_thread(
                 _embed_local_sync, non_empty_texts, model_name, str(cache_dir)
             )
@@ -131,9 +147,10 @@ async def generate_embeddings_batch(
         return results
     except Exception as exc:
         logger.warning(
-            "Batch embedding generation failed for provider=%s: %s",
+            "Batch embedding generation failed for provider=%s: %s (%s)",
             provider,
             exc.__class__.__name__,
+            str(exc)[:200],
         )
         return [None] * len(texts)
 
