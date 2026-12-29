@@ -3,9 +3,11 @@
 from datetime import datetime
 from typing import Any, Literal
 
-from pydantic import Field
+from pydantic import Field, field_validator
 
 from app.schemas.common import CamelModel, InputModel
+
+MAX_ASSISTANT_PROMPT_WORDS = 150
 
 # ---------------------------------------------------------------------------
 # User-facing Assistant schemas
@@ -24,11 +26,24 @@ class AssistantActionLink(CamelModel):
 
 
 class AssistantChatRequest(InputModel):
-    message: str = Field(min_length=1, max_length=4000)
+    message: str = Field(min_length=1, max_length=1500)
     conversation_id: str | None = None
     page_key: str = Field(default="/dashboard", max_length=120)
     page_label: str = Field(default="Dashboard", max_length=120)
     scope: Literal["page", "platform"] = "page"
+
+    @field_validator("message")
+    @classmethod
+    def validate_word_limit(cls, value: str) -> str:
+        words = value.strip().split()
+        if not words:
+            raise ValueError("Message cannot be empty.")
+        if len(words) > MAX_ASSISTANT_PROMPT_WORDS:
+            raise ValueError(
+                f"Message is limited to {MAX_ASSISTANT_PROMPT_WORDS} words "
+                f"(received {len(words)} words)."
+            )
+        return value
 
 
 class AssistantFeedbackRequest(InputModel):

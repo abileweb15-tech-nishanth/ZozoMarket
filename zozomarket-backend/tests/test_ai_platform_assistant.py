@@ -387,5 +387,13 @@ async def test_per_user_token_limit_exhaustion_and_byok_switch(client: httpx.Asy
         assert clear_resp.status_code == 200
         assert clear_resp.json()["data"]["hasOwnKey"] is False
         assert clear_resp.json()["data"]["keySource"] == "platform"
+
+        # 9. Prompts exceeding 150 words are rejected with 422
+        long_prompt = " ".join(["word"] * 151)
+        too_long = await client.post(
+            "/api/v1/ai/assistant/chat",
+            json={"message": long_prompt, "pageKey": "/dashboard", "pageLabel": "Dashboard"},
+        )
+        assert too_long.status_code == 422
     finally:
         reset_test_model_override(token)

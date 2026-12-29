@@ -33,6 +33,13 @@ import { cn } from '@/lib/utils'
 import { AssistantMessage } from './assistant-message'
 import { useAssistant } from './assistant-provider'
 
+const MAX_PROMPT_WORDS = 150
+
+function countWords(text: string): number {
+  const trimmed = text.trim()
+  return trimmed ? trimmed.split(/\s+/).length : 0
+}
+
 function formatRelativeTime(iso: string): string {
   const diffMs = Date.now() - new Date(iso).getTime()
   const mins = Math.max(0, Math.floor(diffMs / 60000))
@@ -91,11 +98,13 @@ function AssistantPanelInner({ onMobileNavigate }: { onMobileNavigate?: () => vo
   }, [input])
 
   const firstName = (user?.name || '').trim().split(' ')[0] || 'there'
+  const wordCount = countWords(input)
+  const isOverWordLimit = wordCount > MAX_PROMPT_WORDS
 
   const handleSubmit = async (e?: React.FormEvent) => {
     e?.preventDefault()
     const trimmed = input.trim()
-    if (!trimmed || isStreaming) return
+    if (!trimmed || isStreaming || isOverWordLimit) return
     setInput('')
     await sendMessage(trimmed)
   }
@@ -443,12 +452,18 @@ function AssistantPanelInner({ onMobileNavigate }: { onMobileNavigate?: () => vo
 
         <form
           onSubmit={handleSubmit}
-          className="rounded-xl border border-input bg-background p-2 transition-all focus-within:border-primary/60 focus-within:ring-2 focus-within:ring-ring/25"
+          className={cn(
+            'rounded-xl border bg-background p-2 transition-all focus-within:ring-2',
+            isOverWordLimit
+              ? 'border-destructive focus-within:border-destructive focus-within:ring-destructive/25'
+              : 'border-input focus-within:border-primary/60 focus-within:ring-ring/25',
+          )}
         >
           <textarea
             ref={textareaRef}
             rows={1}
             value={input}
+            maxLength={1500}
             onChange={(e) => setInput(e.target.value)}
             onKeyDown={handleKeyDown}
             placeholder={
@@ -461,8 +476,21 @@ function AssistantPanelInner({ onMobileNavigate }: { onMobileNavigate?: () => vo
           />
 
           <div className="mt-1.5 flex items-center justify-between gap-2 px-1">
-            <span className="text-[11px] text-muted-foreground">
-              Enter to send · Shift+Enter for new line
+            <span
+              className={cn(
+                'text-[11px]',
+                isOverWordLimit
+                  ? 'font-medium text-destructive'
+                  : wordCount >= 120
+                    ? 'text-amber-600 dark:text-amber-400'
+                    : 'text-muted-foreground',
+              )}
+            >
+              {isOverWordLimit
+                ? `${wordCount} / ${MAX_PROMPT_WORDS} words — shorten your message`
+                : wordCount > 0
+                  ? `${wordCount} / ${MAX_PROMPT_WORDS} words`
+                  : `Max ${MAX_PROMPT_WORDS} words · Enter to send`}
             </span>
 
             {isStreaming ? (
@@ -480,7 +508,7 @@ function AssistantPanelInner({ onMobileNavigate }: { onMobileNavigate?: () => vo
               <Button
                 type="submit"
                 size="icon-sm"
-                disabled={!input.trim()}
+                disabled={!input.trim() || isOverWordLimit}
                 aria-label="Send message"
                 className="cursor-pointer rounded-lg"
               >
