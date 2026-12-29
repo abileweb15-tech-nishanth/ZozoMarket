@@ -6,6 +6,8 @@ import { AppSidebar } from '@/components/app/app-sidebar'
 import { AppHeader } from '@/components/app/app-header'
 import { ApprovalNotificationProvider } from '@/components/app/automation-approval-tray'
 import { SidebarProvider, useSidebar } from '@/components/app/sidebar-provider'
+import { AssistantPanel } from '@/components/assistant/assistant-panel'
+import { AssistantProvider } from '@/components/assistant/assistant-provider'
 import { cn } from '@/lib/utils'
 
 function AppShellContent({ children }: { children: React.ReactNode }) {
@@ -28,6 +30,7 @@ function AppShellContent({ children }: { children: React.ReactNode }) {
         <AppHeader />
         <main className="w-full min-w-0 max-w-full flex-1 overflow-x-clip bg-muted/60 px-4 py-6 md:px-8 md:py-8">{children}</main>
       </div>
+      <AssistantPanel />
     </div>
   )
 }
@@ -36,7 +39,9 @@ export function AppShell({ children }: { children: React.ReactNode }) {
   return (
     <SidebarProvider>
       <ApprovalNotificationProvider>
-        <AppShellContent>{children}</AppShellContent>
+        <AssistantProvider>
+          <AppShellContent>{children}</AppShellContent>
+        </AssistantProvider>
       </ApprovalNotificationProvider>
     </SidebarProvider>
   )

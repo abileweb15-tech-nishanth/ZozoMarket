@@ -54,7 +54,7 @@ Desktop.ini
 .agents/**/sessions/
 .agent-cache/
 .agent-temp/
-agents/
+/agents/
 .cursor/
 agent/
 agents/**/memory/
@@ -185,3 +185,8 @@ crash.log
 
 
 zozomarket-frontend/.teste-skill
+
+
+# QA automation suite and generated artifacts
+qa/
+.pytest_cache/

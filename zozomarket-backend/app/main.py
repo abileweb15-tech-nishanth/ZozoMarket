@@ -64,6 +64,8 @@ async def _ensure_workspace_aws_columns() -> None:
         "ALTER TABLE platform_settings ADD COLUMN maintenance_mode BOOLEAN NOT NULL DEFAULT FALSE",
         "ALTER TABLE platform_settings ADD COLUMN default_daily_send_limit INTEGER",
         "ALTER TABLE platform_settings ADD COLUMN announcement TEXT NOT NULL DEFAULT ''",
+        "ALTER TABLE ai_settings ADD COLUMN credit_reset_period VARCHAR(24) NOT NULL DEFAULT 'monthly'",
+        "ALTER TABLE ai_usage_logs ADD COLUMN key_source VARCHAR(24) NOT NULL DEFAULT 'platform'",
     ]
     for sql in statements:
         try:
@@ -73,6 +75,15 @@ async def _ensure_workspace_aws_columns() -> None:
             logger.debug("Skipping column ensure (%s): %s", sql[:48], exc)
     try:
         from app.models.admin import AdminAuditLog, PlatformSetting
+        from app.models.ai import (
+            AIConversation,
+            AIKnowledgeChunk,
+            AIKnowledgeDocument,
+            AIMessage,
+            AISettings,
+            AIUsageLog,
+            UserAIConfig,
+        )
 
         async with database.engine.begin() as conn:
             await conn.run_sync(
@@ -81,11 +92,18 @@ async def _ensure_workspace_aws_columns() -> None:
                     tables=[
                         AdminAuditLog.__table__,
                         PlatformSetting.__table__,
+                        AISettings.__table__,
+                        UserAIConfig.__table__,
+                        AIConversation.__table__,
+                        AIMessage.__table__,
+                        AIUsageLog.__table__,
+                        AIKnowledgeDocument.__table__,
+                        AIKnowledgeChunk.__table__,
                     ],
                 )
             )
     except Exception:
-        logger.warning("Could not ensure admin tables on startup", exc_info=True)
+        logger.warning("Could not ensure admin/AI tables on startup", exc_info=True)
 
 
 @asynccontextmanager
@@ -96,11 +114,14 @@ async def lifespan(app: FastAPI) -> AsyncIterator[None]:
     resolve_writable_media_root()
 
     try:
+        from app.ai.provider import sync_env_ai_settings
+
         async with database.SessionLocal() as session:
             await auth_service.ensure_super_admin(session)
             await load_aws_credentials(session)
+            await sync_env_ai_settings(session)
     except Exception:
-        logger.warning("Could not preload Super Admin / AWS credentials on startup", exc_info=True)
+        logger.warning("Could not preload Super Admin / AWS / AI settings on startup", exc_info=True)
 
     scheduler = Scheduler()
     if settings.SCHEDULER_ENABLED and settings.TASK_BACKEND == "inline":
@@ -180,7 +201,14 @@ def create_app() -> FastAPI:
             )
         return response
 
-    app.add_middleware(GZipMiddleware, minimum_size=1024)
+    class _StreamingSafeGZipMiddleware(GZipMiddleware):
+        async def __call__(self, scope, receive, send):
+            if scope.get("type") == "http" and scope.get("path", "").endswith("/ai/assistant/chat"):
+                await self.app(scope, receive, send)
+                return
+            await super().__call__(scope, receive, send)
+
+    app.add_middleware(_StreamingSafeGZipMiddleware, minimum_size=1024)
     app.add_middleware(
         CORSMiddleware,
         allow_origins=settings.CORS_ORIGINS,

@@ -82,3 +82,14 @@
 - **Context**: List APIs already returned `ListResponse` with `page`/`total`/`pages`, but the Next.js client requested `pageSize=200` and dropped pagination metadata. Pages then filtered in the browser, so workspaces larger than 200 looked complete and Show More could not work.
 - **Decision**: Keep existing list routes. Add `listPage` and `usePagedList` so filters are query params, the first page replaces rows, and Show More appends. Tables use 25 rows; template and media grids use 12. Campaign `q` matches name or subject, with optional `from`/`to`. Campaign reports keep full KPIs and page recipient messages. Tags, segment definitions, calendar month grid, and dashboard KPIs stay unpaged.
 - **Consequences**: Contact select-all means loaded rows only. CSV export from Contacts exports the loaded page set. Template starters stay local; Show More is for saved templates.
+
+## ADR-009: Provider-Agnostic Pydantic AI Platform Assistant with PostgreSQL Knowledge Base
+
+- **Date**: 2026-12-19
+- **Status**: Accepted (Supersedes ADR-003 for Platform Assistant)
+- **Context**: Users need in-app guidance, documentation lookup, and live workspace troubleshooting across every page, while operators need centralized token, cost, rate-limit, and error monitoring.
+- **Decision**:
+  1. Integrate **Pydantic AI** inside `zozomarket-backend/app/ai/` (same FastAPI backend) using generic environment configuration (`AI_API_KEY`, `AI_PROVIDER`, `AI_MODEL`, `AI_EMBEDDING_MODEL`), defaulting to Google Gemini while allowing provider switches (`gemini`, `openai`, `anthropic`) without code changes.
+  2. Store platform documentation chunks and optional embeddings in PostgreSQL (`ai_knowledge_documents`, `ai_knowledge_chunks`) using hybrid semantic + lexical retrieval, with graceful SQLite compatibility in tests.
+  3. Meter every AI call through `app/ai/gateway.py` into `ai_usage_logs` (actual provider input/output/total tokens, latency, estimated USD cost, sanitized errors, tool calls) and expose Super Admin analytics, logs, settings, and KB re-indexing under `/api/v1/admin/ai/*` and `/admin/ai`.
+- **Consequences**: `AI_API_KEY` stays strictly server-side in `.env` and is never exposed in API responses or logs. SSE responses bypass `GZipMiddleware` buffering so tokens stream smoothly to the frontend `Zozo AI` panel.

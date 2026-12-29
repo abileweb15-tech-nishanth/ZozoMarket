@@ -2,6 +2,15 @@
 
 from app.models.account import User, Workspace
 from app.models.admin import AdminAuditLog, PlatformSetting
+from app.models.ai import (
+    AIConversation,
+    AIKnowledgeChunk,
+    AIKnowledgeDocument,
+    AIMessage,
+    AISettings,
+    AIUsageLog,
+    UserAIConfig,
+)
 from app.models.automation import (
     Automation,
     AutomationEnrollment,
@@ -20,6 +29,12 @@ from app.models.segment import Segment
 from app.models.template import EmailTemplate
 
 __all__ = [
+    "AIConversation",
+    "AIKnowledgeChunk",
+    "AIKnowledgeDocument",
+    "AIMessage",
+    "AISettings",
+    "AIUsageLog",
     "AdminAuditLog",
     "Automation",
     "AutomationEnrollment",
@@ -47,6 +62,7 @@ __all__ = [
     "Tag",
     "TriggerType",
     "User",
+    "UserAIConfig",
     "Workspace",
     "contact_tags",
 ]

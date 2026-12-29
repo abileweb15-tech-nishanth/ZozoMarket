@@ -13,6 +13,7 @@ import { findNav } from '@/lib/nav'
 import { clearSession, loadUser, type SessionUser } from '@/lib/session'
 import { AppSidebar } from './app-sidebar'
 import { ApprovalBellButton } from './automation-approval-tray'
+import { AssistantTriggerButton } from '@/components/assistant/assistant-trigger-button'
 import { ThemeToggle } from './theme-toggle'
 import { useSidebar } from './sidebar-provider'
 
@@ -102,6 +103,8 @@ export function AppHeader() {
         >
           <CircleHelp />
         </Button>
+
+        <AssistantTriggerButton />
 
         <DropdownMenu>
           <DropdownMenuTrigger render={<button type="button" aria-label="Account menu" className="flex size-8 items-center justify-center overflow-hidden rounded-full border border-border bg-accent text-xs font-semibold text-accent-foreground focus-visible:outline-2 focus-visible:outline-ring" />}>

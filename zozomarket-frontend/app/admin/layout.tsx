@@ -10,6 +10,7 @@ import {
   Menu,
   Settings,
   ShieldCheck,
+  Sparkles,
   Users,
 } from 'lucide-react'
 import { AdminGate } from '@/components/app/admin-gate'
@@ -23,6 +24,7 @@ const ADMIN_NAV = [
   { href: '/admin', label: 'Overview', icon: LayoutDashboard, exact: true },
   { href: '/admin/users', label: 'Users & Workspaces', icon: Users },
   { href: '/admin/deliverability', label: 'Deliverability & Logs', icon: Activity },
+  { href: '/admin/ai', label: 'AI Management', icon: Sparkles },
   { href: '/admin/settings', label: 'Settings & Audit', icon: Settings },
 ]
 

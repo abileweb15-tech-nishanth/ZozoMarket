@@ -1666,6 +1666,89 @@ export const api = {
       const qStr = qs.toString()
       return paginatedRequest<AdminAuditLog>(`/admin/audit-logs${qStr ? `?${qStr}` : ''}`)
     },
+    ai: {
+      overview: (days = 30) => request<AdminAIOverview>(`/admin/ai/overview?days=${days}`),
+      usageSeries: (granularity: 'daily' | 'weekly' | 'monthly' = 'daily') =>
+        request<AdminAIUsagePoint[]>(`/admin/ai/usage-series?granularity=${granularity}`),
+      users: (params?: { q?: string; days?: number; page?: number; pageSize?: number }) => {
+        const qs = new URLSearchParams()
+        if (params?.q) qs.set('q', params.q)
+        if (params?.days) qs.set('days', String(params.days))
+        if (params?.page) qs.set('page', String(params.page))
+        if (params?.pageSize) qs.set('pageSize', String(params.pageSize))
+        const qStr = qs.toString()
+        return paginatedRequest<AdminAIUserUsage>(`/admin/ai/users${qStr ? `?${qStr}` : ''}`)
+      },
+      logs: (params?: {
+        q?: string
+        status?: string
+        errorsOnly?: boolean
+        provider?: string
+        feature?: string
+        page?: number
+        pageSize?: number
+      }) => {
+        const qs = new URLSearchParams()
+        if (params?.q) qs.set('q', params.q)
+        if (params?.status) qs.set('status', params.status)
+        if (params?.errorsOnly) qs.set('errorsOnly', 'true')
+        if (params?.provider) qs.set('provider', params.provider)
+        if (params?.feature) qs.set('feature', params.feature)
+        if (params?.page) qs.set('page', String(params.page))
+        if (params?.pageSize) qs.set('pageSize', String(params.pageSize))
+        const qStr = qs.toString()
+        return paginatedRequest<AdminAIUsageLog>(`/admin/ai/logs${qStr ? `?${qStr}` : ''}`)
+      },
+      settings: () => request<AdminAISettings>('/admin/ai/settings'),
+      updateSettings: (data: {
+        aiEnabled?: boolean
+        provider?: string
+        modelName?: string
+        embeddingModel?: string
+        temperature?: number
+        maxOutputTokens?: number
+        rateLimitPerMinute?: number
+        defaultDailyTokenLimit?: number
+        creditResetPeriod?: 'monthly' | 'daily' | 'total'
+      }) => request<AdminAISettings>('/admin/ai/settings', { method: 'PATCH', body: JSON.stringify(data) }),
+      updateUserLimit: (userId: string, tokenLimit: number | null) =>
+        request<AdminAIUserUsage>(`/admin/ai/users/${userId}/limit`, {
+          method: 'PATCH',
+          body: JSON.stringify({ tokenLimit }),
+        }),
+      reindexKnowledge: (force = false) =>
+        request<AdminKBReindexResult>(`/admin/ai/knowledge/reindex?force=${force ? 'true' : 'false'}`, {
+          method: 'POST',
+        }),
+    },
+  },
+  ai: {
+    usageMe: () => request<UserAIUsageSummary>('/ai/usage/me'),
+    settings: () => request<UserAISettings>('/ai/settings'),
+    updateSettings: (data: {
+      keySource?: 'platform' | 'byok'
+      customProvider?: string | null
+      customModelName?: string | null
+      customApiKey?: string | null
+      clearApiKey?: boolean
+    }) => request<UserAISettings>('/ai/settings', { method: 'PATCH', body: JSON.stringify(data) }),
+    testKey: (data: { provider?: string; modelName?: string; apiKey?: string }) =>
+      request<UserAIKeyTestResult>('/ai/settings/test', { method: 'POST', body: JSON.stringify(data) }),
+    conversations: (params?: { page?: number; pageSize?: number }) => {
+      const qs = new URLSearchParams()
+      if (params?.page) qs.set('page', String(params.page))
+      if (params?.pageSize) qs.set('pageSize', String(params.pageSize))
+      const qStr = qs.toString()
+      return paginatedRequest<AIConversationSummary>(`/ai/assistant/conversations${qStr ? `?${qStr}` : ''}`)
+    },
+    conversation: (id: string) => request<AIConversationDetail>(`/ai/assistant/conversations/${id}`),
+    deleteConversation: (id: string) =>
+      request<unknown>(`/ai/assistant/conversations/${id}`, { method: 'DELETE' }),
+    feedback: (messageId: string, feedback: 'up' | 'down' | null) =>
+      request<AIMessageRecord>(`/ai/assistant/messages/${messageId}/feedback`, {
+        method: 'POST',
+        body: JSON.stringify({ feedback }),
+      }),
   },
 }
 
@@ -1768,4 +1851,175 @@ export type AdminAuditLog = {
   details: Record<string, unknown>
   ipAddress?: string | null
   createdAt: string
+}
+
+export type UserAIUsageSummary = {
+  aiEnabled: boolean
+  provider: string
+  modelName: string
+  keySource: 'platform' | 'byok'
+  hasOwnKey: boolean
+  tokensUsedToday: number
+  dailyTokenLimit: number
+  requestsToday: number
+  platformTokensUsed: number
+  platformTokenLimit: number
+  remainingPlatformTokens: number | null
+  creditsExhausted: boolean
+  creditResetPeriod: 'monthly' | 'daily' | 'total'
+}
+
+export type UserAISettings = {
+  aiEnabled: boolean
+  keySource: 'platform' | 'byok'
+  hasOwnKey: boolean
+  customProvider: string | null
+  customModelName: string | null
+  platformProvider: string
+  platformModelName: string
+  platformTokensUsed: number
+  platformTokenLimit: number
+  remainingPlatformTokens: number | null
+  creditsExhausted: boolean
+  creditResetPeriod: 'monthly' | 'daily' | 'total'
+  supportedProviders: string[]
+  defaultModelsByProvider: Record<string, string>
+}
+
+export type UserAIKeyTestResult = {
+  ok: boolean
+  provider: string
+  modelName: string
+  message: string
+}
+
+export type AIMessageRecord = {
+  id: string
+  conversationId: string
+  role: 'user' | 'assistant'
+  content: string
+  citations: { label: string; href: string; external?: boolean }[]
+  actions: { label: string; href: string }[]
+  feedback: 'up' | 'down' | null
+  status: 'complete' | 'stopped' | 'error' | 'streaming'
+  pageLabel?: string | null
+  createdAt: string
+}
+
+export type AIConversationSummary = {
+  id: string
+  title: string
+  agentType: string
+  lastPageKey?: string | null
+  messageCount: number
+  createdAt: string
+  updatedAt: string
+}
+
+export type AIConversationDetail = {
+  id: string
+  title: string
+  agentType: string
+  lastPageKey?: string | null
+  createdAt: string
+  updatedAt: string
+  messages: AIMessageRecord[]
+}
+
+export type AdminAIOverview = {
+  totalInputTokens: number
+  totalOutputTokens: number
+  totalTokens: number
+  totalRequests: number
+  successfulRequests: number
+  failedRequests: number
+  successRate: number
+  avgLatencyMs: number
+  activeProvider: string
+  activeModel: string
+  aiEnabled: boolean
+  apiKeyConfigured: boolean
+  kbDocuments: number
+  kbChunks: number
+}
+
+export type AdminAIUsagePoint = {
+  bucket: string
+  inputTokens: number
+  outputTokens: number
+  totalTokens: number
+  requests: number
+  failedRequests: number
+}
+
+export type AdminAIUserUsage = {
+  userId: string | null
+  userName: string
+  userEmail: string
+  workspaceId: string
+  workspaceName: string
+  totalRequests: number
+  failedRequests: number
+  inputTokens: number
+  outputTokens: number
+  totalTokens: number
+  platformTokensUsed: number
+  byokTokensUsed: number
+  tokenLimit: number | null
+  effectiveTokenLimit: number
+  keySource: 'platform' | 'byok'
+  hasOwnKey: boolean
+  lastUsedAt: string | null
+}
+
+export type AdminAIUsageLog = {
+  id: string
+  workspaceId: string
+  workspaceName: string
+  userId: string | null
+  userEmail: string
+  conversationId: string | null
+  feature: string
+  keySource: 'platform' | 'byok'
+  provider: string
+  modelName: string
+  inputTokens: number
+  outputTokens: number
+  cachedTokens: number
+  totalTokens: number
+  providerRequests: number
+  latencyMs: number
+  status: string
+  errorCode: string | null
+  errorMessage: string | null
+  pageContext: string | null
+  promptPreview: string | null
+  toolCalls: string[]
+  requestId: string | null
+  createdAt: string
+}
+
+export type AdminAISettings = {
+  aiEnabled: boolean
+  provider: string
+  modelName: string
+  embeddingModel: string
+  temperature: number
+  maxOutputTokens: number
+  rateLimitPerMinute: number
+  defaultDailyTokenLimit: number
+  creditResetPeriod: 'monthly' | 'daily' | 'total'
+  apiKeyConfigured: boolean
+  supportedProviders: string[]
+  kbDocuments: number
+  kbChunks: number
+  kbEmbeddedChunks: number
+  kbLastIndexedAt: string | null
+}
+
+export type AdminKBReindexResult = {
+  documentsScanned: number
+  documentsUpdated: number
+  chunksCreated: number
+  embeddedChunks: number
 }

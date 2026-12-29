@@ -1,7 +1,7 @@
 'use client'
 
 import { useCallback, useEffect, useState } from 'react'
-import { Gauge, RefreshCw } from 'lucide-react'
+import { AlertTriangle, CheckCircle2, Gauge, KeyRound, RefreshCw, Sparkles, Trash2 } from 'lucide-react'
 import { toast } from 'sonner'
 import { Button } from '@/components/ui/button'
 import { Input } from '@/components/ui/input'
@@ -10,7 +10,7 @@ import { Switch } from '@/components/ui/switch'
 import { Textarea } from '@/components/ui/textarea'
 import { PageHeader, NativeSelect } from '@/components/app/shared'
 import { Skeleton } from '@/components/ui/skeleton'
-import { api, type WorkspaceSesQuota, type WorkspaceSettings } from '@/lib/api'
+import { api, type UserAISettings, type WorkspaceSesQuota, type WorkspaceSettings } from '@/lib/api'
 import { loadUser, saveSession } from '@/lib/session'
 import { cn } from '@/lib/utils'
 
@@ -19,6 +19,7 @@ const sections = [
   'Brand Settings',
   'Email Sending Defaults',
   'AWS Settings',
+  'AI Settings',
 ] as const
 type Section = (typeof sections)[number]
 
@@ -94,6 +95,41 @@ export default function SettingsPage() {
   const [sesQuota, setSesQuota] = useState<WorkspaceSesQuota | null>(null)
   const [quotaLoading, setQuotaLoading] = useState(false)
 
+  // AI Settings (Per-User Credits & BYOK)
+  const [aiSettings, setAiSettings] = useState<UserAISettings | null>(null)
+  const [aiLoading, setAiLoading] = useState(false)
+  const [aiSaving, setAiSaving] = useState(false)
+  const [aiTesting, setAiTesting] = useState(false)
+  const [aiTestResult, setAiTestResult] = useState<{ ok: boolean; message: string } | null>(null)
+  const [aiKeySource, setAiKeySource] = useState<'platform' | 'byok'>('platform')
+  const [aiProvider, setAiProvider] = useState('gemini')
+  const [aiModelName, setAiModelName] = useState('')
+  const [aiApiKey, setAiApiKey] = useState('')
+  const [replacingAiKey, setReplacingAiKey] = useState(false)
+
+  const loadAiSettings = useCallback(async () => {
+    setAiLoading(true)
+    try {
+      const data = await api.ai.settings()
+      setAiSettings(data)
+      setAiKeySource(data.keySource)
+      const provider = data.customProvider || data.platformProvider || 'gemini'
+      setAiProvider(provider)
+      setAiModelName(
+        data.customModelName ||
+        data.defaultModelsByProvider?.[provider] ||
+        data.platformModelName ||
+        '',
+      )
+      setAiApiKey('')
+      setReplacingAiKey(false)
+    } catch {
+      setAiSettings(null)
+    } finally {
+      setAiLoading(false)
+    }
+  }, [])
+
   const loadSesQuota = useCallback(async () => {
     setQuotaLoading(true)
     try {
@@ -113,6 +149,7 @@ export default function SettingsPage() {
     else if (param === 'brand') setSection('Brand Settings')
     else if (param === 'sending') setSection('Email Sending Defaults')
     else if (param === 'profile') setSection('Workspace Profile')
+    else if (param === 'ai') setSection('AI Settings')
   }, [])
 
   useEffect(() => {
@@ -121,9 +158,75 @@ export default function SettingsPage() {
       .then((ws) => {
         setWorkspace(ws)
         void loadSesQuota()
+        void loadAiSettings()
       })
       .catch((err) => setError(err instanceof Error ? err.message : 'Could not load the workspace'))
-  }, [loadSesQuota])
+  }, [loadSesQuota, loadAiSettings])
+
+  const handleAiProviderChange = (nextProvider: string) => {
+    setAiProvider(nextProvider)
+    setAiTestResult(null)
+    const defaultModel = aiSettings?.defaultModelsByProvider?.[nextProvider]
+    if (defaultModel) {
+      setAiModelName(defaultModel)
+    }
+  }
+
+  const handleSaveAiSettings = async (clearKey = false) => {
+    if (aiKeySource === 'byok' && !clearKey && !aiSettings?.hasOwnKey && !aiApiKey.trim()) {
+      toast.error('Please enter your API key before switching to My Own API Key mode.')
+      return
+    }
+    setAiSaving(true)
+    setAiTestResult(null)
+    try {
+      const saved = await api.ai.updateSettings({
+        keySource: clearKey ? 'platform' : aiKeySource,
+        customProvider: aiProvider,
+        customModelName: aiModelName.trim() || undefined,
+        customApiKey: clearKey ? undefined : aiApiKey.trim() || undefined,
+        clearApiKey: clearKey,
+      })
+      setAiSettings(saved)
+      setAiKeySource(saved.keySource)
+      setAiProvider(saved.customProvider || saved.platformProvider || 'gemini')
+      setAiModelName(
+        saved.customModelName ||
+        saved.defaultModelsByProvider?.[saved.customProvider || saved.platformProvider || 'gemini'] ||
+        saved.platformModelName ||
+        '',
+      )
+      setAiApiKey('')
+      setReplacingAiKey(false)
+      window.dispatchEvent(new Event('zozo-ai-settings-updated'))
+      toast.success(clearKey ? 'Personal API key removed. Switched to Platform Credits.' : 'AI settings saved')
+    } catch (err) {
+      toast.error(err instanceof Error ? err.message : 'Could not save AI settings')
+    } finally {
+      setAiSaving(false)
+    }
+  }
+
+  const handleTestAiKey = async () => {
+    setAiTesting(true)
+    setAiTestResult(null)
+    try {
+      const res = await api.ai.testKey({
+        provider: aiProvider,
+        modelName: aiModelName.trim() || undefined,
+        apiKey: aiApiKey.trim() || undefined,
+      })
+      setAiTestResult({ ok: res.ok, message: res.message })
+      if (res.ok) toast.success(res.message)
+      else toast.error(res.message)
+    } catch (err) {
+      const msg = err instanceof Error ? err.message : 'Key test failed'
+      setAiTestResult({ ok: false, message: msg })
+      toast.error(msg)
+    } finally {
+      setAiTesting(false)
+    }
+  }
 
   const save = async (event: React.FormEvent) => {
     event.preventDefault()
@@ -246,6 +349,25 @@ export default function SettingsPage() {
                           isAwsConfigured ? 'bg-emerald-500' : 'bg-amber-500',
                         )}
                         title={isAwsConfigured ? 'AWS SES Connected' : 'AWS Keys Not Configured'}
+                      />
+                    )}
+                    {item === 'AI Settings' && aiSettings && (
+                      <span
+                        className={cn(
+                          'ml-2 size-2 rounded-full',
+                          aiSettings.keySource === 'byok'
+                            ? 'bg-emerald-500'
+                            : aiSettings.creditsExhausted
+                              ? 'bg-amber-500'
+                              : 'bg-emerald-500',
+                        )}
+                        title={
+                          aiSettings.keySource === 'byok'
+                            ? 'Using your own API key'
+                            : aiSettings.creditsExhausted
+                              ? 'Platform AI credits exhausted'
+                              : 'Platform AI credits active'
+                        }
                       />
                     )}
                   </button>
@@ -666,11 +788,10 @@ export default function SettingsPage() {
                           <div
                             className="h-full rounded-full bg-primary transition-all"
                             style={{
-                              width: `${
-                                sesQuota.max24HourSend > 0
-                                  ? Math.min(100, (sesQuota.sentLast24Hours / sesQuota.max24HourSend) * 100)
-                                  : 0
-                              }%`,
+                              width: `${sesQuota.max24HourSend > 0
+                                ? Math.min(100, (sesQuota.sentLast24Hours / sesQuota.max24HourSend) * 100)
+                                : 0
+                                }%`,
                             }}
                           />
                         </div>
@@ -968,7 +1089,7 @@ export default function SettingsPage() {
                             title={
                               workspace.awsS3MediaEnabled
                                 ? workspace.s3BucketName ||
-                                  'S3 bucket not verified/created (using Inline MIME fallback)'
+                                'S3 bucket not verified/created (using Inline MIME fallback)'
                                 : 'Local Storage + Inline MIME (CID)'
                             }
                           >
@@ -997,15 +1118,337 @@ export default function SettingsPage() {
               </div>
             )}
 
-            <div className="flex items-center justify-start">
-              <Button type="submit" className="px-6 font-medium" disabled={pending}>
-                {pending
-                  ? 'Saving…'
-                  : section === 'AWS Settings'
-                    ? 'Save Connection Settings'
-                    : 'Save Changes'}
-              </Button>
-            </div>
+            {section === 'AI Settings' && (
+              <div className="space-y-6">
+                {/* Platform Credits Overview Card */}
+                <div className="rounded-xl border border-border bg-card p-6 shadow-2xs">
+                  <div className="mb-5 flex flex-wrap items-start justify-between gap-3 border-b border-border pb-4">
+                    <div>
+                      <div className="flex items-center gap-2">
+                        <h2 className="text-base font-semibold text-foreground">Platform AI Credits</h2>
+                      </div>
+                      <p className="mt-1 text-xs text-muted-foreground">
+                        Track your included ZozoMarket AI token allowance or switch to your own API key anytime.
+                      </p>
+                    </div>
+                    <Button
+                      type="button"
+                      variant="outline"
+                      size="sm"
+                      disabled={aiLoading}
+                      onClick={() => void loadAiSettings()}
+                      className="gap-1.5"
+                    >
+                      <RefreshCw className={cn('size-3.5', aiLoading && 'animate-spin')} />
+                      Refresh
+                    </Button>
+                  </div>
+
+                  {aiLoading && !aiSettings ? (
+                    <div className="space-y-3">
+                      <Skeleton className="h-4 w-48" />
+                      <Skeleton className="h-3 w-full rounded-full" />
+                    </div>
+                  ) : aiSettings ? (
+                    <div className="space-y-4">
+                      <div className="flex flex-wrap items-center justify-between gap-2 text-sm">
+                        <div className="flex items-center gap-2">
+                          <span className="font-medium text-foreground">
+                            {aiSettings.platformTokensUsed.toLocaleString()} /{' '}
+                            {aiSettings.platformTokenLimit === 0
+                              ? 'Unlimited'
+                              : `${aiSettings.platformTokenLimit.toLocaleString()} tokens`}
+                          </span>
+                          <span className="rounded-full border border-border bg-muted px-2 py-0.5 text-[11px] font-medium text-muted-foreground">
+                            {aiSettings.creditResetPeriod === 'monthly'
+                              ? 'Resets monthly (1st UTC)'
+                              : aiSettings.creditResetPeriod === 'daily'
+                                ? 'Resets daily (UTC)'
+                                : 'One-time starter pool'}
+                          </span>
+                        </div>
+                        <span
+                          className={cn(
+                            'text-xs font-medium',
+                            aiSettings.creditsExhausted ? 'text-amber-600 dark:text-amber-400' : 'text-muted-foreground',
+                          )}
+                        >
+                          {aiSettings.platformTokenLimit === 0
+                            ? 'Unlimited platform credits'
+                            : aiSettings.creditsExhausted
+                              ? '0 tokens remaining'
+                              : `${(aiSettings.remainingPlatformTokens ?? 0).toLocaleString()} tokens remaining`}
+                        </span>
+                      </div>
+
+                      {aiSettings.platformTokenLimit > 0 && (
+                        <div className="h-2.5 w-full overflow-hidden rounded-full bg-muted">
+                          <div
+                            className={cn(
+                              'h-full rounded-full transition-all',
+                              aiSettings.creditsExhausted
+                                ? 'bg-amber-500'
+                                : aiSettings.platformTokensUsed / aiSettings.platformTokenLimit > 0.8
+                                  ? 'bg-amber-500'
+                                  : 'bg-primary',
+                            )}
+                            style={{
+                              width: `${Math.min(
+                                100,
+                                Math.round((aiSettings.platformTokensUsed / aiSettings.platformTokenLimit) * 100),
+                              )}%`,
+                            }}
+                          />
+                        </div>
+                      )}
+
+                      {aiSettings.creditsExhausted && aiSettings.keySource === 'platform' && (
+                        <div className="flex items-start gap-2.5 rounded-lg border border-amber-500/40 bg-amber-500/10 p-3 text-xs text-amber-800 dark:text-amber-200">
+                          <AlertTriangle className="mt-0.5 size-4 shrink-0" />
+                          <div>
+                            <p className="font-semibold">Your platform AI credits have run out.</p>
+                            <p className="mt-0.5">
+                              Add your own Gemini, OpenAI, or Anthropic API key below and switch to{' '}
+                              <span className="font-medium">My Own API Key</span> to continue using Zozo AI without interruption.
+                            </p>
+                          </div>
+                        </div>
+                      )}
+                    </div>
+                  ) : (
+                    <p className="text-xs text-muted-foreground">Unable to load AI credit status.</p>
+                  )}
+                </div>
+
+                {/* Active AI Key Source Mode Selector */}
+                <div className="rounded-xl border border-border bg-card p-6 shadow-2xs">
+                  <div className="mb-5 border-b border-border pb-4">
+                    <h2 className="text-base font-semibold text-foreground">Current AI Usage Mode</h2>
+                    <p className="mt-1 text-xs text-muted-foreground">
+                      Choose whether Zozo AI runs on your included platform credits or your own personal API key.
+                    </p>
+                  </div>
+
+                  <div className="grid grid-cols-1 gap-4 sm:grid-cols-2">
+                    <button
+                      type="button"
+                      onClick={() => setAiKeySource('platform')}
+                      className={cn(
+                        'flex cursor-pointer flex-col items-start rounded-xl border p-4 text-left transition-all',
+                        aiKeySource === 'platform'
+                          ? 'border-primary bg-primary/5 ring-2 ring-primary/20'
+                          : 'border-border bg-background hover:border-primary/40',
+                      )}
+                    >
+                      <div className="flex w-full items-center justify-between gap-2">
+                        <span className="text-sm font-semibold text-foreground">Platform Credits</span>
+                        {aiKeySource === 'platform' && (
+                          <span className="rounded-full bg-primary px-2 py-0.5 text-[10px] font-semibold text-primary-foreground">
+                            Active
+                          </span>
+                        )}
+                      </div>
+                      <p className="mt-1.5 text-xs leading-relaxed text-muted-foreground">
+                        Uses ZozoMarket&apos;s managed AI up to your allocated token limit.
+                      </p>
+                    </button>
+
+                    <button
+                      type="button"
+                      onClick={() => setAiKeySource('byok')}
+                      className={cn(
+                        'flex cursor-pointer flex-col items-start rounded-xl border p-4 text-left transition-all',
+                        aiKeySource === 'byok'
+                          ? 'border-primary bg-primary/5 ring-2 ring-primary/20'
+                          : 'border-border bg-background hover:border-primary/40',
+                      )}
+                    >
+                      <div className="flex w-full items-center justify-between gap-2">
+                        <span className="text-sm font-semibold text-foreground">Own API Key</span>
+                        {aiKeySource === 'byok' && (
+                          <span className="rounded-full bg-primary px-2 py-0.5 text-[10px] font-semibold text-primary-foreground">
+                            Active
+                          </span>
+                        )}
+                      </div>
+                      <p className="mt-1.5 text-xs leading-relaxed text-muted-foreground">
+                        Uses your own Gemini, OpenAI, or Anthropic API key. Usage does not count against platform credit limits.
+                      </p>
+                    </button>
+                  </div>
+
+                  {/* BYOK Credentials Form */}
+                  <div className="mt-6 space-y-5 border-t border-border pt-6">
+                    <div className="flex items-center justify-between gap-2">
+                      <div className="flex items-center gap-2">
+                        <KeyRound className="size-4 text-muted-foreground" />
+                        <h3 className="text-sm font-semibold text-foreground">Personal API Key Configuration</h3>
+                      </div>
+                      {aiSettings?.hasOwnKey && (
+                        <span className="inline-flex items-center gap-1 rounded-full bg-emerald-500/15 px-2.5 py-0.5 text-[11px] font-medium text-emerald-700 dark:text-emerald-300">
+                          <CheckCircle2 className="size-3" />
+                          Encrypted key saved
+                        </span>
+                      )}
+                    </div>
+
+                    <div className="grid max-w-2xl grid-cols-1 gap-5 sm:grid-cols-2">
+                      <Field id="ai-provider" label="AI Provider">
+                        <NativeSelect
+                          label="AI provider"
+                          value={aiProvider}
+                          onChange={handleAiProviderChange}
+                          options={(aiSettings?.supportedProviders ?? ['gemini', 'openai', 'anthropic']).map((p) => ({
+                            value: p,
+                            label:
+                              p === 'gemini'
+                                ? 'Google Gemini'
+                                : p === 'openai'
+                                  ? 'OpenAI'
+                                  : p === 'anthropic'
+                                    ? 'Anthropic Claude'
+                                    : p,
+                          }))}
+                        />
+                      </Field>
+
+                      <Field
+                        id="ai-model"
+                        label="Model Name"
+                        help="Leave the default or enter any supported model ID for your provider."
+                      >
+                        <Input
+                          id="ai-model"
+                          value={aiModelName}
+                          placeholder={aiSettings?.defaultModelsByProvider?.[aiProvider] || 'gemini-2.5-flash'}
+                          onChange={(e) => {
+                            setAiModelName(e.target.value)
+                            setAiTestResult(null)
+                          }}
+                        />
+                      </Field>
+                    </div>
+
+                    <div className="max-w-2xl">
+                      <Field
+                        id="ai-api-key"
+                        label="API Key"
+                        help="The key is encrypted."
+                      >
+                        {aiSettings?.hasOwnKey && !replacingAiKey ? (
+                          <div className="flex flex-wrap items-center gap-2">
+                            <Input
+                              id="ai-api-key"
+                              type="password"
+                              value="••••••••••••••••••••••••••••"
+                              disabled
+                              className="flex-1 font-mono"
+                            />
+                            <Button
+                              type="button"
+                              variant="outline"
+                              size="sm"
+                              onClick={() => setReplacingAiKey(true)}
+                            >
+                              Replace Key
+                            </Button>
+                            <Button
+                              type="button"
+                              variant="outline"
+                              size="sm"
+                              disabled={aiSaving}
+                              onClick={() => void handleSaveAiSettings(true)}
+                              className="gap-1 text-destructive hover:text-destructive"
+                            >
+                              <Trash2 className="size-3.5" />
+                              Remove
+                            </Button>
+                          </div>
+                        ) : (
+                          <div className="flex flex-wrap items-center gap-2">
+                            <Input
+                              id="ai-api-key"
+                              type="password"
+                              autoComplete="new-password"
+                              placeholder={
+                                aiProvider === 'gemini'
+                                  ? 'AIza...'
+                                  : aiProvider === 'openai'
+                                    ? 'sk-...'
+                                    : 'sk-ant-...'
+                              }
+                              value={aiApiKey}
+                              onChange={(e) => {
+                                setAiApiKey(e.target.value)
+                                setAiTestResult(null)
+                              }}
+                              className="flex-1 font-mono"
+                            />
+                            {aiSettings?.hasOwnKey && replacingAiKey && (
+                              <Button
+                                type="button"
+                                variant="ghost"
+                                size="sm"
+                                onClick={() => {
+                                  setReplacingAiKey(false)
+                                  setAiApiKey('')
+                                }}
+                              >
+                                Cancel
+                              </Button>
+                            )}
+                          </div>
+                        )}
+                      </Field>
+                    </div>
+
+                    {aiTestResult && (
+                      <div
+                        className={cn(
+                          'max-w-2xl rounded-lg border px-3.5 py-2.5 text-xs',
+                          aiTestResult.ok
+                            ? 'border-emerald-500/30 bg-emerald-500/10 text-emerald-700 dark:text-emerald-300'
+                            : 'border-destructive/30 bg-destructive/10 text-destructive',
+                        )}
+                      >
+                        {aiTestResult.message}
+                      </div>
+                    )}
+
+                    <div className="flex flex-wrap items-center gap-3 pt-1">
+                      <Button
+                        type="button"
+                        disabled={aiSaving}
+                        onClick={() => void handleSaveAiSettings(false)}
+                        className="px-6 font-medium"
+                      >
+                        {aiSaving ? 'Saving…' : 'Save AI Settings'}
+                      </Button>
+                      <Button
+                        type="button"
+                        variant="outline"
+                        disabled={aiTesting || (!aiApiKey.trim() && !aiSettings?.hasOwnKey)}
+                        onClick={() => void handleTestAiKey()}
+                      >
+                        {aiTesting ? 'Testing…' : 'Test Connection'}
+                      </Button>
+                    </div>
+                  </div>
+                </div>
+              </div>
+            )}
+
+            {section !== 'AI Settings' && (
+              <div className="flex items-center justify-start">
+                <Button type="submit" className="px-6 font-medium" disabled={pending}>
+                  {pending
+                    ? 'Saving…'
+                    : section === 'AWS Settings'
+                      ? 'Save Connection Settings'
+                      : 'Save Changes'}
+                </Button>
+              </div>
+            )}
           </form>
         </div>
       )}

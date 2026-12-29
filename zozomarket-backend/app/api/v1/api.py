@@ -3,6 +3,8 @@ from fastapi import APIRouter, Depends
 from app.api.deps import require_user
 from app.api.v1.endpoints import (
     admin,
+    admin_ai,
+    ai,
     analytics,
     auth,
     automations,
@@ -34,12 +36,14 @@ for module in (
     analytics,
     automations,
     workspace,
+    ai,
 ):
     private_router.include_router(module.router)
 
 api_router = APIRouter()
 api_router.include_router(auth.router)
 api_router.include_router(admin.router)
+api_router.include_router(admin_ai.router)
 api_router.include_router(private_router)
 # Public endpoints: embedded forms, email tracking links, provider webhooks (own auth).
 api_router.include_router(forms.public_router)

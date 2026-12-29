@@ -109,6 +109,23 @@ class Settings(BaseSettings):
     MEDIA_URL_PATH: str = "/media"
     MEDIA_MAX_UPLOAD_MB: int = 50
 
+    # --- AI Platform Assistant (Provider-Agnostic) ---
+    AI_ENABLED: bool = True
+    AI_PROVIDER: str = "gemini"
+    AI_MODEL: str = "gemini-2.5-flash"
+    AI_EMBEDDING_PROVIDER: Literal["local", "gemini", "openai", "none"] = "local"
+    AI_EMBEDDING_MODEL: str = "BAAI/bge-small-en-v1.5"
+    AI_EMBEDDING_DIMENSIONS: int = 384
+    AI_EMBEDDING_CACHE_DIR: Path = BASE_DIR / "storage" / "models"
+    AI_API_KEY: SecretStr | None = None
+    AI_TEMPERATURE: float = 0.3
+    AI_MAX_OUTPUT_TOKENS: int = 4096
+    AI_REQUEST_TIMEOUT_SECONDS: int = 45
+    AI_RATE_LIMIT_PER_MINUTE: int = 15
+    AI_DAILY_TOKEN_LIMIT_DEFAULT: int = 100_000
+    AI_KB_VECTOR_ENABLED: bool = True
+    AI_DOCS_DIR: Path = BASE_DIR.parent / "documentation"
+
     @field_validator("API_KEYS", "CORS_ORIGINS", mode="before")
     @classmethod
     def _split_csv(cls, value: object) -> object:
