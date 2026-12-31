@@ -681,6 +681,7 @@ def _block_html(
     *,
     gstyle: Mapping[str, Any] | None = None,
     css_rules: list[str] | None = None,
+    in_column: bool = False,
 ) -> str:
     style = gstyle or _resolve_global_style(None)
     kind = block.get("type")
@@ -747,8 +748,8 @@ def _block_html(
         src = _url(block.get("image"))
         width = _px(block.get("width"), 160, 40, 320)
         return (
-            f'<tr><td style="{cell}"><img src="{src}" alt="{text}" width="{width}" '
-            f'style="display:inline-block;width:{width}px;max-width:100%;height:auto;border:0;">'
+            f'<tr><td style="{cell}"><img src="{src}" alt="{text}" '
+            f'style="display:inline-block;max-width:{width}px;max-height:56px;width:auto;height:auto;border:0;">'
             "</td></tr>"
         )
     if kind == "button":
@@ -839,7 +840,7 @@ def _block_html(
                 c_border_css = _container_border_css(cstyle)
                 inner_td_style = f"{c_bg_css}{c_pad_css}{c_border_css}"
                 child_rows = "".join(
-                    _block_html(child, gstyle=style, css_rules=css_rules)
+                    _block_html(child, gstyle=style, css_rules=css_rules, in_column=True)
                     for child in (col_blocks if isinstance(col_blocks, list) else [])
                 )
                 if not child_rows:
@@ -907,6 +908,18 @@ def _block_html(
         )
     if kind == "paragraph":
         safe_body = sanitize_rich_html(raw_text, link_color=link_color)
+        if border_css_block and not in_column:
+            outer_bg = str(style["content_bg"])
+            inner_cell = (
+                f"padding:{pad_css};text-align:{align};color:{color};"
+                f"font-size:{size}px;font-family:{family};line-height:{lh};{ls_css}{fw_css}"
+            )
+            return (
+                f'<tr><td style="padding:10px 32px;background-color:{outer_bg};">'
+                f'<table role="presentation" width="100%" cellpadding="0" cellspacing="0" '
+                f'style="background-color:{bg};{border_css_block}">'
+                f'<tr><td style="{inner_cell}">{safe_body}</td></tr></table></td></tr>'
+            )
         return f'<tr><td style="{cell}">{safe_body}</td></tr>'
     if kind == "footer":
         show_unsub = bool(_get(block, "show_unsubscribe", "showUnsubscribe", True))

@@ -10,6 +10,7 @@ from app.models.ai import (
     AISettings,
     AIUsageLog,
     UserAIConfig,
+    WorkspaceAIMemory,
 )
 from app.models.automation import (
     Automation,
@@ -63,6 +64,7 @@ __all__ = [
     "TriggerType",
     "User",
     "UserAIConfig",
+    "WorkspaceAIMemory",
     "Workspace",
     "contact_tags",
 ]

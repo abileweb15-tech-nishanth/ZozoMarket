@@ -212,7 +212,12 @@ export function BlockView({
             <img
               src={block.image}
               alt={display(block.text)}
-              style={{ width: block.width ?? 160, maxWidth: '100%', height: 'auto' }}
+              style={{
+                maxWidth: block.width ?? 160,
+                maxHeight: 56,
+                width: 'auto',
+                height: 'auto',
+              }}
               className="inline-block"
             />
           ) : (
@@ -233,7 +238,25 @@ export function BlockView({
       )
     }
 
-    case 'paragraph':
+    case 'paragraph': {
+      const hasInsetCard = !inColumn && (block.borderWidth ?? 0) > 0
+      if (hasInsetCard) {
+        return (
+          <div
+            style={{
+              padding: '10px 32px',
+              backgroundColor: globalStyle?.contentBg || '#ffffff',
+            }}
+          >
+            <div
+              style={style}
+              className={cn(linkCls)}
+              onClick={suppressNavClick}
+              dangerouslySetInnerHTML={{ __html: renderHtml(block.text) }}
+            />
+          </div>
+        )
+      }
       return (
         <div
           style={style}
@@ -242,6 +265,7 @@ export function BlockView({
           dangerouslySetInnerHTML={{ __html: renderHtml(block.text) }}
         />
       )
+    }
 
     case 'image':
       return (

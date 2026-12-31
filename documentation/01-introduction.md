@@ -20,7 +20,8 @@ This documentation is written from the perspective of the people who use ZozoMar
 | **Tags** | Label contacts (for example *VIP Customers*, *Newsletter Weekly*, *WordPress Lead*) with automatic cascade updates | `Audience & Tools → Tags` |
 | **Forms & Landing Pages** | Capture leads via hosted `/f/<slug>` pages, Shadow DOM website widgets, WordPress embeds, and timed popups — [Read the dedicated guide](06-forms-and-landing-pages) | `Audience & Tools → Forms & Landing Pages` |
 | **Media Library** | Upload and host campaign images in Amazon S3 (or inline MIME fallback) | `Audience & Tools → Media Library` |
-| **Visual Email Builder** | Design responsive HTML emails with a 4-tab toolkit (`Blocks`, `Layouts`, `Style`, `Media`), per-column styling, and merge tags | `Email Campaigns → Create Campaign` |
+| **Visual & AI Email Builder** | Design responsive HTML emails visually with a 4-tab toolkit (`Blocks`, `Layouts`, `Style`, `Media`) or let **Zozo AI** generate and refine Visual & HTML emails from plain-English prompts | `Email Campaigns → Create Campaign` |
+| **Zozo AI Assistant** | Get instant, page-aware step-by-step help anywhere in the app via the top-right **Zozo AI** icon or `Ctrl+J` / `Cmd+J` — [Read the AI guide](13-ai-assistant-and-ai-email-builder) | `Top-right Header → Zozo AI` |
 | **Email Templates** | Browse brand-aware starter layouts or save and reuse your own designs | `Email Marketing → Email Templates` |
 | **Email Campaigns** | Estimate recipients, send test proofs, and dispatch or schedule broadcasts | `Email Marketing → Email Campaigns` |
 | **Email Automation** | Build trigger-based journeys with delays, `If / else` engagement branches, and optional **Admin Trigger Approval** notifications | `Email Marketing → Email Automation` |
@@ -96,6 +97,7 @@ flowchart TB
   - [Email Campaigns, Builder & Templates](10-email-campaigns-builder-and-templates)
   - [Email Automation](11-email-automation)
   - [Analytics, Media & Settings](12-analytics-media-and-settings)
+  - [Zozo AI Assistant & AI Email Builder](13-ai-assistant-and-ai-email-builder)
 - **Running locally or integrating with the API?** Open the [Developer Guide](07-developer-guide).
 
 > [!NOTE]

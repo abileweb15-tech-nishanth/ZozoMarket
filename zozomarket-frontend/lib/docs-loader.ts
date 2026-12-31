@@ -32,6 +32,7 @@ const GROUP_MAP: Record<string, { label: string; group: string; order?: number }
   '10-email-campaigns-builder-and-templates': { label: 'Campaigns, Builder & Templates', group: 'User Guides', order: 9 },
   '11-email-automation': { label: 'Email Automation', group: 'User Guides', order: 10 },
   '12-analytics-media-and-settings': { label: 'Analytics, Media & Settings', group: 'User Guides', order: 11 },
+  '13-ai-assistant-and-ai-email-builder': { label: 'AI Assistant & AI Builder', group: 'User Guides', order: 12 },
   '07-developer-guide': { label: 'Developer Guide', group: 'Developer Docs', order: 99 },
   '06-developer-guide': { label: 'Developer Guide', group: 'Developer Docs', order: 99 },
 }

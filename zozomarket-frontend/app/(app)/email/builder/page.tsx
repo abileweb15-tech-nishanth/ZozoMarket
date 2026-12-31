@@ -8,6 +8,7 @@ import {
   Check,
   ChevronDown,
   ChevronUp,
+  Code2,
   Columns2,
   FileText,
   GripVertical,
@@ -45,6 +46,16 @@ import { NativeSelect, Segmented } from '@/components/app/shared'
 import { BlockInspector } from '@/components/email-builder/block-inspector'
 import { BlockView } from '@/components/email-builder/block-view'
 import { ImportTemplateModal } from '@/components/email-builder/import-template-modal'
+import { AIEmailBuilderDock, type AIDockState } from '@/components/email-builder/ai-builder-dock'
+import { AIEmailDustOverlay, type DustPhase } from '@/components/email-builder/ai-dust-overlay'
+import {
+  AIEmailBuilderError,
+  generateEmailDesign,
+  generateEmailHtml,
+  type AIEmailMode,
+  type AIEmailStyle,
+  type AIEmailTone,
+} from '@/lib/email-builder-ai-client'
 import { MergeTagButton } from '@/components/app/merge-tag-button'
 import { SegmentSelect } from '@/components/app/segment-select'
 import {
@@ -147,6 +158,73 @@ function storedImage(asset: MediaAsset) {
   return asset.type === 'Image' && (asset.src.includes('/media/') || asset.src.startsWith('http'))
 }
 
+function formatHtmlCode(raw: string): string {
+  const src = raw.trim()
+  if (!src) return ''
+  const voidTags = new Set(['meta', 'link', 'br', 'hr', 'img', 'input', 'source', 'area', 'base', 'col', 'wbr'])
+  const inlineTags = new Set(['a', 'strong', 'b', 'em', 'i', 'u', 's', 'span', 'small', 'sub', 'sup', 'code', 'br', 'img'])
+  const tokens = src.replace(/>\s+</g, '><').split(/(<[^>]+>)/g).filter(Boolean)
+  const lines: string[] = []
+  let depth = 0
+  let inlineBuf = ''
+
+  const flushInline = () => {
+    const cleaned = inlineBuf.replace(/\s+/g, ' ').trim()
+    inlineBuf = ''
+    if (cleaned) lines.push(`${'  '.repeat(Math.max(0, depth))}${cleaned}`)
+  }
+
+  for (const tok of tokens) {
+    if (tok.startsWith('<!')) {
+      flushInline()
+      lines.push(`${'  '.repeat(Math.max(0, depth))}${tok.trim()}`)
+      continue
+    }
+    const closeMatch = tok.match(/^<\/([a-zA-Z0-9]+)\s*>$/)
+    if (closeMatch) {
+      const tag = closeMatch[1].toLowerCase()
+      if (inlineTags.has(tag)) {
+        inlineBuf += tok
+      } else {
+        flushInline()
+        depth = Math.max(0, depth - 1)
+        lines.push(`${'  '.repeat(depth)}${tok}`)
+      }
+      continue
+    }
+    const openMatch = tok.match(/^<([a-zA-Z0-9]+)(?:\s[^>]*)?(\/?)>$/)
+    if (openMatch) {
+      const tag = openMatch[1].toLowerCase()
+      const selfClose = Boolean(openMatch[2]) || voidTags.has(tag)
+      if (inlineTags.has(tag)) {
+        inlineBuf += tok
+      } else {
+        flushInline()
+        lines.push(`${'  '.repeat(Math.max(0, depth))}${tok}`)
+        if (!selfClose) depth += 1
+      }
+      continue
+    }
+    inlineBuf += tok
+  }
+  flushInline()
+  return lines.join('\n')
+}
+
+function isStarterBlankDesign(blocks: EmailBlock[], subject: string): boolean {
+  if (blocks.length === 0) return true
+  if (subject.trim().length > 0) return false
+  const hasStarterHeading = blocks.some(
+    (b) => b.type === 'heading' && b.text.trim() === 'Your first steps start here',
+  )
+  const hasStarterBanner = blocks.some(
+    (b) =>
+      b.type === 'banner' &&
+      b.bannerMeta?.headline === 'Glad to have you with us, {{first_name}}',
+  )
+  return hasStarterHeading && hasStarterBanner
+}
+
 function EmailBuilder() {
   const router = useRouter()
   const params = useSearchParams()
@@ -178,6 +256,31 @@ function EmailBuilder() {
   const [audienceMode, setAudienceMode] = useState<'all' | 'segment' | 'tags' | 'form'>('all')
   const [tagOptions, setTagOptions] = useState<{ name: string; count: number }[]>([])
   const [segments, setSegments] = useState<Segment[]>([])
+
+  // AI Email Builder state (Google Docs–style floating prompt + dust-particle reveal)
+  const [aiDockState, setAiDockState] = useState<AIDockState>('idle')
+  const [aiDustPhase, setAiDustPhase] = useState<DustPhase>('idle')
+  const [aiStageLabel, setAiStageLabel] = useState('Designing your email…')
+  const [aiLastRequest, setAiLastRequest] = useState<{
+    prompt: string
+    tone: AIEmailTone
+    mode: AIEmailMode
+    style: AIEmailStyle
+  } | null>(null)
+  const [aiLastSummary, setAiLastSummary] = useState('')
+  const [aiLastTheme, setAiLastTheme] = useState('')
+  const [aiLastThemeLabel, setAiLastThemeLabel] = useState('')
+  const [aiRevealKey, setAiRevealKey] = useState(0)
+  const aiAbortRef = useRef<AbortController | null>(null)
+  const aiPreSnapshotRef = useRef<{
+    blocks: EmailBlock[]
+    subject: string
+    preheader: string
+    globalStyle: TemplateGlobalStyle
+    htmlSource: string
+    htmlIsSource: boolean
+    customHtml: boolean
+  } | null>(null)
   const [forms, setForms] = useState<LeadForm[]>([])
   const [pickedSegment, setPickedSegment] = useState('')
   const [pickedTags, setPickedTags] = useState<string[]>([])
@@ -190,7 +293,7 @@ function EmailBuilder() {
   const [htmlSource, setHtmlSource] = useState('')
   const [customHtml, setCustomHtml] = useState(false)
   const [showSampleTags, setShowSampleTags] = useState(true)
-  const [showDetails, setShowDetails] = useState(true)
+  const [showDetails, setShowDetails] = useState(false)
   const [leftWidth, setLeftWidth] = useState(DEFAULT_LEFT_WIDTH)
   const [rightWidth, setRightWidth] = useState(DEFAULT_RIGHT_WIDTH)
   const [resizingSide, setResizingSide] = useState<'left' | 'right' | null>(null)
@@ -209,6 +312,8 @@ function EmailBuilder() {
   const selectedLoc = findBlockLocation(blocks, selectedId)
   const selected = selectedLoc?.block ?? null
   const readOnly = status === 'Sending' || status === 'Sent' || status === 'Failed'
+  const hasMeaningfulBlocks = blocks.length > 0 && !isStarterBlankDesign(blocks, subject)
+  const hasMeaningfulHtml = Boolean(htmlSource.trim()) && (customHtml || hasMeaningfulBlocks)
 
   const idRef = useRef(campaignId)
   const templateRef = useRef(templateParam)
@@ -638,6 +743,233 @@ function EmailBuilder() {
     if (payload.startsWith('add:')) add(payload.slice(4) as BlockType, indexAt)
   }
 
+  const handleAIGenerate = async (
+    promptText: string,
+    tone: AIEmailTone,
+    aiMode: AIEmailMode,
+    style: AIEmailStyle = 'auto',
+    avoidTheme?: string | null,
+    baseOverride?: {
+      blocks: EmailBlock[]
+      subject: string
+      preheader: string
+      globalStyle: TemplateGlobalStyle
+      htmlSource: string
+    } | null,
+  ) => {
+    if (readOnly) return
+    aiAbortRef.current?.abort()
+    const controller = new AbortController()
+    aiAbortRef.current = controller
+
+    // Save pre-AI snapshot on the first generation in a review cycle so Discard reverts cleanly
+    if (!aiPreSnapshotRef.current) {
+      aiPreSnapshotRef.current = {
+        blocks: blocks.map((b) => cloneBlockWithFreshIds(b)),
+        subject,
+        preheader,
+        globalStyle: { ...globalStyle },
+        htmlSource: htmlSourceRef.current,
+        htmlIsSource: htmlIsSourceRef.current,
+        customHtml,
+      }
+    }
+
+    const isHtmlTarget = mode === 'code' || customHtml
+    const effectiveBlocks = baseOverride?.blocks ?? blocks
+    const effectiveSubject = baseOverride?.subject ?? subject
+    const effectivePreheader = baseOverride?.preheader ?? preheader
+    const effectiveGlobalStyle = baseOverride?.globalStyle ?? globalStyle
+    const effectiveHtml = baseOverride?.htmlSource ?? htmlSourceRef.current
+
+    setAiLastRequest({ prompt: promptText, tone, mode: aiMode, style })
+    setAiDockState('building')
+    setAiDustPhase('building')
+    setAiStageLabel(
+      aiMode === 'refine'
+        ? isHtmlTarget
+          ? 'Applying your HTML edits…'
+          : 'Applying your edits…'
+        : isHtmlTarget
+          ? 'Understanding your HTML brief…'
+          : 'Understanding your brief…',
+    )
+    setSelectedId(null)
+
+    try {
+      if (isHtmlTarget) {
+        const result = await generateEmailHtml({
+          prompt: promptText,
+          tone,
+          mode: aiMode,
+          style,
+          avoidTheme: avoidTheme ?? null,
+          brand,
+          currentHtml: effectiveHtml,
+          currentSubject: effectiveSubject,
+          currentPreheader: effectivePreheader,
+          signal: controller.signal,
+          onStage: (stage) => setAiStageLabel(stage),
+        })
+
+        htmlIsSourceRef.current = true
+        htmlSourceRef.current = result.html
+        setHtmlSource(result.html)
+        setCustomHtml(true)
+        setSubject(result.subject)
+        setPreheader(result.preheader)
+        setAiLastSummary(result.summary)
+        setAiLastTheme(result.theme ?? '')
+        setAiLastThemeLabel(result.themeLabel ?? '')
+      } else {
+        const result = await generateEmailDesign({
+          prompt: promptText,
+          tone,
+          mode: aiMode,
+          style,
+          avoidTheme: avoidTheme ?? null,
+          brand,
+          currentBlocks: effectiveBlocks,
+          currentSubject: effectiveSubject,
+          currentPreheader: effectivePreheader,
+          currentGlobalStyle: effectiveGlobalStyle,
+          signal: controller.signal,
+          onStage: (stage) => setAiStageLabel(stage),
+        })
+
+        htmlIsSourceRef.current = false
+        htmlSourceRef.current = ''
+        commit(result.blocks)
+        setSubject(result.subject)
+        setPreheader(result.preheader)
+        setGlobalStyle(result.globalStyle)
+        setAiLastSummary(result.summary)
+        setAiLastTheme(result.theme ?? '')
+        setAiLastThemeLabel(result.themeLabel ?? '')
+        setAiRevealKey((k) => k + 1)
+      }
+
+      // Trigger dust-particle dissolve reveal, then clear overlay
+      setAiDustPhase('dissolving')
+      setAiDockState('review')
+      window.setTimeout(() => {
+        setAiDustPhase((curr) => (curr === 'dissolving' ? 'idle' : curr))
+      }, 680)
+    } catch (err) {
+      const isAbort = err instanceof DOMException && err.name === 'AbortError'
+      setAiDustPhase('idle')
+      setAiDockState('prompt')
+      if (!isAbort) {
+        if (
+          err instanceof AIEmailBuilderError &&
+          (err.status === 402 || err.code === 'platform_ai_credits_exhausted')
+        ) {
+          toast.error('Platform AI credits exhausted. Add your own API key in Settings to continue.', {
+            action: {
+              label: 'AI Settings',
+              onClick: () => router.push('/settings?section=ai'),
+            },
+            duration: 8000,
+          })
+        } else {
+          toast.error(err instanceof Error ? err.message : 'Failed to build email with AI')
+        }
+      }
+    } finally {
+      if (aiAbortRef.current === controller) {
+        aiAbortRef.current = null
+      }
+    }
+  }
+
+  const handleAICancel = () => {
+    aiAbortRef.current?.abort()
+    aiAbortRef.current = null
+    setAiDustPhase('idle')
+    setAiDockState('prompt')
+  }
+
+  const handleAIKeep = () => {
+    if (aiLastRequest) {
+      void api.ai
+        .emailBuilderFeedback({
+          outcome: 'kept',
+          theme: aiLastTheme || 'auto',
+          tone: aiLastRequest.tone,
+          targetKind: mode === 'code' || customHtml ? 'html' : 'visual',
+          summary: aiLastSummary,
+          prompt: aiLastRequest.prompt,
+        })
+        .catch(() => {})
+    }
+    aiPreSnapshotRef.current = null
+    setAiDockState('idle')
+    toast.success('AI email design applied & saved to Brand Memory')
+  }
+
+  const handleAIDiscard = () => {
+    if (aiLastRequest) {
+      void api.ai
+        .emailBuilderFeedback({
+          outcome: 'discarded',
+          theme: aiLastTheme || 'auto',
+          tone: aiLastRequest.tone,
+          targetKind: mode === 'code' || customHtml ? 'html' : 'visual',
+          summary: aiLastSummary,
+          prompt: aiLastRequest.prompt,
+        })
+        .catch(() => {})
+    }
+    const prev = aiPreSnapshotRef.current
+    if (prev) {
+      commit(prev.blocks)
+      setSubject(prev.subject)
+      setPreheader(prev.preheader)
+      setGlobalStyle(prev.globalStyle)
+      htmlIsSourceRef.current = prev.htmlIsSource
+      htmlSourceRef.current = prev.htmlSource
+      setHtmlSource(prev.htmlSource)
+      setCustomHtml(prev.customHtml)
+      aiPreSnapshotRef.current = null
+    }
+    setAiDustPhase('idle')
+    setAiDockState('idle')
+    toast.info('Reverted to previous email')
+  }
+
+  const handleAIRegenerate = () => {
+    if (!aiLastRequest) return
+    if (aiLastTheme) {
+      void api.ai
+        .emailBuilderFeedback({
+          outcome: 'retried',
+          theme: aiLastTheme,
+          tone: aiLastRequest.tone,
+          targetKind: mode === 'code' || customHtml ? 'html' : 'visual',
+          summary: aiLastSummary,
+          prompt: aiLastRequest.prompt,
+        })
+        .catch(() => {})
+    }
+    const isRefineRetry = aiLastRequest.mode === 'refine' && Boolean(aiPreSnapshotRef.current)
+    void handleAIGenerate(
+      aiLastRequest.prompt,
+      aiLastRequest.tone,
+      aiLastRequest.mode,
+      aiLastRequest.style,
+      isRefineRetry ? null : aiLastTheme || null,
+      isRefineRetry && aiPreSnapshotRef.current
+        ? {
+            blocks: aiPreSnapshotRef.current.blocks,
+            subject: aiPreSnapshotRef.current.subject,
+            preheader: aiPreSnapshotRef.current.preheader,
+            globalStyle: aiPreSnapshotRef.current.globalStyle,
+            htmlSource: aiPreSnapshotRef.current.htmlSource,
+          }
+        : null,
+    )
+  }
+
   const del = () => {
     if (!selected || selected.type === 'footer') return
     commit(removeBlockFromTree(blocks, selected.id))
@@ -960,6 +1292,23 @@ function EmailBuilder() {
     toast.success('Template updated')
   }
 
+  const toggleDetails = () => {
+    setShowDetails((prev) => {
+      const next = !prev
+      try {
+        localStorage.setItem('zozomarket:builder-show-details', String(next))
+      } catch {}
+      return next
+    })
+  }
+
+  useEffect(() => {
+    try {
+      const saved = localStorage.getItem('zozomarket:builder-show-details')
+      if (saved === 'true') setShowDetails(true)
+    } catch {}
+  }, [])
+
   const showPreview = async (contactId: string) => {
     setPreviewContact(contactId)
     const contact = contacts.find((item) => item.id === contactId)
@@ -968,13 +1317,17 @@ function EmailBuilder() {
       setPreviewHtml(applyMergeTags(htmlSourceRef.current, variables))
       return
     }
-    const rendered = await api.templates.render({
-      design: blocks,
-      preheader,
-      globalStyle,
-      variables,
-    })
-    setPreviewHtml(rendered.html)
+    try {
+      const rendered = await api.templates.render({
+        design: blocks,
+        preheader,
+        globalStyle,
+        variables,
+      })
+      setPreviewHtml(rendered.html)
+    } catch (err) {
+      toast.error(err instanceof Error ? err.message : 'Could not render email preview')
+    }
   }
 
   return (
@@ -1021,14 +1374,23 @@ function EmailBuilder() {
         <div className="ml-auto flex flex-wrap items-center gap-1.5">
           <Button
             type="button"
-            variant="ghost"
+            variant={showDetails ? 'secondary' : 'outline'}
             size="sm"
             aria-expanded={showDetails}
-            onClick={() => setShowDetails((v) => !v)}
-            className="h-8 gap-1 px-2 text-xs text-muted-foreground hover:text-foreground"
-            title={showDetails ? 'Hide subject & sender details' : 'Show subject & sender details'}
+            onClick={toggleDetails}
+            className="h-8 gap-1.5 px-2.5 text-xs"
+            title={
+              showDetails
+                ? 'Hide subject & sender details'
+                : subject.trim()
+                  ? `Subject: ${subject}`
+                  : 'Show subject & sender details'
+            }
           >
-            Details
+            {!showDetails && !subject.trim() && (
+              <span className="inline-block size-1.5 rounded-full bg-primary" aria-hidden />
+            )}
+            <span>{showDetails ? 'Hide details' : 'Details'}</span>
             {showDetails ? <ChevronUp className="size-3.5" /> : <ChevronDown className="size-3.5" />}
           </Button>
           <Button
@@ -1241,33 +1603,74 @@ function EmailBuilder() {
       {mode === 'code' ? (
         <section
           aria-label="HTML code"
-          className="flex min-h-0 flex-1 flex-col gap-3 overflow-hidden bg-background p-4"
+          className="relative flex min-h-0 flex-1 flex-col gap-3 overflow-hidden bg-background p-4"
         >
           <div className="flex shrink-0 flex-wrap items-center justify-between gap-2">
             <p className="text-sm text-muted-foreground">
               This HTML is what gets sent. Merge tags like {'{{first_name}}'} are replaced with each recipient&apos;s real info when sent.
             </p>
-            <MergeTagButton
+            <div className="flex items-center gap-2">
+              <Button
+                type="button"
+                variant="outline"
+                size="sm"
+                disabled={readOnly || !htmlSource.trim()}
+                onClick={() => {
+                  editHtml(formatHtmlCode(htmlSourceRef.current))
+                  toast.success('HTML formatted')
+                }}
+                className="h-8 gap-1.5 text-xs"
+              >
+                <Code2 className="size-3.5" />
+                Format HTML
+              </Button>
+              <MergeTagButton
+                disabled={readOnly}
+                onInsert={(tag) =>
+                  editHtml(insertAtCursor(codeTextareaRef.current, tag, htmlSourceRef.current))
+                }
+              />
+            </div>
+          </div>
+          <div className="relative flex min-h-0 flex-1 flex-col overflow-hidden rounded-lg">
+            <AIEmailDustOverlay
+              phase={aiDustPhase}
+              stageLabel={aiStageLabel}
+              onCancel={handleAICancel}
+            />
+            <Textarea
+              ref={codeTextareaRef}
+              aria-label="HTML code"
+              spellCheck={false}
+              value={htmlSource}
               disabled={readOnly}
-              onInsert={(tag) =>
-                editHtml(insertAtCursor(codeTextareaRef.current, tag, htmlSourceRef.current))
-              }
+              onChange={(event) => editHtml(event.target.value)}
+              style={{ tabSize: 2 }}
+              className="min-h-0 flex-1 resize-none pb-20 font-mono text-xs leading-relaxed"
             />
           </div>
-          <Textarea
-            ref={codeTextareaRef}
-            aria-label="HTML code"
-            spellCheck={false}
-            value={htmlSource}
-            disabled={readOnly}
-            onChange={(event) => editHtml(event.target.value)}
-            className="min-h-0 flex-1 resize-none font-mono text-xs"
-          />
+          {!readOnly && (
+            <AIEmailBuilderDock
+              dockState={aiDockState}
+              targetKind="html"
+              hasExistingContent={Boolean(htmlSource.trim())}
+              defaultMode={hasMeaningfulHtml ? 'refine' : 'create'}
+              lastPrompt={aiLastRequest?.prompt ?? ''}
+              lastSummary={aiLastSummary}
+              lastThemeLabel={aiLastThemeLabel}
+              onOpenPrompt={() => setAiDockState('prompt')}
+              onClose={() => setAiDockState(aiPreSnapshotRef.current ? 'review' : 'idle')}
+              onGenerate={(p, t, m, s) => void handleAIGenerate(p, t, m, s)}
+              onKeep={handleAIKeep}
+              onRegenerate={handleAIRegenerate}
+              onDiscard={handleAIDiscard}
+            />
+          )}
         </section>
       ) : customHtml ? (
         <section
           aria-label="HTML preview"
-          className="flex min-h-0 flex-1 flex-col gap-3 overflow-hidden bg-muted p-4"
+          className="relative flex min-h-0 flex-1 flex-col gap-3 overflow-hidden bg-muted p-4 pb-20"
         >
           <div className="flex shrink-0 flex-wrap items-center justify-between gap-2">
             <p className="text-sm text-muted-foreground">
@@ -1279,10 +1682,15 @@ function EmailBuilder() {
           </div>
           <div
             className={cn(
-              'mx-auto min-h-0 w-full flex-1 overflow-hidden rounded-lg border border-border bg-white',
+              'relative mx-auto min-h-0 w-full flex-1 overflow-hidden rounded-lg border border-border bg-white',
               device === 'Desktop' ? 'max-w-6xl' : 'max-w-[440px]',
             )}
           >
+            <AIEmailDustOverlay
+              phase={aiDustPhase}
+              stageLabel={aiStageLabel}
+              onCancel={handleAICancel}
+            />
             <iframe
               key={`${htmlSource}-${showSampleTags}`}
               title="HTML preview"
@@ -1291,6 +1699,23 @@ function EmailBuilder() {
               className="h-full min-h-[420px] w-full bg-white"
             />
           </div>
+          {!readOnly && (
+            <AIEmailBuilderDock
+              dockState={aiDockState}
+              targetKind="html"
+              hasExistingContent={Boolean(htmlSource.trim())}
+              defaultMode={hasMeaningfulHtml ? 'refine' : 'create'}
+              lastPrompt={aiLastRequest?.prompt ?? ''}
+              lastSummary={aiLastSummary}
+              lastThemeLabel={aiLastThemeLabel}
+              onOpenPrompt={() => setAiDockState('prompt')}
+              onClose={() => setAiDockState(aiPreSnapshotRef.current ? 'review' : 'idle')}
+              onGenerate={(p, t, m, s) => void handleAIGenerate(p, t, m, s)}
+              onKeep={handleAIKeep}
+              onRegenerate={handleAIRegenerate}
+              onDiscard={handleAIDiscard}
+            />
+          )}
         </section>
       ) : (
         <div
@@ -1843,64 +2268,95 @@ function EmailBuilder() {
             onDragStateChange={(dragging) => setResizingSide(dragging ? 'left' : null)}
           />
 
-          <section
-            aria-label="Email canvas"
-            className="min-h-0 min-w-0 flex-1 overflow-x-auto overflow-y-auto p-4 transition-colors lg:h-full lg:p-6"
-            style={{ backgroundColor: globalStyle.outerBg }}
-            onDragOver={(event) => event.preventDefault()}
-            onDrop={(event) => onDrop(event, blocks.length)}
-          >
-            <div
-              className="mx-auto overflow-hidden border border-border shadow-xs transition-all"
-              style={{
-                maxWidth: device === 'Desktop' ? `${globalStyle.contentWidth}px` : '375px',
-                backgroundColor: globalStyle.contentBg,
-                fontFamily:
-                  resolveEmailFontStack(globalStyle.fontFamily) || EMAIL_FONT_OPTIONS[0].value,
-                borderRadius: `${globalStyle.cardRadius}px`,
-                padding: `${globalStyle.contentPadding}px`,
-              }}
+          <div className="relative flex min-h-0 min-w-0 flex-1 flex-col lg:h-full">
+            <section
+              aria-label="Email canvas"
+              className="min-h-0 min-w-0 flex-1 overflow-x-auto overflow-y-auto p-4 pb-24 transition-colors lg:h-full lg:p-6 lg:pb-24"
+              style={{ backgroundColor: globalStyle.outerBg }}
+              onDragOver={(event) => event.preventDefault()}
+              onDrop={(event) => onDrop(event, blocks.length)}
             >
-              {blocks.map((block, blockIndex) => (
-                <div
-                  key={block.id}
-                  role="button"
-                  tabIndex={0}
-                  aria-label={`Select ${block.type} block`}
-                  aria-pressed={block.id === selectedId}
-                  draggable={!readOnly}
-                  onDragStart={(event) => {
-                    event.stopPropagation()
-                    event.dataTransfer.setData('text/plain', `move:${block.id}`)
-                  }}
-                  onDragOver={(event) => event.preventDefault()}
-                  onDrop={(event) => {
-                    event.stopPropagation()
-                    onDrop(event, blockIndex)
-                  }}
-                  onClick={() => setSelectedId(block.id)}
-                  onKeyDown={(event) =>
-                    (event.key === 'Enter' || event.key === ' ') &&
-                    (event.preventDefault(), setSelectedId(block.id))
-                  }
-                  className={cn(
-                    'relative cursor-pointer outline-2 -outline-offset-2 outline-transparent hover:outline-primary/40 focus-visible:outline-ring',
-                    block.id === selectedId && 'outline-primary',
-                  )}
-                >
-                  <BlockView
-                    block={block}
-                    showSampleTags={showSampleTags}
-                    globalStyle={globalStyle}
-                    selectedId={selectedId}
-                    readOnly={readOnly}
-                    onSelectBlock={(id) => setSelectedId(id)}
-                    onAddColumnChild={addColumnChild}
-                  />
-                </div>
-              ))}
-            </div>
-          </section>
+              <div
+                className="relative mx-auto overflow-hidden border border-border shadow-xs transition-all"
+                style={{
+                  maxWidth: device === 'Desktop' ? `${globalStyle.contentWidth}px` : '375px',
+                  backgroundColor: globalStyle.contentBg,
+                  fontFamily:
+                    resolveEmailFontStack(globalStyle.fontFamily) || EMAIL_FONT_OPTIONS[0].value,
+                  borderRadius: `${globalStyle.cardRadius}px`,
+                  padding: `${globalStyle.contentPadding}px`,
+                }}
+              >
+                <AIEmailDustOverlay
+                  phase={aiDustPhase}
+                  stageLabel={aiStageLabel}
+                  onCancel={handleAICancel}
+                />
+
+                {blocks.map((block, blockIndex) => (
+                  <div
+                    key={`${aiRevealKey}-${block.id}`}
+                    role="button"
+                    tabIndex={0}
+                    aria-label={`Select ${block.type} block`}
+                    aria-pressed={block.id === selectedId}
+                    draggable={!readOnly}
+                    onDragStart={(event) => {
+                      event.stopPropagation()
+                      event.dataTransfer.setData('text/plain', `move:${block.id}`)
+                    }}
+                    onDragOver={(event) => event.preventDefault()}
+                    onDrop={(event) => {
+                      event.stopPropagation()
+                      onDrop(event, blockIndex)
+                    }}
+                    onClick={() => setSelectedId(block.id)}
+                    onKeyDown={(event) =>
+                      (event.key === 'Enter' || event.key === ' ') &&
+                      (event.preventDefault(), setSelectedId(block.id))
+                    }
+                    style={
+                      aiRevealKey > 0
+                        ? { animationDelay: `${Math.min(blockIndex * 55, 360)}ms` }
+                        : undefined
+                    }
+                    className={cn(
+                      'relative cursor-pointer outline-2 -outline-offset-2 outline-transparent hover:outline-primary/40 focus-visible:outline-ring',
+                      block.id === selectedId && 'outline-primary',
+                      aiRevealKey > 0 && 'animate-ai-materialize',
+                    )}
+                  >
+                    <BlockView
+                      block={block}
+                      showSampleTags={showSampleTags}
+                      globalStyle={globalStyle}
+                      selectedId={selectedId}
+                      readOnly={readOnly}
+                      onSelectBlock={(id) => setSelectedId(id)}
+                      onAddColumnChild={addColumnChild}
+                    />
+                  </div>
+                ))}
+              </div>
+            </section>
+
+            {!readOnly && (
+              <AIEmailBuilderDock
+                dockState={aiDockState}
+                hasExistingContent={blocks.length > 0}
+                defaultMode={hasMeaningfulBlocks ? 'refine' : 'create'}
+                lastPrompt={aiLastRequest?.prompt ?? ''}
+                lastSummary={aiLastSummary}
+                lastThemeLabel={aiLastThemeLabel}
+                onOpenPrompt={() => setAiDockState('prompt')}
+                onClose={() => setAiDockState(aiPreSnapshotRef.current ? 'review' : 'idle')}
+                onGenerate={(p, t, m, s) => void handleAIGenerate(p, t, m, s)}
+                onKeep={handleAIKeep}
+                onRegenerate={handleAIRegenerate}
+                onDiscard={handleAIDiscard}
+              />
+            )}
+          </div>
 
           <PanelResizeHandle
             side="right"

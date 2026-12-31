@@ -267,6 +267,29 @@
   height: 0;
 }
 
+@keyframes ai-block-materialize {
+  0% {
+    opacity: 0;
+    transform: translateY(8px) scale(0.992);
+    filter: blur(2px);
+  }
+  100% {
+    opacity: 1;
+    transform: translateY(0) scale(1);
+    filter: blur(0);
+  }
+}
+
+.animate-ai-materialize {
+  animation: ai-block-materialize 480ms cubic-bezier(0.22, 1, 0.36, 1) both;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .animate-ai-materialize {
+    animation: none !important;
+  }
+}
+
 html,
 body {
   max-width: 100%;

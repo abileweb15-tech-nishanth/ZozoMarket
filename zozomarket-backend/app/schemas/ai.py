@@ -255,3 +255,105 @@ class AdminKBReindexRead(CamelModel):
     documents_updated: int
     chunks_created: int
     embedded_chunks: int
+
+
+# ---------------------------------------------------------------------------
+# AI Email Builder schemas (Visual Blocks & Responsive HTML)
+# ---------------------------------------------------------------------------
+
+MAX_EMAIL_BUILDER_PROMPT_WORDS = 250
+
+
+def _validate_email_builder_prompt(value: str) -> str:
+    words = value.strip().split()
+    if not words:
+        raise ValueError("Prompt cannot be empty.")
+    if len(words) > MAX_EMAIL_BUILDER_PROMPT_WORDS:
+        raise ValueError(
+            f"Prompt is limited to {MAX_EMAIL_BUILDER_PROMPT_WORDS} words "
+            f"(received {len(words)} words)."
+        )
+    return value
+
+
+class AIEmailBuilderBlocksRequest(InputModel):
+    prompt: str = Field(min_length=1, max_length=2500)
+    tone: Literal["Friendly", "Professional", "Urgent", "Minimal"] = "Friendly"
+    mode: Literal["create", "refine"] = "create"
+    style: str = Field(default="auto", max_length=32)
+    avoid_theme: str | None = Field(default=None, max_length=32)
+    current_subject: str = Field(default="", max_length=300)
+    current_preheader: str = Field(default="", max_length=300)
+    current_blocks: list[dict[str, Any]] = Field(default_factory=list, max_length=50)
+    current_global_style: dict[str, Any] = Field(default_factory=dict)
+
+    @field_validator("prompt")
+    @classmethod
+    def check_prompt_words(cls, value: str) -> str:
+        return _validate_email_builder_prompt(value)
+
+
+class AIEmailBuilderBlocksResponse(CamelModel):
+    subject: str
+    preheader: str
+    blocks: list[dict[str, Any]]
+    global_style: dict[str, Any]
+    summary: str
+    theme: str = "saas_modern"
+    theme_label: str = "SaaS Modern"
+    quality_score: int = 100
+    usage: dict[str, int] = Field(default_factory=dict)
+
+
+class AIEmailBuilderHtmlRequest(InputModel):
+    prompt: str = Field(min_length=1, max_length=2500)
+    tone: Literal["Friendly", "Professional", "Urgent", "Minimal"] = "Friendly"
+    mode: Literal["create", "refine"] = "create"
+    style: str = Field(default="auto", max_length=32)
+    avoid_theme: str | None = Field(default=None, max_length=32)
+    current_subject: str = Field(default="", max_length=300)
+    current_preheader: str = Field(default="", max_length=300)
+    current_html: str = Field(default="", max_length=250_000)
+
+    @field_validator("prompt")
+    @classmethod
+    def check_prompt_words(cls, value: str) -> str:
+        return _validate_email_builder_prompt(value)
+
+
+class AIEmailBuilderHtmlResponse(CamelModel):
+    subject: str
+    preheader: str
+    html: str
+    summary: str
+    theme: str = "saas_modern"
+    theme_label: str = "SaaS Modern"
+    quality_score: int = 100
+    usage: dict[str, int] = Field(default_factory=dict)
+
+
+class AIEmailBuilderFeedbackRequest(InputModel):
+    outcome: Literal["kept", "discarded", "retried"]
+    theme: str = Field(default="auto", max_length=48)
+    tone: str = Field(default="Friendly", max_length=32)
+    target_kind: Literal["visual", "html"] = "visual"
+    summary: str = Field(default="", max_length=240)
+    prompt: str = Field(default="", max_length=300)
+
+
+class WorkspaceAIMemoryCreate(InputModel):
+    memory_type: Literal["brand_rule", "audience_profile"] = "brand_rule"
+    title: str = Field(min_length=2, max_length=160)
+    content: str = Field(min_length=4, max_length=600)
+
+
+class WorkspaceAIMemoryRead(CamelModel):
+    id: str
+    memory_type: str
+    title: str
+    content: str
+    metadata_json: dict[str, Any] = Field(default_factory=dict)
+    weight: int
+    is_active: bool
+    created_at: datetime
+    updated_at: datetime

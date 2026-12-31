@@ -53,7 +53,7 @@ Click your avatar in the top-right corner of the app to open **Your Profile**:
 
 ## 4. Workspace Settings (`/settings`)
 
-Configure your workspace identity, branding, email sending defaults, and AWS connection in four focused sections:
+Configure your workspace identity, branding, email sending defaults, AWS connection, and AI preferences in five focused sections:
 
 ### Workspace Profile & Brand Settings
 ![Brand Settings](../zozomarket-frontend/public/documentation/settings-brand.png)
@@ -70,3 +70,10 @@ Configure your workspace identity, branding, email sending defaults, and AWS con
 - Connect your workspace's AWS Access Key, Secret Key (encrypted at rest), and preferred **AWS Region**.
 - Use built-in provisioning to verify your SES Configuration Set, SQS Event Queue (for real-time Opens, Clicks, Bounces, and Complaints), and S3 Media Bucket.
 - For step-by-step AWS setup instructions and exact IAM policies, see **[AWS Setup & Config](03-aws-setup-and-configuration)** and **[AWS IAM Policies](04-aws-iam-policies)**.
+
+### AI Settings & Brand Memory
+![Workspace AI Settings](../zozomarket-frontend/public/documentation/ai-settings.png)
+- **Platform AI Credits:** Track your included monthly AI credit balance (resets automatically on the 1st of each month).
+- **Platform Credits vs. Own API Key:** Switch anytime between included **Platform Credits** and your **Own API Key** (Google Gemini, OpenAI, or Anthropic) with a built-in **Test Connection** check.
+- **AI Brand & Design Memory:** Save simple brand voice and styling rules so the **AI Email Builder** automatically matches your look and tone.
+- For full details on Zozo AI Assistant, AI Email Builder, and Super Admin AI Management, see **[Zozo AI Assistant & AI Email Builder](13-ai-assistant-and-ai-email-builder)**.

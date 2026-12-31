@@ -219,7 +219,7 @@ def build_pydantic_ai_model(
     api_key = api_key_override if api_key_override is not None else get_ai_api_key()
     if not api_key:
         raise ServiceUnavailableError(
-            "AI assistant is not configured yet. Please set AI_API_KEY on the server or add your own API key in Settings.",
+            "Zozo AI isn't set up yet. Please contact your administrator or add your own API key in Settings → AI Settings.",
             code="ai_not_configured",
         )
 
@@ -227,10 +227,14 @@ def build_pydantic_ai_model(
     model_name = (model_override or config.model_name).strip()
 
     if provider in ("gemini", "google", "google-gla"):
+        import httpx2
         from pydantic_ai.models.google import GoogleModel
         from pydantic_ai.providers.google import GoogleProvider
 
-        return GoogleModel(model_name, provider=GoogleProvider(api_key=api_key))
+        http_client = httpx2.AsyncClient(timeout=httpx2.Timeout(90.0, connect=20.0))
+        return GoogleModel(
+            model_name, provider=GoogleProvider(api_key=api_key, http_client=http_client)
+        )
 
     if provider == "openai":
         from pydantic_ai.models.openai import OpenAIChatModel
@@ -245,6 +249,6 @@ def build_pydantic_ai_model(
         return AnthropicModel(model_name, provider=AnthropicProvider(api_key=api_key))
 
     raise ServiceUnavailableError(
-        f"Unsupported AI provider '{provider}'. Supported: {', '.join(SUPPORTED_PROVIDERS)}.",
+        "This AI provider isn't supported. Please choose Gemini, OpenAI, or Anthropic in Settings → AI Settings.",
         code="ai_unsupported_provider",
     )

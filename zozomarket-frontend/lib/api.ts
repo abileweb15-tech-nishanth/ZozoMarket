@@ -1749,6 +1749,30 @@ export const api = {
         method: 'POST',
         body: JSON.stringify({ feedback }),
       }),
+    emailBuilderFeedback: (data: {
+      outcome: 'kept' | 'discarded' | 'retried'
+      theme?: string
+      tone?: string
+      targetKind?: 'visual' | 'html'
+      summary?: string
+      prompt?: string
+    }) =>
+      request<WorkspaceAIMemory>('/ai/email-builder/feedback', {
+        method: 'POST',
+        body: JSON.stringify(data),
+      }),
+    memories: () => request<WorkspaceAIMemory[]>('/ai/memory'),
+    createMemory: (data: {
+      memoryType: 'brand_rule' | 'audience_profile'
+      title: string
+      content: string
+    }) =>
+      request<WorkspaceAIMemory>('/ai/memory', {
+        method: 'POST',
+        body: JSON.stringify(data),
+      }),
+    deleteMemory: (id: string) =>
+      request<unknown>(`/ai/memory/${id}`, { method: 'DELETE' }),
   },
 }
 
@@ -1891,6 +1915,18 @@ export type UserAIKeyTestResult = {
   provider: string
   modelName: string
   message: string
+}
+
+export type WorkspaceAIMemory = {
+  id: string
+  memoryType: 'brand_rule' | 'audience_profile' | 'kept_design' | 'discarded_design'
+  title: string
+  content: string
+  metadataJson: Record<string, unknown>
+  weight: number
+  isActive: boolean
+  createdAt: string
+  updatedAt: string
 }
 
 export type AIMessageRecord = {

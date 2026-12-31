@@ -109,6 +109,21 @@ Whenever you select a block on the canvas, its dedicated settings panel opens on
 
 ---
 
+### Building & Refining Emails with Zozo AI
+
+You don't have to start from a blank canvas. Click the floating **Help me build** button below the email canvas (or **Build HTML with AI** in the **Code** tab) to describe the email you need in plain English:
+
+![AI Email Builder Generated Result](../zozomarket-frontend/public/documentation/ai-email-builder-result.png)
+
+- **Create new:** Describe your email (welcome message, product launch, newsletter, event invite, offer letter, or flash sale), pick an optional **Style** and **Tone**, and let Zozo AI assemble a complete layout automatically.
+- **Refine current:** When editing an existing email, Zozo AI defaults to **Refine current** so you can update names, dates, sections, or colours while keeping the rest of your design untouched.
+- **Review before keeping:** Use **Keep**, **Refine**, **Retry**, or **Discard** in the bottom review bar, and use **Format HTML** in the **Code** tab whenever you want tidy, cleanly indented HTML.
+
+> [!TIP]
+> For step-by-step examples, prompt ideas, and Brand Memory tips, read the dedicated **[Zozo AI Assistant & AI Email Builder Guide](13-ai-assistant-and-ai-email-builder)**.
+
+---
+
 ## 3. Email Templates (`/email/templates`)
 
 Organise and reuse your best email designs:

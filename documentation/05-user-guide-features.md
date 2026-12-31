@@ -94,6 +94,10 @@ Design responsive, inbox-tested HTML emails visually without writing table marku
   - Click any block on the canvas to edit copy, links, and merge tags under **Content**, then switch to **Style** for linked/unlinked **4-sided padding** (`Top`, `Right`, `Bottom`, `Left`), background colour (including `Transparent`), container borders, and **per-column (`Col 1 / Col 2 / Col 3`) styling** on multi-column rows.
 - **Inline Rich Text & Personalisation:** Highlight text in Headings, Paragraphs, or Footers to apply **Bold**, *Italic*, Underline, Lists, Links (`https://`, `mailto:`, `tel:`, `{{unsubscribe_url}}`), and merge tags (`{{first_name}}`, `{{company_name}}`, `{{company_address}}`).
 - **Desktop/Mobile Preview & Test Send:** Preview exact rendering across viewport sizes and send a live proof email before scheduling.
+- **Built-In AI Email Builder (Visual & HTML):** Click **Help me build** below the canvas to generate a complete email from a plain-English prompt, or use **Refine current** to update copy, details, or colours without losing your layout — also available in the **Code** tab with 1-click **Format HTML**. Read the full **[Zozo AI Assistant & AI Email Builder Guide](13-ai-assistant-and-ai-email-builder)**.
+
+### Zozo AI Assistant (`Ctrl+J` / `Cmd+J`)
+Click the **Zozo AI** icon in the top-right header on any page to ask how a feature works, troubleshoot settings, or jump directly to the relevant help guide. You can switch between monthly **Platform Credits** and your **Own API Key**, and save **AI Brand & Design Memory** rules under **Workspace Settings → AI Settings**. See **[Zozo AI Assistant & AI Email Builder](13-ai-assistant-and-ai-email-builder)**.
 
 ### Email Templates (`/email/templates`)
 Click **+ Create Template** to design a new reusable layout, browse starter and saved workspace templates by category, preview full HTML, duplicate designs, or open any saved template in the Visual Email Builder (edits update that same template in place without creating duplicates).

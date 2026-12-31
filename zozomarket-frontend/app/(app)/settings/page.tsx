@@ -10,7 +10,7 @@ import { Switch } from '@/components/ui/switch'
 import { Textarea } from '@/components/ui/textarea'
 import { PageHeader, NativeSelect } from '@/components/app/shared'
 import { Skeleton } from '@/components/ui/skeleton'
-import { api, type UserAISettings, type WorkspaceSesQuota, type WorkspaceSettings } from '@/lib/api'
+import { api, type UserAISettings, type WorkspaceAIMemory, type WorkspaceSesQuota, type WorkspaceSettings } from '@/lib/api'
 import { loadUser, saveSession } from '@/lib/session'
 import { cn } from '@/lib/utils'
 
@@ -107,6 +107,55 @@ export default function SettingsPage() {
   const [aiApiKey, setAiApiKey] = useState('')
   const [replacingAiKey, setReplacingAiKey] = useState(false)
 
+  // AI Brand & Design Memory
+  const [aiMemories, setAiMemories] = useState<WorkspaceAIMemory[]>([])
+  const [memType, setMemType] = useState<'brand_rule' | 'audience_profile'>('brand_rule')
+  const [memTitle, setMemTitle] = useState('')
+  const [memContent, setMemContent] = useState('')
+  const [memSaving, setMemSaving] = useState(false)
+
+  const loadAiMemories = useCallback(async () => {
+    try {
+      const rows = await api.ai.memories()
+      setAiMemories(rows)
+    } catch {
+      setAiMemories([])
+    }
+  }, [])
+
+  const handleAddMemory = async () => {
+    if (!memTitle.trim() || !memContent.trim()) {
+      toast.error('Please enter both a short title and rule description.')
+      return
+    }
+    setMemSaving(true)
+    try {
+      const created = await api.ai.createMemory({
+        memoryType: memType,
+        title: memTitle.trim(),
+        content: memContent.trim(),
+      })
+      setAiMemories((prev) => [created, ...prev])
+      setMemTitle('')
+      setMemContent('')
+      toast.success('Brand memory rule saved')
+    } catch (err) {
+      toast.error(err instanceof Error ? err.message : 'Could not save memory rule')
+    } finally {
+      setMemSaving(false)
+    }
+  }
+
+  const handleDeleteMemory = async (id: string) => {
+    try {
+      await api.ai.deleteMemory(id)
+      setAiMemories((prev) => prev.filter((m) => m.id !== id))
+      toast.success('Memory removed')
+    } catch (err) {
+      toast.error(err instanceof Error ? err.message : 'Could not delete memory')
+    }
+  }
+
   const loadAiSettings = useCallback(async () => {
     setAiLoading(true)
     try {
@@ -159,9 +208,10 @@ export default function SettingsPage() {
         setWorkspace(ws)
         void loadSesQuota()
         void loadAiSettings()
+        void loadAiMemories()
       })
       .catch((err) => setError(err instanceof Error ? err.message : 'Could not load the workspace'))
-  }, [loadSesQuota, loadAiSettings])
+  }, [loadSesQuota, loadAiSettings, loadAiMemories])
 
   const handleAiProviderChange = (nextProvider: string) => {
     setAiProvider(nextProvider)
@@ -1433,6 +1483,115 @@ export default function SettingsPage() {
                         {aiTesting ? 'Testing…' : 'Test Connection'}
                       </Button>
                     </div>
+                  </div>
+                </div>
+
+                {/* AI Brand & Design Memory Card */}
+                <div className="rounded-xl border border-border bg-card p-6 shadow-2xs">
+                  <div className="mb-5 border-b border-border pb-4">
+                    <h2 className="text-base font-semibold text-foreground">AI Brand &amp; Design Memory</h2>
+                    <p className="mt-1 text-xs text-muted-foreground">
+                      Teach the AI Email Builder your brand voice, audience, and visual preferences. It also learns automatically when you Keep or Discard generated designs.
+                    </p>
+                  </div>
+
+                  <div className="grid max-w-2xl grid-cols-1 gap-4 sm:grid-cols-3">
+                    <Field id="mem-type" label="Memory Type">
+                      <NativeSelect
+                        label="Memory type"
+                        value={memType}
+                        onChange={(v) => setMemType(v as 'brand_rule' | 'audience_profile')}
+                        options={[
+                          { value: 'brand_rule', label: 'Brand & Design Rule' },
+                          { value: 'audience_profile', label: 'Audience Profile' },
+                        ]}
+                      />
+                    </Field>
+                    <div className="sm:col-span-2">
+                      <Field id="mem-title" label="Short Title">
+                        <Input
+                          id="mem-title"
+                          value={memTitle}
+                          onChange={(e) => setMemTitle(e.target.value)}
+                          placeholder="e.g., Indie Bookstore Voice"
+                        />
+                      </Field>
+                    </div>
+                  </div>
+
+                  <div className="mt-4 max-w-2xl space-y-3">
+                    <Field id="mem-content" label="Instruction / Preference">
+                      <Textarea
+                        id="mem-content"
+                        rows={2}
+                        value={memContent}
+                        onChange={(e) => setMemContent(e.target.value)}
+                        placeholder="e.g., Prefer warm editorial serif layouts, highlight free shipping over $35, avoid excessive exclamation marks."
+                      />
+                    </Field>
+                    <Button
+                      type="button"
+                      size="sm"
+                      disabled={memSaving || !memTitle.trim() || !memContent.trim()}
+                      onClick={() => void handleAddMemory()}
+                    >
+                      {memSaving ? 'Saving…' : 'Add Brand Memory'}
+                    </Button>
+                  </div>
+
+                  <div className="mt-6 space-y-2 border-t border-border pt-4">
+                    <p className="text-xs font-medium text-muted-foreground">
+                      Active Memories ({aiMemories.length})
+                    </p>
+                    {aiMemories.length === 0 ? (
+                      <p className="text-xs text-muted-foreground">
+                        No memories saved yet. Add a rule above or click Keep on an AI-generated email design to train your workspace agent.
+                      </p>
+                    ) : (
+                      <div className="space-y-2">
+                        {aiMemories.map((m) => (
+                          <div
+                            key={m.id}
+                            className="flex items-start justify-between gap-3 rounded-lg border border-border bg-background p-3 text-xs"
+                          >
+                            <div className="min-w-0 flex-1 space-y-1">
+                              <div className="flex flex-wrap items-center gap-2">
+                                <span className="font-semibold text-foreground">{m.title}</span>
+                                <span
+                                  className={cn(
+                                    'rounded-full px-2 py-0.5 text-[10px] font-medium',
+                                    m.memoryType === 'kept_design'
+                                      ? 'bg-emerald-500/15 text-emerald-700 dark:text-emerald-300'
+                                      : m.memoryType === 'discarded_design'
+                                        ? 'bg-amber-500/15 text-amber-700 dark:text-amber-300'
+                                        : 'bg-primary/15 text-primary',
+                                  )}
+                                >
+                                  {m.memoryType === 'kept_design'
+                                    ? 'Learned (Kept)'
+                                    : m.memoryType === 'discarded_design'
+                                      ? 'Learned (Skipped)'
+                                      : m.memoryType === 'audience_profile'
+                                        ? 'Audience'
+                                        : 'Brand Rule'}
+                                </span>
+                              </div>
+                              <p className="text-muted-foreground">{m.content}</p>
+                            </div>
+                            <Button
+                              type="button"
+                              variant="ghost"
+                              size="icon-sm"
+                              aria-label={`Delete memory ${m.title}`}
+                              onClick={() => void handleDeleteMemory(m.id)}
+                              className="shrink-0 text-muted-foreground hover:text-destructive"
+                            >
+                              <Trash2 className="size-3.5" />
+                            </Button>
+                          </div>
+                        ))}
+                      </div>
+                    )}
                   </div>
                 </div>
               </div>

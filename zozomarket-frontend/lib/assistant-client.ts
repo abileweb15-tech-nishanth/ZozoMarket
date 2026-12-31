@@ -98,7 +98,7 @@ export async function streamAssistantReply({
   })
 
   if (!response.ok) {
-    let message = `Request failed (HTTP ${response.status})`
+    let message = 'Something went wrong. Please try again in a moment.'
     let code: string | undefined
     try {
       const body = (await response.json()) as { error?: string; detail?: string; code?: string }
@@ -111,7 +111,7 @@ export async function streamAssistantReply({
   }
 
   if (!response.body) {
-    throw new Error('Streaming response body is unavailable.')
+    throw new Error('Lost connection to Zozo AI. Please try again.')
   }
 
   const reader = response.body.getReader()
@@ -153,7 +153,10 @@ export async function streamAssistantReply({
         actions: Array.isArray(payload.actions) ? (payload.actions as AssistantActionLink[]) : undefined,
       })
     } else if (eventName === 'error') {
-      const msg = typeof payload.message === 'string' ? payload.message : 'AI generation failed.'
+      const msg =
+        typeof payload.message === 'string'
+          ? payload.message
+          : 'Something went wrong while generating a reply. Please try again.'
       throw new Error(msg)
     }
   }

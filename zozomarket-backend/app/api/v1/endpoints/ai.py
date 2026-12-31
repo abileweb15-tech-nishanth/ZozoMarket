@@ -14,7 +14,17 @@ from pydantic_ai.messages import ModelMessage, ModelRequest, ModelResponse, Text
 from sqlalchemy import delete, func, select
 
 from app.ai.agents.deps import AssistantDeps
+from app.ai.agents.email_harness import (
+    run_email_blocks_harness,
+    run_email_html_harness,
+)
 from app.ai.agents.platform_assistant import build_platform_assistant_agent
+from app.ai.memory import (
+    create_workspace_memory,
+    delete_workspace_memory,
+    list_workspace_memories,
+    record_design_feedback,
+)
 from app.ai.gateway import (
     enforce_user_ai_guardrails,
     get_user_platform_tokens_used,
@@ -31,13 +41,25 @@ from app.ai.provider import (
 )
 from app.api.deps import CurrentUser, DbSession, PageParams
 from app.core import database
-from app.core.exceptions import AppError, NotFoundError
+from app.core.exceptions import (
+    AppError,
+    ExternalServiceError,
+    NotFoundError,
+    RateLimitExceededError,
+    ServiceUnavailableError,
+)
 from app.core.tenancy import workspace_scope
+from app.models.account import Workspace
 from app.models.ai import AIConversation, AIMessage, AIUsageLog
 from app.models.base import utcnow
 from app.schemas.ai import (
     AIConversationDetail,
     AIConversationSummary,
+    AIEmailBuilderBlocksRequest,
+    AIEmailBuilderBlocksResponse,
+    AIEmailBuilderFeedbackRequest,
+    AIEmailBuilderHtmlRequest,
+    AIEmailBuilderHtmlResponse,
     AIMessageRead,
     AssistantChatRequest,
     AssistantFeedbackRequest,
@@ -46,6 +68,8 @@ from app.schemas.ai import (
     UserAISettingsRead,
     UserAISettingsUpdate,
     UserAIUsageSummary,
+    WorkspaceAIMemoryCreate,
+    WorkspaceAIMemoryRead,
 )
 from app.schemas.common import ApiResponse, ListResponse, SuccessResponse
 from app.services.aws_credentials import encrypt_credential
@@ -53,6 +77,127 @@ from app.services.aws_credentials import encrypt_credential
 logger = logging.getLogger("app.api.ai")
 
 router = APIRouter(prefix="/ai", tags=["AI Assistant"])
+
+
+def _friendly_ai_error(
+    exc: Exception,
+    *,
+    key_source: str,
+    context: str = "assistant",
+) -> tuple[str, str, type[AppError]]:
+    """Map provider/network exceptions into clear, non-technical user messages.
+
+    Returns `(user_message, error_code, exception_class)`. Full scrubbed technical details
+    remain in server logs and Super Admin `AIUsageLog`.
+    """
+    raw_code = getattr(exc, "code", exc.__class__.__name__)
+    raw_msg = str(exc) or ""
+    lower = raw_msg.lower()
+
+    is_timeout = (
+        raw_code in ("ModelTimeoutError", "ConnectTimeout", "ModelConnectionError")
+        or "connecttimeout" in lower
+        or "readtimeout" in lower
+        or "timed out" in lower
+        or "getaddrinfo" in lower
+    )
+    if is_timeout:
+        return (
+            "Zozo AI took too long to respond. Please check your connection and try again.",
+            "ai_connection_timeout",
+            ServiceUnavailableError,
+        )
+
+    is_busy = (
+        raw_code == "ModelUnavailableError"
+        or "503" in lower
+        or "unavailable" in lower
+        or "high demand" in lower
+        or "overloaded" in lower
+    )
+    if is_busy:
+        if context == "assistant":
+            return (
+                "Zozo AI is a bit busy right now. Please wait a few seconds and try again.",
+                "ai_model_unavailable",
+                ServiceUnavailableError,
+            )
+        return (
+            "Zozo AI is a bit busy right now. Please wait a few seconds and try again.",
+            "ai_model_unavailable",
+            ServiceUnavailableError,
+        )
+
+    is_rate_limited = (
+        "429" in lower
+        or "resource_exhausted" in lower
+        or "rate limit" in lower
+        or "quota" in lower
+    )
+    if is_rate_limited:
+        if key_source == "byok":
+            return (
+                "Your personal AI API key has reached its usage limit. Please wait a moment or check your provider's plan.",
+                "ai_rate_limited",
+                RateLimitExceededError,
+            )
+        return (
+            "Zozo AI is handling a lot of requests right now. Please wait a moment and try again.",
+            "ai_rate_limited",
+            RateLimitExceededError,
+        )
+
+    is_auth_err = (
+        "401" in lower
+        or "403" in lower
+        or "api_key_invalid" in lower
+        or "api key not valid" in lower
+        or "invalid_api_key" in lower
+        or "invalid api key" in lower
+        or "permission_denied" in lower
+        or "unauthorized" in lower
+    )
+    if is_auth_err:
+        if key_source == "byok":
+            return (
+                "Your personal API key appears to be invalid or doesn't have permission. Please check it in Settings → AI Settings.",
+                "byok_invalid_key",
+                ExternalServiceError,
+            )
+        return (
+            "Zozo AI is temporarily unavailable. Please try again later or contact support.",
+            "ai_service_unavailable",
+            ServiceUnavailableError,
+        )
+
+    is_not_found = (
+        "404" in lower
+        or "not_found" in lower
+        or "model not found" in lower
+        or "does not exist" in lower
+    )
+    if is_not_found:
+        if key_source == "byok":
+            return (
+                "The selected AI model isn't available for your API key. Please check the model name in Settings → AI Settings.",
+                "byok_model_not_found",
+                ExternalServiceError,
+            )
+        return (
+            "Zozo AI is temporarily unavailable. Please try again shortly.",
+            "ai_service_unavailable",
+            ServiceUnavailableError,
+        )
+
+    if context == "email_blocks":
+        fallback = "We couldn't build your email right now. Please try again in a moment."
+    elif context == "email_html":
+        fallback = "We couldn't generate your HTML email right now. Please try again in a moment."
+    elif context == "key_test":
+        fallback = "We couldn't connect with this API key. Please double-check your key and model name, then try again."
+    else:
+        fallback = "Something went wrong while generating a reply. Please try again in a moment."
+    return fallback, "ai_generation_failed", ExternalServiceError
 
 
 def _sse(event: str, payload: dict) -> str:
@@ -186,17 +331,17 @@ async def test_my_ai_key(
                 ok=True,
                 provider=provider,
                 model_name=model_name,
-                message=f"Connected successfully to {provider.upper()} ({model_name}).",
+                message="Connection successful! Your API key is ready to use.",
             )
         )
     except Exception as exc:
-        safe_msg = scrub_sensitive(str(exc), extra_secret=raw_key, max_len=240) or "Connection failed"
+        friendly_msg, _, _ = _friendly_ai_error(exc, key_source="byok", context="key_test")
         return ApiResponse(
             data=UserAIKeyTestRead(
                 ok=False,
                 provider=provider,
                 model_name=model_name,
-                message=safe_msg,
+                message=friendly_msg,
             )
         )
 
@@ -542,24 +687,13 @@ async def chat_with_assistant(
                 error_code,
                 scrubbed_err,
             )
-            if error_code == "ModelUnavailableError" or "503" in error_message:
-                user_facing_msg = (
-                    f"The AI model ({eff.model_name}) is temporarily experiencing high demand (503). "
-                    "Please click Regenerate to try again."
-                )
-            elif "429" in error_message or "RESOURCE_EXHAUSTED" in error_message:
-                user_facing_msg = (
-                    f"Rate limit reached on {eff.provider.upper()} ({eff.model_name}). "
-                    "Please wait a moment and try again."
-                )
-            elif eff.key_source == "byok" and scrubbed_err:
-                user_facing_msg = f"Your API key request failed ({eff.provider}/{eff.model_name}): {scrubbed_err}"
-            else:
-                user_facing_msg = "Unable to complete the AI response right now. Please try again shortly."
+            user_facing_msg, friendly_code, _ = _friendly_ai_error(
+                exc, key_source=eff.key_source, context="assistant"
+            )
             yield _sse(
                 "error",
                 {
-                    "code": error_code,
+                    "code": friendly_code,
                     "message": user_facing_msg,
                 },
             )
@@ -657,3 +791,251 @@ async def chat_with_assistant(
             "Content-Encoding": "identity",
         },
     )
+
+
+# ---------------------------------------------------------------------------
+# AI Email Builder endpoints (Harness: Themes + Memory + Visual/HTML)
+# ---------------------------------------------------------------------------
+
+
+@router.post("/email-builder/blocks", response_model=ApiResponse[AIEmailBuilderBlocksResponse])
+async def generate_email_builder_blocks(
+    request: Request,
+    db: DbSession,
+    user: CurrentUser,
+    body: AIEmailBuilderBlocksRequest,
+):
+    eff = await resolve_effective_user_ai_config(db, user.id, user.workspace_id)
+    request_id = getattr(request.state, "request_id", None)
+    user_secret = eff.api_key if eff.key_source == "byok" else None
+
+    await enforce_user_ai_guardrails(db, eff, user.workspace_id, user.id)
+    workspace = await db.get(Workspace, user.workspace_id)
+
+    started = time.perf_counter()
+    status = "success"
+    error_code: str | None = None
+    error_message: str | None = None
+    input_tokens = output_tokens = cached_tokens = total_tokens = 0
+    provider_requests = 1
+
+    try:
+        res = await run_email_blocks_harness(
+            db,
+            workspace=workspace,
+            workspace_id=user.workspace_id,
+            effective=eff,
+            prompt=body.prompt,
+            tone=body.tone,
+            mode=body.mode,
+            style=body.style,
+            avoid_theme=body.avoid_theme,
+            current_subject=body.current_subject,
+            current_preheader=body.current_preheader,
+            current_blocks=body.current_blocks,
+            current_global_style=body.current_global_style,
+        )
+        input_tokens = res.input_tokens
+        output_tokens = res.output_tokens
+        cached_tokens = res.cached_tokens
+        total_tokens = res.total_tokens
+        provider_requests = res.provider_requests
+        return ApiResponse(
+            data=AIEmailBuilderBlocksResponse(
+                subject=res.subject,
+                preheader=res.preheader,
+                blocks=res.blocks,
+                global_style=res.global_style,
+                summary=res.summary,
+                theme=res.theme.key,
+                theme_label=res.theme.label,
+                quality_score=res.quality_score,
+                usage={
+                    "inputTokens": input_tokens,
+                    "outputTokens": output_tokens,
+                    "totalTokens": total_tokens,
+                },
+            )
+        )
+    except Exception as exc:
+        status = "error"
+        error_code = getattr(exc, "code", exc.__class__.__name__)
+        error_message = str(exc)
+        scrubbed = scrub_sensitive(error_message, extra_secret=user_secret, max_len=240)
+        logger.warning("AI Email Builder (blocks) failed [%s]: %s", error_code, scrubbed)
+        user_msg, friendly_code, exc_cls = _friendly_ai_error(
+            exc, key_source=eff.key_source, context="email_blocks"
+        )
+        if exc_cls is RateLimitExceededError:
+            raise RateLimitExceededError(user_msg) from exc
+        raise exc_cls(user_msg, code=friendly_code) from exc
+    finally:
+        elapsed_ms = int((time.perf_counter() - started) * 1000)
+        try:
+            await log_ai_usage(
+                workspace_id=user.workspace_id,
+                user_id=user.id,
+                conversation_id=None,
+                feature="email_builder_blocks",
+                key_source=eff.key_source,
+                provider=eff.provider,
+                model_name=eff.model_name,
+                input_tokens=input_tokens,
+                output_tokens=output_tokens,
+                cached_tokens=cached_tokens,
+                total_tokens=total_tokens,
+                provider_requests=provider_requests,
+                latency_ms=elapsed_ms,
+                status=status,
+                error_code=error_code,
+                error_message=error_message,
+                page_context="/email/builder",
+                prompt_preview=body.prompt,
+                request_id=request_id,
+                extra_secret=user_secret,
+            )
+        except Exception:
+            logger.exception("Failed to log AI Email Builder (blocks) usage")
+
+
+@router.post("/email-builder/html", response_model=ApiResponse[AIEmailBuilderHtmlResponse])
+async def generate_email_builder_html(
+    request: Request,
+    db: DbSession,
+    user: CurrentUser,
+    body: AIEmailBuilderHtmlRequest,
+):
+    eff = await resolve_effective_user_ai_config(db, user.id, user.workspace_id)
+    request_id = getattr(request.state, "request_id", None)
+    user_secret = eff.api_key if eff.key_source == "byok" else None
+
+    await enforce_user_ai_guardrails(db, eff, user.workspace_id, user.id)
+    workspace = await db.get(Workspace, user.workspace_id)
+
+    started = time.perf_counter()
+    status = "success"
+    error_code: str | None = None
+    error_message: str | None = None
+    input_tokens = output_tokens = cached_tokens = total_tokens = 0
+    provider_requests = 1
+
+    try:
+        res = await run_email_html_harness(
+            db,
+            workspace=workspace,
+            workspace_id=user.workspace_id,
+            effective=eff,
+            prompt=body.prompt,
+            tone=body.tone,
+            mode=body.mode,
+            style=body.style,
+            avoid_theme=body.avoid_theme,
+            current_subject=body.current_subject,
+            current_preheader=body.current_preheader,
+            current_html=body.current_html,
+        )
+        input_tokens = res.input_tokens
+        output_tokens = res.output_tokens
+        cached_tokens = res.cached_tokens
+        total_tokens = res.total_tokens
+        provider_requests = res.provider_requests
+        return ApiResponse(
+            data=AIEmailBuilderHtmlResponse(
+                subject=res.subject,
+                preheader=res.preheader,
+                html=res.html,
+                summary=res.summary,
+                theme=res.theme.key,
+                theme_label=res.theme.label,
+                quality_score=res.quality_score,
+                usage={
+                    "inputTokens": input_tokens,
+                    "outputTokens": output_tokens,
+                    "totalTokens": total_tokens,
+                },
+            )
+        )
+    except Exception as exc:
+        status = "error"
+        error_code = getattr(exc, "code", exc.__class__.__name__)
+        error_message = str(exc)
+        scrubbed = scrub_sensitive(error_message, extra_secret=user_secret, max_len=240)
+        logger.warning("AI Email Builder (html) failed [%s]: %s", error_code, scrubbed)
+        user_msg, friendly_code, exc_cls = _friendly_ai_error(
+            exc, key_source=eff.key_source, context="email_html"
+        )
+        if exc_cls is RateLimitExceededError:
+            raise RateLimitExceededError(user_msg) from exc
+        raise exc_cls(user_msg, code=friendly_code) from exc
+    finally:
+        elapsed_ms = int((time.perf_counter() - started) * 1000)
+        try:
+            await log_ai_usage(
+                workspace_id=user.workspace_id,
+                user_id=user.id,
+                conversation_id=None,
+                feature="email_builder_html",
+                key_source=eff.key_source,
+                provider=eff.provider,
+                model_name=eff.model_name,
+                input_tokens=input_tokens,
+                output_tokens=output_tokens,
+                cached_tokens=cached_tokens,
+                total_tokens=total_tokens,
+                provider_requests=provider_requests,
+                latency_ms=elapsed_ms,
+                status=status,
+                error_code=error_code,
+                error_message=error_message,
+                page_context="/email/builder",
+                prompt_preview=body.prompt,
+                request_id=request_id,
+                extra_secret=user_secret,
+            )
+        except Exception:
+            logger.exception("Failed to log AI Email Builder (html) usage")
+
+
+@router.post("/email-builder/feedback", response_model=ApiResponse[WorkspaceAIMemoryRead])
+async def submit_email_builder_feedback(
+    db: DbSession, user: CurrentUser, body: AIEmailBuilderFeedbackRequest
+):
+    row = await record_design_feedback(
+        db,
+        workspace_id=user.workspace_id,
+        user_id=user.id,
+        outcome=body.outcome,
+        theme=body.theme,
+        tone=body.tone,
+        target_kind=body.target_kind,
+        summary=body.summary,
+        prompt_preview=body.prompt,
+    )
+    return ApiResponse(data=WorkspaceAIMemoryRead.model_validate(row))
+
+
+@router.get("/memory", response_model=ApiResponse[list[WorkspaceAIMemoryRead]])
+async def get_ai_memories(db: DbSession, user: CurrentUser):
+    rows = await list_workspace_memories(db, user.workspace_id)
+    return ApiResponse(data=[WorkspaceAIMemoryRead.model_validate(r) for r in rows])
+
+
+@router.post("/memory", response_model=ApiResponse[WorkspaceAIMemoryRead], status_code=201)
+async def add_ai_memory(
+    db: DbSession, user: CurrentUser, body: WorkspaceAIMemoryCreate
+):
+    row = await create_workspace_memory(
+        db,
+        workspace_id=user.workspace_id,
+        user_id=user.id,
+        memory_type=body.memory_type,
+        title=body.title,
+        content=body.content,
+    )
+    return ApiResponse(data=WorkspaceAIMemoryRead.model_validate(row))
+
+
+@router.delete("/memory/{memory_id}", response_model=SuccessResponse)
+async def remove_ai_memory(db: DbSession, user: CurrentUser, memory_id: str):
+    await delete_workspace_memory(db, workspace_id=user.workspace_id, memory_id=memory_id)
+    return SuccessResponse()

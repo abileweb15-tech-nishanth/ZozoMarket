@@ -193,3 +193,24 @@ class AIKnowledgeChunk(UUIDMixin, Base):
     # Portable float-list JSON works on both PostgreSQL (with or without pgvector) and SQLite tests.
     embedding: Mapped[list[float] | None] = mapped_column(JSON, nullable=True)
     created_at: Mapped[datetime] = mapped_column(UTCDateTime(), default=utcnow, nullable=False)
+
+
+class WorkspaceAIMemory(UUIDMixin, TimestampMixin, Base):
+    """Persistent per-workspace AI Brand & Design Memory (explicit rules + learned preferences)."""
+
+    __tablename__ = "workspace_ai_memories"
+    __table_args__ = (Index("ix_ws_ai_mem_ws_type", "workspace_id", "memory_type"),)
+
+    workspace_id: Mapped[str] = mapped_column(
+        ForeignKey("workspaces.id", ondelete="CASCADE"), index=True, nullable=False
+    )
+    user_id: Mapped[str | None] = mapped_column(
+        ForeignKey("users.id", ondelete="SET NULL"), index=True, nullable=True
+    )
+    # "brand_rule" | "audience_profile" | "kept_design" | "discarded_design"
+    memory_type: Mapped[str] = mapped_column(String(32), default="brand_rule", nullable=False)
+    title: Mapped[str] = mapped_column(String(160), nullable=False)
+    content: Mapped[str] = mapped_column(Text, nullable=False)
+    metadata_json: Mapped[dict[str, Any]] = mapped_column(JSON, default=dict, nullable=False)
+    weight: Mapped[int] = mapped_column(Integer, default=1, nullable=False)
+    is_active: Mapped[bool] = mapped_column(Boolean, default=True, nullable=False)

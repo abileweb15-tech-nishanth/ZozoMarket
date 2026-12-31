@@ -128,7 +128,7 @@ Parenthesis notation `(app)` defines an App Router **Route Group**. It does *not
 - **`analytics/page.tsx`**: Dedicated Email Analytics analyzing delivery health, weekly opens and clicks, and top-performing email campaigns.
 - **`integrations/page.tsx`**: E-commerce and CRM connectors (Shopify, Stripe, Zapier, WordPress).
 - **`profile/page.tsx`**: Name, workspace name, and password. **Delete account** asks for the current password, then calls `DELETE /auth/me`, clears the session, and opens sign-in. A wrong password stays on the dialog.
-- **`settings/page.tsx`**: Workspace configuration, sender email domain verification, team roles, and notifications.
+- **`settings/page.tsx`**: Workspace configuration (Workspace Profile, Brand Settings, Email Sending Defaults, AWS Settings, and **AI Settings** at `?section=ai` with Platform AI Credits progress bar, `Platform Credits` vs. `My Own API Key (BYOK)` mode switcher, encrypted Gemini/OpenAI/Anthropic key management, live connection test, and **AI Brand & Design Memory** rules + learned preferences manager).
 - **`billing/page.tsx`**: Subscription plans (Pro Plan), payment methods, and invoice records.
 
 #### 5. Server-Side REST Endpoints (`app/api/*`)
@@ -147,11 +147,20 @@ Parenthesis notation `(app)` defines an App Router **Route Group**. It does *not
 - Built on `@base-ui/react` and Radix standards.
 
 #### 2. Domain Components (`components/app/`)
-- **`app-header.tsx`**: Breadcrumb, workspace name, help, theme toggle, and account menu.
+- **`app-header.tsx`**: Breadcrumb, workspace name, approval bell, theme toggle, documentation link, Zozo AI trigger button (directly before the profile icon), and account menu.
 - **`app-sidebar.tsx`**: Collapsible vertical navigation based on `lib/nav.ts`. Email Marketing lists Email Campaigns, Email Templates, and Email Automation. The builder opens from Create Email Campaign. The funnel builder opens from Email Automation.
 - **`create-new-menu.tsx`**: "+ Create New" action menu with shortcuts (*Create Campaign*, *New Automation*, *Add Contact*).
 - **`charts.tsx`**: Recharts wrappers (`TrendChart`, `BarsChart`) with theme-aware colors and responsive SVG containers.
 - **`shared.tsx`**: Reusable design system widgets (`PageHeader`, `KpiCard`, `Panel`, `StatusBadge`, `SearchInput`, `NativeSelect`, `Segmented`, `TableWrap`, `EmptyState`, `ConfirmDialog`, `ShowMoreButton`).
+
+#### 3. AI-Powered Platform Assistant (`components/assistant/` & `lib/assistant-*.ts`)
+- **`assistant-provider.tsx`**: Global context mounted in `AppShell` managing open/width state, `localStorage` thread history, page-aware route context, streaming lifecycle, and the `Ctrl+J` / `Cmd+J` shortcut.
+- **`assistant-trigger-button.tsx`**: Header trigger button placed directly before the profile avatar in `AppHeader`.
+- **`assistant-panel.tsx`**: Responsive right-side chatbot panel (docked push-content panel on desktop `lg+` with `400px`/`560px` width toggle; slide-over overlay drawer on `< lg`), including thread history dropdown, page context bar (`This page` vs. `All platform`), starter prompts, live credits/key-source status strip, platform credit exhaustion callout (1-click switch to own key or link to `/settings?section=ai`), and auto-growing composer.
+- **`assistant-message.tsx`**: Markdown response renderer (`react-markdown` + `remark-gfm`), documentation citation chips, in-app action links, copy, regenerate, and helpful/not-helpful feedback controls.
+- **`lib/assistant-context.ts`** & **`lib/assistant-client.ts`**: Route-to-prompt mapping and live FastAPI SSE streaming adapter connected to `POST /api/v1/ai/assistant/chat` and `/api/v1/ai/assistant/conversations`.
+- **`app/admin/ai/page.tsx`**: Super Admin **AI Management** dashboard (KPIs, daily/weekly/monthly Recharts token & request trends, user-wise usage table with key mode, platform vs. BYOK tokens, and per-user **Set Limit** modal, filterable request/error logs with Platform/BYOK badges, runtime model/guardrail & credit reset period settings, and PostgreSQL Knowledge Base re-index controls).
+- **AI Email Builder (`components/email-builder/ai-builder-dock.tsx`, `ai-dust-overlay.tsx`, `lib/email-builder-ai-client.ts`)**: Google Docs–style floating **Help me build** prompt bar anchored below the Email Builder canvas (Visual & Code HTML modes) that automatically defaults to **Refine current** on emails with existing content (and **Create new** on blank starter canvases), with an explicit **Refine current / Create new** toggle, 250-word counter, **Design Style** selector (`Auto Style` / `Keep Current` in refine mode, `Modern Colourful`, `Dark Luxe`, `Editorial`, `Bold Promo`, `SaaS Modern`, `Warm Organic`, `Vibrant Event`, `Minimal`, `My Brand`), 1-click **Format HTML** button in the Code tab, live FastAPI harness integration (`POST /api/v1/ai/email-builder/blocks` & `/html`), HTML5 `<canvas>` dust-particle build & dissolve reveal overlay, staggered block materialization, `402` credit-exhaustion handling with `/settings?section=ai` shortcut, and Keep/Refine/Retry/Discard review bar wired to `POST /api/v1/ai/email-builder/feedback` + pre-refine snapshot retry.
 
 ---
 

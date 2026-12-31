@@ -83,6 +83,7 @@ async def _ensure_workspace_aws_columns() -> None:
             AISettings,
             AIUsageLog,
             UserAIConfig,
+            WorkspaceAIMemory,
         )
 
         async with database.engine.begin() as conn:
@@ -99,6 +100,7 @@ async def _ensure_workspace_aws_columns() -> None:
                         AIUsageLog.__table__,
                         AIKnowledgeDocument.__table__,
                         AIKnowledgeChunk.__table__,
+                        WorkspaceAIMemory.__table__,
                     ],
                 )
             )
