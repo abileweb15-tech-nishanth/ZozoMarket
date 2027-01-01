@@ -76,4 +76,4 @@ Configure your workspace identity, branding, email sending defaults, AWS connect
 - **Platform AI Credits:** Track your included monthly AI credit balance (resets automatically on the 1st of each month).
 - **Platform Credits vs. Own API Key:** Switch anytime between included **Platform Credits** and your **Own API Key** (Google Gemini, OpenAI, or Anthropic) with a built-in **Test Connection** check.
 - **AI Brand & Design Memory:** Save simple brand voice and styling rules so the **AI Email Builder** automatically matches your look and tone.
-- For full details on Zozo AI Assistant, AI Email Builder, and Super Admin AI Management, see **[Zozo AI Assistant & AI Email Builder](13-ai-assistant-and-ai-email-builder)**.
+- For full details on Zozo AI Assistant and the AI Email Builder, see **[Zozo AI Assistant & AI Email Builder](13-ai-assistant-and-ai-email-builder)**.

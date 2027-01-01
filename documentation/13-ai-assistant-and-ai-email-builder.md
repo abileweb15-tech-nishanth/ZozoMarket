@@ -2,7 +2,7 @@
 
 ZozoMarket includes built-in AI tools designed to save you time every day — whether you need quick step-by-step guidance inside the app or want to design and polish a complete email in seconds.
 
-This guide explains how to use **Zozo AI Assistant**, the **AI Email Builder** (both Visual and HTML Code), **AI Settings & Brand Memory**, and **Super Admin AI Management** in plain, everyday language.
+This guide explains how to use **Zozo AI Assistant**, the **AI Email Builder** (both Visual and HTML Code), and **AI Settings & Brand Memory** in plain, everyday language.
 
 ---
 
@@ -121,20 +121,6 @@ Manage how your workspace uses AI under **Reports & Settings → Workspace Setti
 Scroll down inside **AI Settings** to teach the AI Email Builder how your brand looks and sounds:
 - Add simple **Brand Rules** (for example, *"Always greet readers warmly by first name"*, *"Use short scannable paragraphs"*, or *"Prefer crisp white cards with warm amber buttons"*).
 - Zozo AI remembers these preferences automatically whenever you build or refine an email, and you can edit or remove any rule at any time.
-
----
-
-## 4. AI Management (For Platform Super Admins)
-
-If you manage a ZozoMarket installation as a **Super Admin**, open **AI Management** (`/admin/ai`) from the Super Admin Console to oversee platform-wide AI usage.
-
-![Super Admin AI Management Dashboard](../zozomarket-frontend/public/documentation/admin-ai-management.png)
-
-From one screen, Super Admins can:
-- **Track Platform Usage:** View total platform requests, token usage trends (`Daily`, `Weekly`, or `Monthly`), and overall success rates — calculated strictly from **Platform Credits** usage (personal user API keys are tracked separately so your platform bill stays accurate).
-- **Manage Per-User Limits (`User-wise Usage`):** See which users are on Platform Credits vs. Own API Key and adjust any individual user's monthly credit limit with **Set Limit**.
-- **Review Activity (`Request & Error Logs`):** Filter recent AI requests by status or search term to troubleshoot issues quickly.
-- **Configure Defaults & Refresh Help Guides (`Model Settings & Knowledge Base`):** Update the default AI provider, model, or monthly reset period, and click **Re-index Knowledge Base** whenever documentation guides are updated so Zozo AI always quotes the latest help articles.
 
 ---
 
